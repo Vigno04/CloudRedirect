@@ -1960,7 +1960,7 @@ bool Backend::shouldOfferAutoUpdates() const
     proc.start("flatpak-spawn", {"--host", "flatpak", "remote-list", "--user", "--columns=name,url"});
     proc.waitForFinished(5000);
     QString output = proc.readAllStandardOutput();
-    if (output.contains("cloudredirect") || output.contains("CloudRedirect-Unified"))
+    if (output.contains("cloudredirect"))
         return false;
 
     return true;
@@ -1982,7 +1982,7 @@ void Backend::enableAutoUpdates()
 
     // Use the hosted .flatpakrepo URL; the local file is inside the sandbox
     // and inaccessible to the host flatpak process via flatpak-spawn.
-    QString repoUrl = "https://selectively11.github.io/CloudRedirect/cloudredirect.flatpakrepo";
+    QString repoUrl = "https://vigno04.github.io/CloudRedirect/cloudredirect.flatpakrepo";
 
     QProcess proc;
     proc.start("flatpak-spawn", {"--host", "flatpak", "remote-add", "--user", "--if-not-exists", "cloudredirect", repoUrl});

@@ -15,7 +15,7 @@ namespace CloudRedirect.Services;
 /// </summary>
 internal static class AppUpdater
 {
-    private const string RepoOwner = "Selectively11";
+    private const string RepoOwner = "Vigno04";
     private const string RepoName = "CloudRedirect";
     // Uses /releases (not /releases/latest) so prerelease/draft flags and tag
     // suffixes can be filtered client-side.
@@ -130,7 +130,8 @@ internal static class AppUpdater
             {
                 try
                 {
-                    var remoteHash = (await Http.GetStringAsync(sha256Url)).Trim();
+                    var remoteHashFile = await Http.GetStringAsync(sha256Url);
+                    var remoteHash = remoteHashFile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
                     if (remoteHash.Length == 64)
                     {
                         var localExePath = Environment.ProcessPath;

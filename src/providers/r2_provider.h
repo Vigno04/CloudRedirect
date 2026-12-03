@@ -2,6 +2,16 @@
 #include "s3_provider.h"
 
 #include <string>
+#include <cctype>
+
+inline bool IsValidR2AccountId(const std::string& id) {
+    if (id.size() != 32) return false;
+    for (char c : id) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+        if (std::isupper(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
 
 class R2Provider : public S3Provider {
 public:

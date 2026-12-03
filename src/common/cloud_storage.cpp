@@ -41,6 +41,32 @@ using CloudIntercept::kLegacyDeletedFilename;
 
 namespace CloudStorage {
 
+// True for paths like "A/B/C/A/B/C/file" (a directory prefix repeated), a known corruption of the unpack/pack loop.
+static bool HasRepeatedPrefix(const std::string& rel) {
+    std::vector<std::string> segs;
+    std::string cur;
+    for (char c : rel) {
+        if (c == '/') {
+            if (!cur.empty()) segs.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) segs.push_back(cur);
+    size_t n = segs.size();
+    for (size_t m = 3; m <= n / 2; ++m) {
+        for (size_t k = m; k + m <= n; ++k) {
+            bool match = true;
+            for (size_t i = 0; i < m; ++i) {
+                if (segs[i] != segs[k + i]) { match = false; break; }
+            }
+            if (match) return true;
+        }
+    }
+    return false;
+}
+
 std::string CanonicalizeInternalMetadataName(std::string_view filename) {
     if (filename == CloudIntercept::kLegacyPlaytimeMetadataPath) {
         return CloudIntercept::kPlaytimeMetadataPath;
@@ -1714,6 +1740,23 @@ bool VerifyAndHealManifestForPublish(uint32_t accountId, uint32_t appId,
         // to the entry's SHA; otherwise it diverged, so drop the entry.
         if (!shaHex.empty()) {
             std::vector<uint8_t> local = LocalStorage::ReadFile(accountId, appId, filename);
+            if (local.empty()) {
+                // CAS layout stores blobs under <appRoot>/<filename>/<shaHex>
+                std::string appRoot = LocalStorage::GetAppPath(accountId, appId);
+                if (!appRoot.empty() && appRoot.back() != '/' && appRoot.back() != '\\') {
+                    appRoot += '/';
+                }
+                std::string casPath = appRoot + filename + "/" + shaHex;
+                std::ifstream casFile(FileUtil::Utf8ToPath(casPath), std::ios::binary | std::ios::ate);
+                if (casFile) {
+                    auto sz = casFile.tellg();
+                    if (sz > 0) {
+                        casFile.seekg(0, std::ios::beg);
+                        local.resize(static_cast<size_t>(sz));
+                        casFile.read(reinterpret_cast<char*>(local.data()), sz);
+                    }
+                }
+            }
             bool localMatches = (ShaToHex(FileUtil::SHA1(local.data(), local.size())) == shaHex);
             if (localMatches) {
                 ICloudProvider::UploadItem item;
@@ -1722,6 +1765,7 @@ bool VerifyAndHealManifestForPublish(uint32_t accountId, uint32_t appId,
                 std::vector<ICloudProvider::UploadItem> one;
                 one.push_back(std::move(item));
                 if (g_provider->UploadBatch(one)) {
+                    RecordDurableBlobShas(accountId, appId, {shaHex});
                     healed.push_back(filename);
                     ++it;
                     continue;
@@ -2197,7 +2241,8 @@ static bool SweepShouldYield(bool isSweep, const char* context) {
     return WaitForForegroundSyncIdle(context);
 }
 
-static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep) {
+static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep,
+                               bool* outAppliedCloudManifest = nullptr) {
     if (!g_provider || !g_provider->IsAuthenticated()) return false;
     // appId=0 is the account-scope sentinel; per-app reconcile must not run on it.
     if (appId == CloudIntercept::kAccountScopeAppId) return false;
@@ -2591,9 +2636,50 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep)
     }
     // The manifest-referenced filenames are considered present in cloud.
     Manifest syncManifest = LoadLocalManifest(accountId, appId);
+    bool usedCloudStateManifest = false;
+    // When the cloud has a newer CN or our local manifest is empty (first sync on a
+    // fresh device), fetch the cloud state file so we download the CURRENT cloud CAS
+    // blobs instead of stale local SHAs (which may already have been garbage-collected).
+    if (cloudHadNewerCN || syncManifest.empty()) {
+        auto stateResult = FetchCloudState(accountId, appId);
+        if (stateResult.status == StateFetchStatus::Ok) {
+            Manifest cloudManifest;
+            for (const auto& [name, fe] : stateResult.state.files) {
+                if (fe.sha.empty()) continue;
+                if (CloudIntercept::IsReservedBlobFilename(name)) continue;
+                if (HasRepeatedPrefix(name)) {
+                    LOG("[CloudStorage] SyncFromCloud app %u: skipping corrupted path %s", appId, name.c_str());
+                    continue;
+                }
+                ManifestEntry me;
+                me.sha = fe.sha;
+                me.timestamp = fe.timestamp;
+                me.size = fe.size;
+                cloudManifest[name] = std::move(me);
+            }
+            LOG("[CloudStorage] SyncFromCloud app %u: using cloud state manifest (%zu files, cloudHadNewerCN=%d)",
+                appId, cloudManifest.size(), (int)cloudHadNewerCN);
+            syncManifest = std::move(cloudManifest);
+            usedCloudStateManifest = true;
+        } else if (cloudHadNewerCN && stateResult.status == StateFetchStatus::NotFound) {
+            // Legacy cloud app without state.cloudredirect: do not use stale local CAS SHAs;
+            // fall back to legacy listing-driven download.
+            LOG("[CloudStorage] SyncFromCloud app %u: cloud state not found for newer CN=%llu, falling back to listing-driven sync",
+                appId, cloudCN);
+            syncManifest.clear();
+        } else if (cloudHadNewerCN) {
+            // Transient/parse error fetching the newer cloud manifest: abort and roll back
+            // rather than downloading stale local SHAs and stamping them as cloudCN.
+            LOG("[CloudStorage] SyncFromCloud app %u: failed to fetch cloud state for newer CN=%llu (status=%d)",
+                appId, cloudCN, (int)stateResult.status);
+            rollbackNewerCloudState("failed to fetch newer cloud state");
+            return false;
+        }
+    }
     for (const auto& [fn, entry] : syncManifest) {
         if (entry.sha.empty()) continue;
         if (CloudIntercept::IsReservedBlobFilename(fn)) continue;
+        if (HasRepeatedPrefix(fn)) continue;
         cloudBlobNames.insert(fn);
     }
 
@@ -2654,6 +2740,7 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep)
             for (const auto& [filename, entry] : syncManifest) {
                 if (entry.sha.empty()) continue;
                 if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
+                if (HasRepeatedPrefix(filename)) continue;
                 std::string shaHex = ShaToHex(entry.sha);
                 downloadItems.push_back({
                     filename,
@@ -2866,10 +2953,16 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep)
                                                         it->hadOriginal);
                 }
             } else if (!timedOut) {
-                // Blobs are on disk; persist CN now so a crash mid-sync can't leave
-                // localCN==cloudCN with stale blobs (next sync would skip reconcile).
+                // Blobs are on disk; persist CN and manifest now so a crash mid-sync
+                // can't leave localCN==cloudCN with stale blobs or a stale manifest.
                 LocalStorage::SetChangeNumber(accountId, appId, cloudCN);
                 cnPersisted = true;
+                if (usedCloudStateManifest) {
+                    SaveManifestLocal(accountId, appId, syncManifest);
+                    if (outAppliedCloudManifest) *outAppliedCloudManifest = true;
+                    LOG("[CloudStorage] SyncFromCloud app %u: persisted cloud state manifest (%zu files)",
+                        appId, syncManifest.size());
+                }
                 SaveManifestSnapshot(accountId, appId, cloudCN);
             }
         }
@@ -2878,6 +2971,10 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep)
             rollbackNewerCloudState("blob sync was incomplete");
         }
         if (downloaded > 0 && !rolledBackNewerCloudState) {
+            if (usedCloudStateManifest && !cloudHadNewerCN && failed == 0 && !timedOut) {
+                SaveManifestLocal(accountId, appId, syncManifest);
+                if (outAppliedCloudManifest) *outAppliedCloudManifest = true;
+            }
             LOG("[CloudStorage] SyncFromCloud app %u: downloaded %d blobs from cloud (skipped %d cached)",
                 appId, downloaded, skipped);
             hadNewer = true;
@@ -3040,13 +3137,17 @@ static bool SyncFromCloudWithFlag(uint32_t accountId, uint32_t appId, bool isSwe
         }
     }
     if (g_shuttingDown.load(std::memory_order_seq_cst)) return false;
-    bool hadNewer = SyncFromCloudInner(accountId, appId, isSweep);
+    bool appliedCloudManifest = false;
+    bool hadNewer = SyncFromCloudInner(accountId, appId, isSweep, &appliedCloudManifest);
     
-    if (hadNewer && !g_shuttingDown.load(std::memory_order_seq_cst)) {
+    if (hadNewer && !appliedCloudManifest && !g_shuttingDown.load(std::memory_order_seq_cst)) {
         auto stateResult = FetchCloudState(accountId, appId);
         if (stateResult.status == StateFetchStatus::Ok && !stateResult.state.files.empty()) {
             Manifest cloudManifest;
             for (const auto& [name, fe] : stateResult.state.files) {
+                if (fe.sha.empty()) continue;
+                if (CloudIntercept::IsReservedBlobFilename(name)) continue;
+                if (HasRepeatedPrefix(name)) continue;
                 ManifestEntry me;
                 me.sha = fe.sha;
                 me.timestamp = fe.timestamp;

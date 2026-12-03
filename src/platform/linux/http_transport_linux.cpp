@@ -181,6 +181,26 @@ static void ParseHeaders(const std::string& raw, std::map<std::string, std::stri
     }
 }
 
+// TLS handshake, certificate, and CA failures are configuration faults rather than
+// transient network errors, so callers should not retry them.
+static bool IsCurlTlsFailure(int res) {
+    switch (res) {
+        case 35:  // CURLE_SSL_CONNECT_ERROR
+        case 58:  // CURLE_SSL_CERTPROBLEM
+        case 59:  // CURLE_SSL_CIPHER
+        case 60:  // CURLE_PEER_FAILED_VERIFICATION
+        case 64:  // CURLE_USE_SSL_FAILED
+        case 66:  // CURLE_SSL_ENGINE_INITFAILED
+        case 77:  // CURLE_SSL_CACERT_BADFILE
+        case 83:  // CURLE_SSL_ISSUER_ERROR
+        case 90:  // CURLE_SSL_PINNEDPUBKEYNOTMATCH
+        case 91:  // CURLE_SSL_INVALIDCERTSTATUS
+            return true;
+        default:
+            return false;
+    }
+}
+
 static HttpUtil::HttpResp CurlRequest(const char* logTag, const char* method,
                                        const std::string& url, const std::string& body,
                                        const std::vector<std::string>& hdrs,
@@ -277,6 +297,7 @@ static HttpUtil::HttpResp CurlRequest(const char* logTag, const char* method,
     }
 
     if (res != 0) {
+        resp.tlsFailure = IsCurlTlsFailure(res);
         LOG("%s curl failed: %d (%s %s)", logTag, res, method, url.c_str());
         return resp;
     }

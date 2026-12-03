@@ -31,6 +31,7 @@ public partial class SettingsPage : Page
         ("Settings_LanguageSpanish", "es"),
         ("Settings_LanguagePortuguese", "pt-BR"),
         ("Settings_LanguageSimplifiedChinese", "zh-CN"),
+        ("Settings_LanguageItalian", "it"),
     ];
 
     public SettingsPage()

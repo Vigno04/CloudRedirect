@@ -12,6 +12,7 @@
 
 class GoogleDriveProvider : public CloudProviderBase {
 public:
+    GoogleDriveProvider();
     const char* Name() const override { return "Google Drive"; }
 
     bool Upload(const std::string& path, const uint8_t* data, size_t len) override;
@@ -24,7 +25,8 @@ public:
     bool ListChecked(const std::string& prefix, std::vector<FileInfo>& outFiles,
                      bool* outComplete = nullptr) override;
     std::vector<SearchHit> SearchByName(const std::string& filename,
-                                        bool* outSupported = nullptr) override;
+                                        bool* outSupported = nullptr,
+                                        bool fetchContent = true) override;
 
 protected:
     // CloudProviderBase hooks
@@ -43,6 +45,13 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_missingFolders; // negative cache with TTL
     std::unordered_map<std::string, std::string> m_files;
     std::recursive_mutex m_folderMtx;
+    // Folder id -> {name, parentId}, bulk-loaded once (see LoadFolderTree) so path
+    // resolution for global searches needs no per-folder round-trips.
+    std::mutex m_treeMtx;
+    std::unordered_map<std::string, std::pair<std::string, std::string>> m_treeInfo;
+    std::chrono::steady_clock::time_point m_treeLoadedAt{};
+    bool m_treeLoaded = false;
+    bool LoadFolderTree();
     std::recursive_mutex m_folderCreateMtx;  // serializes find-or-create to prevent duplicate folders
 
     enum class LookupStatus { Missing, Exists, Error };

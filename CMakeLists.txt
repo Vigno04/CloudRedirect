@@ -343,10 +343,16 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/tests/autocloud_native_tests.cpp)
         target_include_directories(r2_provider_tests PRIVATE src/common src/providers)
         if(WIN32)
             target_include_directories(r2_provider_tests PRIVATE src/platform/win)
-            target_sources(r2_provider_tests PRIVATE src/platform/win/http_util.cpp)
+            target_sources(r2_provider_tests PRIVATE
+                src/platform/win/http_util.cpp
+                src/platform/win/log.cpp
+                src/platform/win/platform_win.cpp)
         else()
             target_include_directories(r2_provider_tests PRIVATE src/platform/linux)
-            target_sources(r2_provider_tests PRIVATE src/platform/linux/http_util.cpp)
+            target_sources(r2_provider_tests PRIVATE
+                src/platform/linux/http_util.cpp
+                src/platform/linux/log.cpp
+                src/platform/linux/platform_linux.cpp)
         endif()
         add_test(NAME r2_provider_tests COMMAND r2_provider_tests)
     endif()
@@ -513,4 +519,70 @@ if(WIN32)
         DEPENDS cloud_redirect cloud_redirect_cli
     )
 endif()
+
+# These focused regression tests are independently guarded so they also build
+# from a source package that does not contain the optional broader test tree.
+if(NOT ANDROID)
+    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/pending_ops_journal_tests.cpp
+       AND NOT TARGET pending_ops_journal_tests)
+        add_executable(pending_ops_journal_tests
+            tests/pending_ops_journal_tests.cpp
+            src/common/pending_ops_journal.cpp
+            src/common/json.cpp
+        )
+        target_include_directories(pending_ops_journal_tests PRIVATE src/common)
+        target_compile_definitions(pending_ops_journal_tests PRIVATE
+            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
+        if(WIN32)
+            target_include_directories(pending_ops_journal_tests PRIVATE src/platform/win)
+            target_sources(pending_ops_journal_tests PRIVATE
+                src/platform/win/log.cpp
+                src/platform/win/platform_win.cpp)
+        else()
+            target_include_directories(pending_ops_journal_tests PRIVATE src/platform/linux)
+            target_sources(pending_ops_journal_tests PRIVATE
+                src/platform/linux/log.cpp
+                src/platform/linux/platform_linux.cpp)
+        endif()
+        add_test(NAME pending_ops_journal_tests COMMAND pending_ops_journal_tests)
+    endif()
+
+    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/r2_provider_tests.cpp
+       AND NOT TARGET r2_provider_tests)
+        add_executable(r2_provider_tests
+            tests/r2_provider_tests.cpp
+            src/providers/s3_provider.cpp
+            src/providers/r2_provider.cpp
+            src/common/sigv4.cpp
+            src/common/sha256_hmac.cpp
+            src/common/cloud_provider_base.cpp
+            src/common/json.cpp
+        )
+        target_include_directories(r2_provider_tests PRIVATE src/common src/providers)
+        target_compile_definitions(r2_provider_tests PRIVATE
+            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
+        if(WIN32)
+            target_include_directories(r2_provider_tests PRIVATE src/platform/win)
+            target_sources(r2_provider_tests PRIVATE
+                src/platform/win/http_util.cpp
+                src/platform/win/http_transport_win.cpp
+                src/platform/win/token_store_win.cpp
+                src/platform/win/log.cpp
+                src/platform/win/platform_win.cpp)
+        else()
+            target_include_directories(r2_provider_tests PRIVATE src/platform/linux)
+            target_sources(r2_provider_tests PRIVATE
+                src/platform/linux/http_util.cpp
+                src/platform/linux/http_transport_linux.cpp
+                src/platform/linux/token_store_linux.cpp
+                src/platform/linux/log.cpp
+                src/platform/linux/platform_linux.cpp)
+        endif()
+        add_test(NAME r2_provider_tests COMMAND r2_provider_tests)
+        if(WIN32)
+            target_link_libraries(r2_provider_tests PRIVATE Shlwapi Advapi32 ws2_32 winhttp Crypt32 Shell32 Ole32)
+        endif()
+    endif()
+endif()
+
 endif() # NOT ANDROID

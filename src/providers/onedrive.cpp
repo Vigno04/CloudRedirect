@@ -231,7 +231,7 @@ OneDriveProvider::DownloadFileById(const std::string& itemId) {
 }
 
 std::vector<ICloudProvider::SearchHit>
-OneDriveProvider::SearchByName(const std::string& filename, bool* outSupported) {
+OneDriveProvider::SearchByName(const std::string& filename, bool* outSupported, bool fetchContent) {
     if (outSupported) *outSupported = true;
     std::vector<SearchHit> hits;
 
@@ -276,12 +276,13 @@ OneDriveProvider::SearchByName(const std::string& filename, bool* outSupported) 
             for (char c : appId)     if (c < '0' || c > '9') { ok = false; break; }
             if (!ok) continue;
 
-            auto content = DownloadFileById(item["id"].str());
-            if (!content || content->empty()) continue;
-
             SearchHit hit;
             hit.path = accountId + "/" + appId + "/" + filename;
-            hit.content = std::move(*content);
+            if (fetchContent) {
+                auto content = DownloadFileById(item["id"].str());
+                if (!content || content->empty()) continue;
+                hit.content = std::move(*content);
+            }
             hits.push_back(std::move(hit));
         }
 

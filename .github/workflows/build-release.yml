@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v3.0.1)'
+        description: 'Release version tag (e.g. v3.0.2)'
         required: true
-        default: 'v3.0.1'
+        default: 'v3.0.2'
 
 permissions:
   contents: write
@@ -100,7 +100,7 @@ jobs:
             echo "tag=$env:GITHUB_REF_NAME" >> $env:GITHUB_OUTPUT
           } else {
             $ver = '${{ github.event.inputs.version }}'
-            if (-not $ver) { $ver = 'v3.0.1' }
+            if (-not $ver) { $ver = 'v3.0.2' }
             echo "tag=$ver" >> $env:GITHUB_OUTPUT
           }
 

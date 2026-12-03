@@ -22,6 +22,7 @@ static jfieldID g_statusField = nullptr;
 static jfieldID g_bodyField = nullptr;
 static jfieldID g_locationField = nullptr;
 static jfieldID g_headersField = nullptr;
+static jfieldID g_tlsFailureField = nullptr;
 
 bool Register(JavaVM* vm, JNIEnv* env, jobject bridgeObj) {
     std::lock_guard<std::mutex> lk(g_bridgeMutex);
@@ -35,6 +36,7 @@ bool Register(JavaVM* vm, JNIEnv* env, jobject bridgeObj) {
     g_bodyField = nullptr;
     g_locationField = nullptr;
     g_headersField = nullptr;
+    g_tlsFailureField = nullptr;
 
     if (!bridgeObj) return false;
 
@@ -65,6 +67,7 @@ bool Register(JavaVM* vm, JNIEnv* env, jobject bridgeObj) {
     g_bodyField = env->GetFieldID(respCls, "body", "[B");
     g_locationField = env->GetFieldID(respCls, "location", "Ljava/lang/String;");
     g_headersField = env->GetFieldID(respCls, "headers", "[Ljava/lang/String;");
+    g_tlsFailureField = env->GetFieldID(respCls, "tlsFailure", "Z");
     env->DeleteLocalRef(respCls);
 
     if (!g_statusField || !g_bodyField || !g_locationField || !g_headersField) {
@@ -229,6 +232,7 @@ public:
         jfieldID bodyField = nullptr;
         jfieldID locationField = nullptr;
         jfieldID headersField = nullptr;
+        jfieldID tlsFailureField = nullptr;
         {
             std::lock_guard<std::mutex> lk(AndroidHttpBridge::g_bridgeMutex);
             vm = AndroidHttpBridge::g_vm;
@@ -238,6 +242,7 @@ public:
             bodyField = AndroidHttpBridge::g_bodyField;
             locationField = AndroidHttpBridge::g_locationField;
             headersField = AndroidHttpBridge::g_headersField;
+            tlsFailureField = AndroidHttpBridge::g_tlsFailureField;
         }
 
         JniThreadScope jni(vm);
@@ -291,6 +296,9 @@ public:
         if (!jResp) return resp;
 
         resp.status = static_cast<int>(env->GetIntField(jResp, statusField));
+        if (tlsFailureField) {
+            resp.tlsFailure = env->GetBooleanField(jResp, tlsFailureField) != 0;
+        }
 
         auto jRespBody = static_cast<jbyteArray>(env->GetObjectField(jResp, bodyField));
         if (jRespBody) {

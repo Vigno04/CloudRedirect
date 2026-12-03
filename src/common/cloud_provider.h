@@ -90,8 +90,11 @@ public:
     };
 
     // Search account for exact filename matches. Default: unsupported (callers fall back to listing).
+    // fetchContent=false skips downloading each hit's body (SearchHit::content stays
+    // empty); use it when only the path matters (e.g. game discovery).
     virtual std::vector<SearchHit> SearchByName(const std::string& /*filename*/,
-                                                bool* outSupported = nullptr) {
+                                                bool* outSupported = nullptr,
+                                                bool /*fetchContent*/ = true) {
         if (outSupported) *outSupported = false;
         return {};
     }

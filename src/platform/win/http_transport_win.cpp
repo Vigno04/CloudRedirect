@@ -16,6 +16,25 @@
 using HttpUtil::Widen;
 using HttpUtil::HttpResp;
 
+// TLS/certificate errors are endpoint or CA configuration faults, not transient
+// failures that benefit from another identical request.
+static bool IsWinHttpTlsFailure(DWORD err) {
+    switch (err) {
+        case ERROR_WINHTTP_SECURE_FAILURE:
+        case ERROR_WINHTTP_SECURE_CHANNEL_ERROR:
+        case ERROR_WINHTTP_SECURE_INVALID_CA:
+        case ERROR_WINHTTP_SECURE_INVALID_CERT:
+        case ERROR_WINHTTP_SECURE_CERT_CN_INVALID:
+        case ERROR_WINHTTP_SECURE_CERT_DATE_INVALID:
+        case ERROR_WINHTTP_SECURE_CERT_REVOKED:
+        case ERROR_WINHTTP_SECURE_CERT_REV_FAILED:
+        case ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 class WinHttpTransport : public IHttpTransport {
 public:
     explicit WinHttpTransport(const char* logTag) : m_logTag(logTag) {}
@@ -126,17 +145,21 @@ public:
         return true;
     }
 
-    bool SendOnce(HINTERNET hReq, const std::string& body) {
+    bool SendOnce(HINTERNET hReq, const std::string& body, HttpResp* outResp = nullptr) {
         BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
             body.empty() ? nullptr : (void*)body.data(), (DWORD)body.size(),
             (DWORD)body.size(), 0);
         if (!ok) {
-            LOG("%s WinHttpSendRequest failed: error %lu", m_logTag, GetLastError());
+            DWORD err = GetLastError();
+            if (outResp) outResp->tlsFailure = IsWinHttpTlsFailure(err);
+            LOG("%s WinHttpSendRequest failed: error %lu", m_logTag, err);
             return false;
         }
         ok = WinHttpReceiveResponse(hReq, nullptr);
         if (!ok) {
-            LOG("%s WinHttpReceiveResponse failed: error %lu", m_logTag, GetLastError());
+            DWORD err = GetLastError();
+            if (outResp) outResp->tlsFailure = IsWinHttpTlsFailure(err);
+            LOG("%s WinHttpReceiveResponse failed: error %lu", m_logTag, err);
             return false;
         }
         return true;
@@ -144,8 +167,8 @@ public:
 
     // 发送请求；协商类认证会先收到 401，再查询服务端支持的方案并重放，
     // Negotiate/NTLM 通常需要多轮往返。
-    bool SendRequestWithAuth(HINTERNET hReq, const std::string& body) {
-        if (!SendOnce(hReq, body)) return false;
+    bool SendRequestWithAuth(HINTERNET hReq, const std::string& body, HttpResp* outResp = nullptr) {
+        if (!SendOnce(hReq, body, outResp)) return false;
         if (!IsNegotiatedAuth()) return true;
 
         for (int attempt = 0; attempt < 4; ++attempt) {
@@ -168,7 +191,7 @@ public:
                 LOG("%s WinHttpSetCredentials failed: %lu", m_logTag, GetLastError());
                 break;
             }
-            if (!SendOnce(hReq, body)) return false;
+            if (!SendOnce(hReq, body, outResp)) return false;
         }
         return true;
     }
@@ -211,7 +234,7 @@ public:
         }
 
         ApplyRequestOptions(hReq, body.size());
-        BOOL ok = SendRequestWithAuth(hReq, body);
+        BOOL ok = SendRequestWithAuth(hReq, body, &resp);
 
         if (ok) {
             DWORD code = 0, codeLen = sizeof(code);
@@ -299,7 +322,7 @@ public:
 
         HttpResp resp;
         ApplyRequestOptions(hReq, body.size());
-        BOOL ok = SendRequestWithAuth(hReq, body);
+        BOOL ok = SendRequestWithAuth(hReq, body, &resp);
 
         if (ok) {
             DWORD code = 0, codeLen = sizeof(code);
@@ -341,11 +364,19 @@ public:
         WinHttpAddRequestHeaders(hReq, wAuth.c_str(), (DWORD)wAuth.size(),
                                   WINHTTP_ADDREQ_FLAG_ADD);
 
-        BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-        if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
-
         HttpResp resp;
+        BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
         if (!ok) {
+            DWORD err = GetLastError();
+            resp.tlsFailure = IsWinHttpTlsFailure(err);
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConn);
+            return resp;
+        }
+        ok = WinHttpReceiveResponse(hReq, nullptr);
+        if (!ok) {
+            DWORD err = GetLastError();
+            resp.tlsFailure = IsWinHttpTlsFailure(err);
             WinHttpCloseHandle(hReq);
             WinHttpCloseHandle(hConn);
             return resp;

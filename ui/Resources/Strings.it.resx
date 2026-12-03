@@ -1,0 +1,1944 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" msdata:Ordinal="0" />
+              <xsd:attribute name="type" type="xsd:string" />
+              <xsd:attribute name="mimetype" type="xsd:string" />
+            </xsd:complexType>
+          </xsd:element>
+          <xsd:element name="resheader">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- MainWindow                                                         -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="MainWindow_Title" xml:space="preserve">
+    <value>CloudRedirect</value>
+  </data>
+  <data name="MainWindow_TitleBar" xml:space="preserve">
+    <value>CloudRedirect</value>
+  </data>
+  <data name="Nav_Dashboard" xml:space="preserve">
+    <value>Pannello di controllo</value>
+  </data>
+  <data name="Nav_Setup" xml:space="preserve">
+    <value>Configurazione</value>
+  </data>
+  <data name="Nav_CloudProvider" xml:space="preserve">
+    <value>Cloud Provider</value>
+  </data>
+  <data name="Nav_Apps" xml:space="preserve">
+    <value>Applicazioni</value>
+  </data>
+  <data name="Nav_Cleanup" xml:space="preserve">
+    <value>Ripulisci</value>
+  </data>
+  <data name="Nav_ManifestPinning" xml:space="preserve">
+    <value>Blocco del manifesto</value>
+  </data>
+  <data name="Nav_Stats" xml:space="preserve">
+    <value>Obiettivi e tempo di gioco</value>
+  </data>
+  <data name="Stats_Hint" xml:space="preserve">
+    <value>Visualizza i dati attuali relativi ai risultati/tempo di gioco nel cloud per le tue app iniettate.</value>
+  </data>
+  <data name="Stats_Refresh" xml:space="preserve">
+    <value>Aggiorna</value>
+  </data>
+  <data name="Stats_NoData" xml:space="preserve">
+    <value>Non sono ancora state trovate statistiche sincronizzate nel cloud. Avvia un gioco sbloccato con Lua con CloudRedirect attivo, attendi la sincronizzazione, quindi aggiorna.</value>
+  </data>
+  <data name="Stats_NoCloud" xml:space="preserve">
+    <value>Nessun provider cloud è configurato. Configura Google Drive, OneDrive o una cartella nelle impostazioni del provider cloud per visualizzare le statistiche sincronizzate.</value>
+  </data>
+  <data name="Stats_AppFallbackName" xml:space="preserve">
+    <value>App {0}</value>
+  </data>
+  <data name="Stats_AccountHeader" xml:space="preserve">
+    <value>Conto {0}</value>
+  </data>
+  <data name="Stats_PlaytimeForever" xml:space="preserve">
+    <value>TEMPO DI GIOCO (TOTALE)</value>
+  </data>
+  <data name="Stats_Playtime2Weeks" xml:space="preserve">
+    <value>Ultime 2 settimane</value>
+  </data>
+  <data name="Stats_LastPlayed" xml:space="preserve">
+    <value>Ultima partita</value>
+  </data>
+  <data name="Stats_AchievementsHeader" xml:space="preserve">
+    <value>Risultati</value>
+  </data>
+  <data name="Stats_StatsHeader" xml:space="preserve">
+    <value>Statistiche</value>
+  </data>
+  <data name="Stats_Minutes" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Stats_Hours" xml:space="preserve">
+    <value>{0} h</value>
+  </data>
+  <data name="Stats_NoPlaytime" xml:space="preserve">
+    <value>Nessuna</value>
+  </data>
+  <data name="Stats_Never" xml:space="preserve">
+    <value>Mai</value>
+  </data>
+  <data name="Stats_Locked" xml:space="preserve">
+    <value>Bloccato</value>
+  </data>
+  <data name="Stats_StatId" xml:space="preserve">
+    <value>Stat {0}</value>
+  </data>
+  <data name="Stats_AchievementBit" xml:space="preserve">
+    <value>Stat {0} · bit {1}</value>
+  </data>
+  <data name="Stats_SummaryPlaytime" xml:space="preserve">
+    <value>{0} partite giocate</value>
+  </data>
+  <data name="Stats_SummaryAchievements" xml:space="preserve">
+    <value>{0} risultati</value>
+  </data>
+  <data name="Stats_SummaryStats" xml:space="preserve">
+    <value>Statistiche di {0}</value>
+  </data>
+  <data name="Nav_Settings" xml:space="preserve">
+    <value>Impostazioni</value>
+  </data>
+  <data name="Nav_RestartSteam" xml:space="preserve">
+    <value>Riavvia Steam</value>
+  </data>
+  <data name="Nav_ChoiceMode" xml:space="preserve">
+    <value>Modalità</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- ChoiceModePage                                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Choice_Title" xml:space="preserve">
+    <value>Scegliete il vostro</value>
+  </data>
+  <data name="Choice_Description" xml:space="preserve">
+    <value>Scegli come vuoi utilizzare CloudRedirect. Puoi passare da ST Fixer a Cloud Redirect e viceversa in qualsiasi momento.</value>
+  </data>
+  <data name="Choice_CloudRedirect_Title" xml:space="preserve">
+    <value>Modalità di reindirizzamento cloud</value>
+  </data>
+  <data name="Choice_CloudRedirect_Description" xml:space="preserve">
+    <value>Tutte le funzionalità di ST Fixer, più il reindirizzamento dei salvataggi nel cloud. Reindirizza Steam Cloud per i giochi lua su Google Drive/OneDrive/una cartella locale.</value>
+  </data>
+  <data name="Choice_CloudRedirect_Features" xml:space="preserve">
+    <value>Tutte le funzionalità di ST Fixer + Salvataggi su cloud sul tuo provider preferito + Sincronizzazione dei risultati e del tempo di gioco</value>
+  </data>
+  <data name="Choice_CurrentMode_CloudRedirect" xml:space="preserve">
+    <value>Modalità corrente: reindirizzamento cloud</value>
+  </data>
+  <data name="Choice_CurrentMode_CloudRedirect_Desc" xml:space="preserve">
+    <value>Tutte le funzionalità sono abilitate. L'intercettazione del salvataggio nel cloud è attiva.</value>
+  </data>
+  <data name="Choice_ThirdParty_Title" xml:space="preserve">
+    <value>Modalità client di terze parti</value>
+  </data>
+  <data name="Choice_ThirdParty_Description" xml:space="preserve">
+    <value>Da utilizzare con OpenSteamTool, HubcapTools o altri client Steam di terze parti che caricano autonomamente CloudRedirect. Distribuisce solo la DLL principale, nessun patch di SteamTools.</value>
+  </data>
+  <data name="Choice_ThirdParty_Features" xml:space="preserve">
+    <value>Salvataggi su cloud + sincronizzazione dei risultati/del tempo di gioco (se supportati dal client) - nessun aggiornamento ST richiesto</value>
+  </data>
+  <data name="Choice_CurrentMode_ThirdParty" xml:space="preserve">
+    <value>Modalità corrente: client di terze parti</value>
+  </data>
+  <data name="Choice_CurrentMode_ThirdParty_Desc" xml:space="preserve">
+    <value>CloudRedirect viene caricato dal tuo client Steam di terze parti. Viene distribuita solo la DLL principale.</value>
+  </data>
+  <data name="Choice_FailedSaveMode" xml:space="preserve">
+    <value>Impossibile salvare la tua selezione: {0}</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- SetupPage XAML                                                     -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Setup_Title" xml:space="preserve">
+    <value>Configurazione</value>
+  </data>
+  <data name="Setup_Description" xml:space="preserve">
+    <value>Applica le patch e implementa CloudRedirect nell'installazione di Steam.</value>
+  </data>
+  <data name="Setup_Description_ThirdParty" xml:space="preserve">
+    <value>Distribuisci cloud_redirect.dll nella tua cartella Steam. Il tuo client di terze parti (OST, HubcapTools, ecc.) lo caricherà automaticamente: non sono necessarie altre patch.</value>
+  </data>
+  <data name="Setup_ConfirmDeployThirdParty" xml:space="preserve">
+    <value>Questa operazione installerà cloud_redirect.dll nella tua directory di Steam. Il tuo client di terze parti lo caricherà al successivo avvio. Vuoi continuare?</value>
+  </data>
+  <data name="Setup_ShowDiagnostics" xml:space="preserve">
+    <value>Mostra diagnostica</value>
+  </data>
+  <data name="Setup_ShowDiagnosticsHint" xml:space="preserve">
+    <value>Versione Steam, percorso e controlli delle singole patch</value>
+  </data>
+  <data name="Setup_SteamVersion" xml:space="preserve">
+    <value>VERSIONE PER VAPORE</value>
+  </data>
+  <data name="Setup_Checking" xml:space="preserve">
+    <value>Verifica...</value>
+  </data>
+  <data name="Setup_SteamPath" xml:space="preserve">
+    <value>Percorso del vapore</value>
+  </data>
+  <data name="Setup_Detecting" xml:space="preserve">
+    <value>Sensore</value>
+  </data>
+  <data name="Setup_Change" xml:space="preserve">
+    <value>Modifica</value>
+  </data>
+  <data name="Setup_RunAllPatches" xml:space="preserve">
+    <value>Esegui tutte le patch</value>
+  </data>
+  <data name="Setup_NotChecked" xml:space="preserve">
+    <value>Non controllato</value>
+  </data>
+  <data name="Setup_DeployHeader" xml:space="preserve">
+    <value>Distribuisci CloudRedirect</value>
+  </data>
+  <data name="Setup_DeployDescription" xml:space="preserve">
+    <value>Copia la DLL principale nella tua cartella Steam.</value>
+  </data>
+  <data name="Setup_DllStatus" xml:space="preserve">
+    <value>Stato DLL</value>
+  </data>
+  <data name="Setup_DeployDll" xml:space="preserve">
+    <value>Distribuisci DLL</value>
+  </data>
+  <data name="Setup_UninstallDll" xml:space="preserve">
+    <value>Disinstalla DLL</value>
+  </data>
+  <data name="Setup_LogOutput" xml:space="preserve">
+    <value>Registra output SICK</value>
+  </data>
+  <data name="Setup_Ready" xml:space="preserve">
+    <value>Pronti.</value>
+  </data>
+  <!-- SetupPage code-behind -->
+  <data name="Setup_SteamNotFoundManual" xml:space="preserve">
+    <value>Non trovato - clicca su Modifica per impostare manualmente</value>
+  </data>
+  <data name="Setup_SteamNotFound" xml:space="preserve">
+    <value>Steam non trovato</value>
+  </data>
+  <data name="Setup_VersionCouldNotDetermine" xml:space="preserve">
+    <value>Impossibile determinare la versione di Steam</value>
+  </data>
+  <data name="Setup_VersionSupported" xml:space="preserve">
+    <value>{0} (supportato)</value>
+  </data>
+  <data name="Setup_VersionUnsupported" xml:space="preserve">
+    <value>{0} (NON SUPPORTATO - {1} rispetto al previsto {2})</value>
+  </data>
+  <data name="Setup_DirectionNewer" xml:space="preserve">
+    <value>Più Recenti</value>
+  </data>
+  <data name="Setup_DirectionOlder" xml:space="preserve">
+    <value>più vecchio</value>
+  </data>
+  <data name="Setup_CouldNotCheck" xml:space="preserve">
+    <value>Impossibile controllare: {0}</value>
+  </data>
+  <data name="Setup_DllInstalledOutdated" xml:space="preserve">
+    <value>Installato ma obsoleto ({0}) - aggiornamento disponibile</value>
+  </data>
+  <data name="Setup_DllInstalled" xml:space="preserve">
+    <value>Installato ({0} byte, {1})</value>
+  </data>
+  <data name="Setup_UpdateDll" xml:space="preserve">
+    <value>Aggiorna DLL</value>
+  </data>
+  <data name="Setup_Deploy" xml:space="preserve">
+    <value>Distribuisci</value>
+  </data>
+  <data name="Setup_DllNotInstalledReady" xml:space="preserve">
+    <value>Non installato - pronto per l'implementazione</value>
+  </data>
+  <data name="Setup_DllNotInstalledNoEmbed" xml:space="preserve">
+    <value>Non installato - DLL non incorporata in questa build</value>
+  </data>
+  <data name="Setup_InvalidSteamFolder" xml:space="preserve">
+    <value>Cartella Steam non valida</value>
+  </data>
+  <data name="Setup_BrowseSteamFolderTitle" xml:space="preserve">
+    <value>Selezionare la cartella di installazione</value>
+  </data>
+  <data name="Setup_InvalidSteamFolderMessage" xml:space="preserve">
+    <value>La cartella selezionata non contiene steam.exe.
+
+Seleziona la cartella in cui è installato Steam.</value>
+  </data>
+  <data name="Setup_FailedSeeLog" xml:space="preserve">
+    <value>Operazione non riuscita - Vedi registro</value>
+  </data>
+  <data name="Setup_DeployFailed" xml:space="preserve">
+    <value>Distribuzione non riuscita</value>
+  </data>
+  <data name="Setup_NotInstalled" xml:space="preserve">
+    <value>Non installata</value>
+  </data>
+  <data name="Setup_UninstallFailedSteam" xml:space="preserve">
+    <value>Disinstallazione non riuscita - Steam è in esecuzione?</value>
+  </data>
+  <data name="Setup_DllNotEmbedded" xml:space="preserve">
+    <value>Non trovato</value>
+  </data>
+  <data name="Setup_DllNotEmbeddedMessage" xml:space="preserve">
+    <value>cloud_redirect.dll non è incorporato in questa build.
+
+Ricompila l'interfaccia utente dopo aver compilato la DLL C++.</value>
+  </data>
+  <data name="Setup_ConfirmDeploy" xml:space="preserve">
+    <value>Questa operazione installerà cloud_redirect.dll nella tua cartella Steam.
+
+Se Steam è in esecuzione, verrà chiuso automaticamente.
+
+Continuare?</value>
+  </data>
+  <data name="Setup_ConfirmUninstall" xml:space="preserve">
+    <value>Questa operazione eliminerà cloud_redirect.dll dalla tua cartella Steam.
+
+Se Steam è in esecuzione, verrà chiuso automaticamente.
+
+Continuare?</value>
+  </data>
+  <data name="Setup_ConfigureProviderTitle" xml:space="preserve">
+    <value>Configura provider cloud</value>
+  </data>
+  <data name="Setup_ConfigureProviderExisting" xml:space="preserve">
+    <value>{0}
+
+Provider cloud attuale: {1}
+
+Desideri controllare o modificare le impostazioni del tuo provider cloud?</value>
+  </data>
+  <data name="Setup_ConfigureProviderNew" xml:space="preserve">
+    <value>{0}
+
+Vuoi configurare un provider cloud (Google Drive, OneDrive o una cartella di rete) per sincronizzare i tuoi salvataggi?
+
+Se salti questo passaggio, i salvataggi verranno memorizzati localmente nella tua cartella Steam.</value>
+  </data>
+  <data name="Setup_AllPatchesApplied" xml:space="preserve">
+    <value>Tutte le patch sono state applicate correttamente!</value>
+  </data>
+  <data name="Setup_ConfigureProvider" xml:space="preserve">
+    <value>Configurare provider dati</value>
+  </data>
+  <data name="Setup_UseLocalStorage" xml:space="preserve">
+    <value>Archiviazione locale</value>
+  </data>
+  <data name="Setup_DeployDllTitle" xml:space="preserve">
+    <value>Distribuisci DLL</value>
+  </data>
+  <data name="Setup_UninstallDllTitle" xml:space="preserve">
+    <value>Disinstalla DLL</value>
+  </data>
+  <data name="Setup_BlockedSFF" xml:space="preserve">
+    <value>CloudRedirect non può essere installato insieme a StealIdra. Rimuovi i file di StealIdra dalla tua directory di Steam.</value>
+  </data>
+  <data name="Setup_BlockedSFF_Title" xml:space="preserve">
+    <value>Rilevato StealIdra. StealIdra si basa sul furto di contenuti agli autori della community e non è supportato. Passa a un altro strumento.</value>
+  </data>
+  <data name="Setup_CompatibleDetected" xml:space="preserve">
+    <value>{0} rilevato, è compatibile con CR.</value>
+  </data>
+  <data name="Setup_NoUnlockSolution" xml:space="preserve">
+    <value>Nessuna soluzione di sblocco Steam compatibile rilevata. Installa uno strumento supportato (ad es. HubcapTools) per abilitare la distribuzione.</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- DashboardPage XAML                                                 -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Dashboard_Title" xml:space="preserve">
+    <value>Pannello di controllo</value>
+  </data>
+  <data name="Dashboard_UpdateNow" xml:space="preserve">
+    <value>Aggiorna subito</value>
+  </data>
+  <data name="Dashboard_UpdateAvailable" xml:space="preserve">
+    <value>Aggiornamento disponibile</value>
+  </data>
+  <data name="Dashboard_UpdateAvailableDescription" xml:space="preserve">
+    <value>È disponibile una versione più recente della DLL CloudRedirect. Esegui l'aggiornamento.</value>
+  </data>
+  <data name="Dashboard_CloudProvider" xml:space="preserve">
+    <value>Cloud Provider</value>
+  </data>
+  <data name="Dashboard_NotConfigured" xml:space="preserve">
+    <value>Non configurata</value>
+  </data>
+  <data name="Dashboard_SteamInstallation" xml:space="preserve">
+    <value>Installazione del vapore</value>
+  </data>
+  <data name="Dashboard_Detecting" xml:space="preserve">
+    <value>Sensore</value>
+  </data>
+  <data name="Dashboard_AppsSyncing" xml:space="preserve">
+    <value>Sincronizzazione delle app in corso</value>
+  </data>
+  <data name="Dashboard_AppCountDefault" xml:space="preserve">
+    <value>0 app configurate</value>
+  </data>
+  <data name="Dashboard_CloudRedirectDll" xml:space="preserve">
+    <value>DLL CloudRedirect</value>
+  </data>
+  <data name="Dashboard_DllChecking" xml:space="preserve">
+    <value>Verifica...</value>
+  </data>
+  <data name="Dashboard_QuickActions" xml:space="preserve">
+    <value>Azioni rapide</value>
+  </data>
+  <data name="Dashboard_OpenLogFile" xml:space="preserve">
+    <value>Nella cartella</value>
+  </data>
+  <data name="Dashboard_RestartSteam" xml:space="preserve">
+    <value>Riavvia Steam</value>
+  </data>
+  <!-- DashboardPage code-behind -->
+  <data name="Dashboard_NotFound" xml:space="preserve">
+    <value>Non trovato</value>
+  </data>
+  <data name="Dashboard_DllNotInstalled" xml:space="preserve">
+    <value>Non installata</value>
+  </data>
+  <data name="Dashboard_DllInstalledUpdateAvailable" xml:space="preserve">
+    <value>Installato (aggiornamento disponibile)</value>
+  </data>
+  <data name="Dashboard_DllInstalled" xml:space="preserve">
+    <value>Presente</value>
+  </data>
+  <data name="Dashboard_AppCountFormat" xml:space="preserve">
+    <value>{0} app con dati cloud</value>
+  </data>
+  <data name="Dashboard_FolderAccessible" xml:space="preserve">
+    <value>{0} - Cartella accessibile</value>
+  </data>
+  <data name="Dashboard_FolderNotFound" xml:space="preserve">
+    <value>{0} - Cartella non trovata</value>
+  </data>
+  <data name="Dashboard_NoSyncFolder" xml:space="preserve">
+    <value>{0} - Nessuna cartella di sincronizzazione configurata</value>
+  </data>
+  <data name="Dashboard_Authenticated" xml:space="preserve">
+    <value>{0} - Autenticato</value>
+  </data>
+  <data name="Dashboard_AuthStatus" xml:space="preserve">
+    <value>{0} - {1}</value>
+  </data>
+  <data name="Dashboard_NoTokenPath" xml:space="preserve">
+    <value>{0} - Nessun percorso token configurato</value>
+  </data>
+  <data name="Dashboard_LogNotFound" xml:space="preserve">
+    <value>File di registro non trovato. Avvia Steam con CloudRedirect installato per primo.</value>
+  </data>
+  <data name="Dashboard_ClosingSteam" xml:space="preserve">
+    <value>Chiusura di Steam in corso...</value>
+  </data>
+  <data name="Dashboard_Updating" xml:space="preserve">
+    <value>Aggiornamento in corso...</value>
+  </data>
+  <data name="Dashboard_UpdateFailed" xml:space="preserve">
+    <value>Aggiornamento non riuscito</value>
+  </data>
+  <data name="Dashboard_DllInstalledUpdated" xml:space="preserve">
+    <value>Installato (aggiornato)</value>
+  </data>
+  <data name="Dashboard_DllUpdatedTitle" xml:space="preserve">
+    <value>DLL aggiornata</value>
+  </data>
+  <data name="Dashboard_DllUpdatedRestartPrompt" xml:space="preserve">
+    <value>cloud_redirect.dll è stato aggiornato.
+
+Riavviare Steam ora?</value>
+  </data>
+  <data name="Dashboard_FailedUpdateDll" xml:space="preserve">
+    <value>Impossibile aggiornare la DLL: {0}</value>
+  </data>
+  <data name="Dashboard_RestartSteamPrompt" xml:space="preserve">
+    <value>Questa operazione chiuderà Steam e lo riavvierà.
+Continuare?</value>
+  </data>
+  <data name="Dashboard_ShuttingDownSteam" xml:space="preserve">
+    <value>Chiusura di Steam in corso...</value>
+  </data>
+  <data name="Dashboard_SteamStillRunning" xml:space="preserve">
+    <value>Il vapore è ancora in funzione</value>
+  </data>
+  <data name="Dashboard_SteamStillRunningPrompt" xml:space="preserve">
+    <value>Steam non si è chiuso entro 15 secondi.
+Vuoi forzare l'arresto?</value>
+  </data>
+  <data name="Dashboard_ForceKilling" xml:space="preserve">
+    <value>Forzatura dell'arresto di Steam in corso...</value>
+  </data>
+  <data name="Dashboard_StartingSteam" xml:space="preserve">
+    <value>Avvio di Steam in corso...</value>
+  </data>
+  <data name="Dashboard_FailedRestartSteam" xml:space="preserve">
+    <value>Impossibile riavviare Steam: {0}</value>
+  </data>
+  <data name="Dashboard_SteamExeNotFound" xml:space="preserve">
+    <value>steam.exe non trovato.</value>
+  </data>
+  <data name="Dashboard_CouldNotFindSteam" xml:space="preserve">
+    <value>Impossibile trovare l'installazione di Steam.</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- CloudProviderPage XAML                                             -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="CloudProvider_Title" xml:space="preserve">
+    <value>Cloud Provider</value>
+  </data>
+  <data name="CloudProvider_Description" xml:space="preserve">
+    <value>Configura il tuo provider Steam Cloud. Google Drive, OneDrive, Cloudflare R2, provider S3 generici o una cartella locale.</value>
+  </data>
+  <data name="CloudProvider_Provider" xml:space="preserve">
+    <value>Specialista</value>
+  </data>
+  <data name="CloudProvider_GoogleDrive" xml:space="preserve">
+    <value>Google Drive</value>
+  </data>
+  <data name="CloudProvider_OneDrive" xml:space="preserve">
+    <value>OneDrive</value>
+  </data>
+  <data name="CloudProvider_FolderMappedDrive" xml:space="preserve">
+    <value>Cartella / Unità mappata</value>
+  </data>
+  <data name="CloudProvider_R2" xml:space="preserve">
+    <value>Cloudflare R2</value>
+  </data>
+  <data name="CloudProvider_R2CredFilePath" xml:space="preserve">
+    <value>Percorso del file delle credenziali</value>
+  </data>
+  <data name="CloudProvider_R2CredPlaceholder" xml:space="preserve">
+    <value>Percorso del file JSON delle credenziali R2</value>
+  </data>
+  <data name="CloudProvider_R2CredHint" xml:space="preserve">
+    <value>File JSON con i campi account_id, access_key_id, secret_access_key e bucket.</value>
+  </data>
+  <data name="CloudProvider_R2CredTitle" xml:space="preserve">
+    <value>Credenziali R2</value>
+  </data>
+  <data name="CloudProvider_R2CredDescription" xml:space="preserve">
+    <value>Inserisci le tue credenziali API di Cloudflare R2. Puoi generarle nella dashboard di Cloudflare in R2 &gt; Gestisci token API R2.</value>
+  </data>
+  <data name="CloudProvider_R2AccountId" xml:space="preserve">
+    <value>ID conto</value>
+  </data>
+  <data name="CloudProvider_R2AccessKeyId" xml:space="preserve">
+    <value>ID Chiave di accesso</value>
+  </data>
+  <data name="CloudProvider_R2SecretKey" xml:space="preserve">
+    <value>Chiave di accesso segreta</value>
+  </data>
+  <data name="CloudProvider_R2Bucket" xml:space="preserve">
+    <value>Secchiello</value>
+  </data>
+  <data name="CloudProvider_R2Advanced" xml:space="preserve">
+    <value>Avanzato</value>
+  </data>
+  <data name="CloudProvider_R2KeyPrefix" xml:space="preserve">
+    <value>Prefisso chiave (facoltativo)</value>
+  </data>
+  <data name="CloudProvider_R2Endpoint" xml:space="preserve">
+    <value>Endpoint (facoltativo)</value>
+  </data>
+  <data name="CloudProvider_R2SaveCreds" xml:space="preserve">
+    <value>Salva credenziali</value>
+  </data>
+  <data name="CloudProvider_R2CredSaved" xml:space="preserve">
+    <value>Credenziali utente salvate correttamente</value>
+  </data>
+  <data name="CloudProvider_R2CredFound" xml:space="preserve">
+    <value>Credenziali configurate</value>
+  </data>
+  <data name="CloudProvider_R2CredMissing" xml:space="preserve">
+    <value>Credenziali non configurate</value>
+  </data>
+  <data name="CloudProvider_R2CredInvalid" xml:space="preserve">
+    <value>Nel file delle credenziali mancano i campi obbligatori</value>
+  </data>
+  <data name="CloudProvider_R2FieldsRequired" xml:space="preserve">
+    <value>Tutti i campi sono obbligatori</value>
+  </data>
+  <data name="CloudProvider_S3" xml:space="preserve">
+    <value>Compatibile con S3</value>
+  </data>
+  <data name="CloudProvider_S3CredTitle" xml:space="preserve">
+    <value>Credenziali compatibili con S3</value>
+  </data>
+  <data name="CloudProvider_S3CredDescription" xml:space="preserve">
+    <value>Aggiungi il tuo provider compatibile con S3</value>
+  </data>
+  <data name="CloudProvider_S3AccessKeyId" xml:space="preserve">
+    <value>ID Chiave di accesso</value>
+  </data>
+  <data name="CloudProvider_S3SecretKey" xml:space="preserve">
+    <value>Chiave di accesso segreta</value>
+  </data>
+  <data name="CloudProvider_S3Bucket" xml:space="preserve">
+    <value>Secchiello</value>
+  </data>
+  <data name="CloudProvider_S3Endpoint" xml:space="preserve">
+    <value>Endpoint</value>
+  </data>
+  <data name="CloudProvider_S3Region" xml:space="preserve">
+    <value>Regione</value>
+  </data>
+  <data name="CloudProvider_S3KeyPrefix" xml:space="preserve">
+    <value>Prefisso chiave (facoltativo)</value>
+  </data>
+  <data name="CloudProvider_S3SignPayload" xml:space="preserve">
+    <value>Firma dei payload delle richieste (hash del corpo SHA-256)</value>
+  </data>
+  <data name="CloudProvider_S3AllowInsecureHttp" xml:space="preserve">
+    <value>Consenti endpoint HTTP non crittografati (non sicuri)</value>
+  </data>
+  <data name="CloudProvider_S3AllowInsecureTls" xml:space="preserve">
+    <value>Salta la verifica del certificato TLS (non sicuro)</value>
+  </data>
+  <data name="CloudProvider_S3CaCertPath" xml:space="preserve">
+    <value>Percorso del certificato CA (facoltativo)</value>
+  </data>
+  <data name="CloudProvider_S3CredSaved" xml:space="preserve">
+    <value>Credenziali utente salvate correttamente</value>
+  </data>
+  <data name="CloudProvider_S3CredFound" xml:space="preserve">
+    <value>Credenziali configurate</value>
+  </data>
+  <data name="CloudProvider_S3CredMissing" xml:space="preserve">
+    <value>Credenziali non configurate</value>
+  </data>
+  <data name="CloudProvider_S3CredInvalid" xml:space="preserve">
+    <value>Nel file delle credenziali mancano i campi obbligatori</value>
+  </data>
+  <data name="CloudProvider_S3FieldsRequired" xml:space="preserve">
+    <value>ID chiave di accesso, chiave di accesso segreta, bucket, endpoint e regione sono obbligatori</value>
+  </data>
+  <data name="CloudProvider_LocalOnly" xml:space="preserve">
+    <value>Solo locale (senza sincronizzazione cloud)</value>
+  </data>
+  <data name="CloudProvider_TokenFilePath" xml:space="preserve">
+    <value>Percorso del file token</value>
+  </data>
+  <data name="CloudProvider_TokenPlaceholder" xml:space="preserve">
+    <value>Percorso del file dei token OAuth</value>
+  </data>
+  <data name="CloudProvider_Browse" xml:space="preserve">
+    <value>Sfoglia</value>
+  </data>
+  <data name="CloudProvider_Authentication" xml:space="preserve">
+    <value>Autenticazione</value>
+  </data>
+  <data name="CloudProvider_AuthenticationStatus" xml:space="preserve">
+    <value>Stato autenticazione</value>
+  </data>
+  <data name="CloudProvider_NoTokensLoaded" xml:space="preserve">
+    <value>Nessun token caricato</value>
+  </data>
+  <data name="CloudProvider_SignIn" xml:space="preserve">
+    <value>Accedi</value>
+  </data>
+  <data name="CloudProvider_Cancel" xml:space="preserve">
+    <value>Annulla</value>
+  </data>
+  <!-- CloudProviderPage code-behind -->
+  <data name="CloudProvider_NoConfigFound" xml:space="preserve">
+    <value>Nessun file config.json trovato - utilizzo delle impostazioni predefinite</value>
+  </data>
+  <data name="CloudProvider_ErrorReadingConfig" xml:space="preserve">
+    <value>Errore durante la lettura della configurazione: {0}</value>
+  </data>
+  <data name="CloudProvider_SyncFolderPath" xml:space="preserve">
+    <value>Percorso cartella</value>
+  </data>
+  <data name="CloudProvider_SyncFolderPlaceholder" xml:space="preserve">
+    <value>Percorso della cartella di sincronizzazione (ad es. Z:\CloudRedirect)</value>
+  </data>
+  <data name="CloudProvider_SyncFolderHint" xml:space="preserve">
+    <value>Scegli qualsiasi cartella, inclusa un'unità di rete mappata, un'unità USB o una condivisione NAS.</value>
+  </data>
+  <data name="CloudProvider_LocalStoragePath" xml:space="preserve">
+    <value>Archiviazione locale</value>
+  </data>
+  <data name="CloudProvider_LocalStorageHint" xml:space="preserve">
+    <value>I salvataggi vengono memorizzati localmente nella tua cartella Steam. Nessuna sincronizzazione cloud.</value>
+  </data>
+  <data name="CloudProvider_SelectSyncFolder" xml:space="preserve">
+    <value>Seleziona la cartella di sincronizzazione</value>
+  </data>
+  <data name="CloudProvider_SelectTokenFile" xml:space="preserve">
+    <value>Seleziona file token OAuth</value>
+  </data>
+  <data name="CloudProvider_MissingPath" xml:space="preserve">
+    <value>Percorso mancante</value>
+  </data>
+  <data name="CloudProvider_MissingPathMessage" xml:space="preserve">
+    <value>Imposta prima un percorso del file token.</value>
+  </data>
+  <data name="CloudProvider_FailedSaveConfig" xml:space="preserve">
+    <value>Impossibile salvare la configurazione: {0}</value>
+  </data>
+  <data name="CloudProvider_LocalModeStored" xml:space="preserve">
+    <value>Modalità locale - salvataggi memorizzati in: {0}</value>
+  </data>
+  <data name="CloudProvider_LocalModeNoSync" xml:space="preserve">
+    <value>Modalità locale - nessuna sincronizzazione con il cloud</value>
+  </data>
+  <data name="CloudProvider_NoSyncFolder" xml:space="preserve">
+    <value>Nessuna cartella di sincronizzazione specificata</value>
+  </data>
+  <data name="CloudProvider_FolderAccessible" xml:space="preserve">
+    <value>Cartella accessibile: {0}</value>
+  </data>
+  <data name="CloudProvider_FolderNotFound" xml:space="preserve">
+    <value>Cartella non trovata: {0}</value>
+  </data>
+  <data name="CloudProvider_NoTokenFilePath" xml:space="preserve">
+    <value>Nessun percorso del file token specificato</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- AppsPage XAML                                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Apps_Title" xml:space="preserve">
+    <value>Applicazioni</value>
+  </data>
+  <data name="Apps_Description" xml:space="preserve">
+    <value>Dati di salvataggio su cloud per le tue app iniettate.</value>
+  </data>
+  <data name="Apps_RestoreSaves" xml:space="preserve">
+    <value>Ripristina salvataggi</value>
+  </data>
+  <data name="Apps_Files" xml:space="preserve">
+    <value>file</value>
+  </data>
+  <data name="Apps_ChangeNumber" xml:space="preserve">
+    <value>CN:</value>
+  </data>
+  <data name="Apps_DeleteTooltip" xml:space="preserve">
+    <value>Elimina tutti i salvataggi per questa app</value>
+  </data>
+  <data name="Apps_Back" xml:space="preserve">
+    <value>Indietro</value>
+  </data>
+  <data name="Apps_Refresh" xml:space="preserve">
+    <value>Aggiorna</value>
+  </data>
+  <data name="Apps_RestoreDescription" xml:space="preserve">
+    <value>Ripristina i file da un backup di eliminazione precedente. Ogni eliminazione crea un backup immutabile con marcatura temporale. Il ripristino copia nuovamente i file senza modificare il backup.</value>
+  </data>
+  <data name="Apps_LoadingBackups" xml:space="preserve">
+    <value>Caricamento dei backup in corso...</value>
+  </data>
+  <!-- AppsPage code-behind -->
+  <data name="Apps_DeleteAllSavesTitle" xml:space="preserve">
+    <value>Elimina tutti i salvataggi</value>
+  </data>
+  <data name="Apps_DeletePromptHeader" xml:space="preserve">
+    <value>Eliminare tutti i dati di salvataggio per {0} ({1})?</value>
+  </data>
+  <data name="Apps_DeletePromptWillDelete" xml:space="preserve">
+    <value>Questo assicura che</value>
+  </data>
+  <data name="Apps_DeletePromptDelete" xml:space="preserve">
+    <value>elimina</value>
+  </data>
+  <data name="Apps_DeletePromptLocalStorage" xml:space="preserve">
+    <value>- Archiviazione locale CloudRedirect: {0} file ({1})</value>
+  </data>
+  <data name="Apps_DeletePromptCloudCopies" xml:space="preserve">
+    <value>Copie cloud su {0}</value>
+  </data>
+  <data name="Apps_DeletePromptUserdata" xml:space="preserve">
+    <value>- Dati utente Steam: {0}</value>
+  </data>
+  <data name="Apps_DeletePromptGameSaves" xml:space="preserve">
+    <value>- Salvataggi di gioco: {0}</value>
+  </data>
+  <data name="Apps_DeletePromptSkipped" xml:space="preserve">
+    <value>(Sono stati saltati {0} percorsi che non è stato possibile risolvere: {1})</value>
+  </data>
+  <data name="Apps_DeletePromptWarning" xml:space="preserve">
+    <value>Questa operazione eliminerà i tuoi salvataggi.</value>
+  </data>
+  <data name="Apps_DeletePromptExplanation" xml:space="preserve">
+    <value>I salvataggi locali verranno sottoposti a backup, ma ripristinarli è complesso. Dovresti disabilitare l'archiviazione cloud per il gioco su Steam, ripristinare il backup e quindi avviare il gioco. Se continui, i tuoi salvataggi nel cloud andranno persi. Non ne viene eseguito il backup.</value>
+  </data>
+  <data name="Apps_DeletePromptConsequence" xml:space="preserve">
+    <value>Se continui, il gioco si comporterà come se non ci avessi mai giocato. Al prossimo avvio, inizierai il gioco dall'inizio.</value>
+  </data>
+  <data name="Apps_DeletePromptBeSure" xml:space="preserve">
+    <value>Assicurarsi che</value>
+  </data>
+  <data name="Apps_FinalConfirmTitle" xml:space="preserve">
+    <value>La &lt;g id="1"&gt;conferma finale&lt;/g&gt;.</value>
+  </data>
+  <data name="Apps_FinalConfirmMessage" xml:space="preserve">
+    <value>Questa operazione eliminerà tutti i dati di salvataggio per {0} ({1}).
+
+I salvataggi locali verranno sottoposti a backup, ma le copie nel cloud andranno definitivamente perse. Ripristinare i salvataggi è complicato.
+
+Confermi?</value>
+  </data>
+  <data name="Apps_PartialDeleteTitle" xml:space="preserve">
+    <value>Eliminazione parziale</value>
+  </data>
+  <data name="Apps_PartialDeleteMessage" xml:space="preserve">
+    <value>Impossibile eliminare alcuni dati:
+
+{0}
+
+Backup locale salvato in:
+{1}
+
+Puoi eseguire il ripristino dal pannello Ripristina salvataggi.</value>
+  </data>
+  <data name="Apps_DeletedTitle" xml:space="preserve">
+    <value>Eliminato</value>
+  </data>
+  <data name="Apps_DeletedMessage" xml:space="preserve">
+    <value>Tutti i dati di salvataggio per {0} ({1}) sono stati eliminati.
+
+Backup salvato in:
+{2}
+
+Puoi eseguire il ripristino dal pannello Ripristina salvataggi.</value>
+  </data>
+  <data name="Apps_DeleteFailedTitle" xml:space="preserve">
+    <value>Cancellazione fallita</value>
+  </data>
+  <!-- AppsPage orphan-blob scan + prune -->
+  <data name="Apps_PruneTooltip" xml:space="preserve">
+    <value>Elimina i blob cloud orfani a cui questa app non fa più riferimento</value>
+  </data>
+  <data name="Apps_ScanForOrphans" xml:space="preserve">
+    <value>Esegui la scansione del cloud alla ricerca di elementi orfani</value>
+  </data>
+  <data name="Apps_ScanOrphansExplainTitle" xml:space="preserve">
+    <value>Esegui la scansione del cloud alla ricerca di file orfani</value>
+  </data>
+  <data name="Apps_ScanOrphansExplainMessage" xml:space="preserve">
+    <value>QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS</value>
+  </data>
+  <data name="Apps_ScanningOrphansFormat" xml:space="preserve">
+    <value>Scansione in corso... ({0}/{1})</value>
+  </data>
+  <data name="Apps_ScanLocalOnlyTitle" xml:space="preserve">
+    <value>Cloud Provider</value>
+  </data>
+  <data name="Apps_ScanLocalOnlyMessage" xml:space="preserve">
+    <value>CloudRedirect è configurato per l'archiviazione solo locale. Non è presente alcun cloud in cui eseguire la scansione alla ricerca di blob orfani.</value>
+  </data>
+  <data name="Apps_ScanFailedTitle" xml:space="preserve">
+    <value>Scansione non riuscita</value>
+  </data>
+  <data name="Apps_ScanCompleteCleanFormat" xml:space="preserve">
+    <value>{0} app scansionate - nessun blob cloud orfano trovato.</value>
+  </data>
+  <data name="Apps_ScanCompleteFoundFormat" xml:space="preserve">
+    <value>Trovati {0} blob cloud orfani in {1} app.</value>
+  </data>
+  <data name="Apps_ScanCompletePartialFormat" xml:space="preserve">
+    <value>Impossibile verificare {0} app (annuncio incompleto).</value>
+  </data>
+  <data name="Apps_OrphanSummaryFormat" xml:space="preserve">
+    <value>{0} blob cloud non referenziati</value>
+  </data>
+  <data name="Apps_PruneAll" xml:space="preserve">
+    <value>Elimina tutto</value>
+  </data>
+  <data name="Apps_ReviewOrphans" xml:space="preserve">
+    <value>Controlla gli elementi orfani</value>
+  </data>
+  <data name="Apps_CollapseOrphans" xml:space="preserve">
+    <value>Riduci</value>
+  </data>
+  <data name="Apps_PruneScanningTitle" xml:space="preserve">
+    <value>Analisi dei blob nel cloud in corso...</value>
+  </data>
+  <data name="Apps_PruneButton" xml:space="preserve">
+    <value>Potare</value>
+  </data>
+  <data name="Apps_PruneButtonScanning" xml:space="preserve">
+    <value>Scansione in corso...</value>
+  </data>
+  <data name="Apps_PruneButtonPruning" xml:space="preserve">
+    <value>La potatura</value>
+  </data>
+  <data name="Apps_PruneLocalOnlyTitle" xml:space="preserve">
+    <value>Cloud Provider</value>
+  </data>
+  <data name="Apps_PruneLocalOnlyMessage" xml:space="preserve">
+    <value>CloudRedirect è configurato per l'archiviazione solo locale. Non è presente alcun provider cloud da cui eliminare i blob orfani.</value>
+  </data>
+  <data name="Apps_PruneNoOrphansTitle" xml:space="preserve">
+    <value>Nessun blob orfano</value>
+  </data>
+  <data name="Apps_PruneNoOrphansMessageFormat" xml:space="preserve">
+    <value>Tutti i blob cloud {0} per {1} sono indicizzati dall'indice di salvataggio locale. Non c'è nulla da eliminare.</value>
+  </data>
+  <data name="Apps_PruneListingIncompleteTitle" xml:space="preserve">
+    <value>Annuncio Cloud incompleto</value>
+  </data>
+  <data name="Apps_PruneListingIncompleteMessage" xml:space="preserve">
+    <value>Impossibile recuperare un elenco completo dei blob nel cloud. L'eliminazione di dati parziali comporterebbe il rischio di cancellare salvataggi legittimi, pertanto l'operazione è stata interrotta. Riprova quando la connessione al provider cloud è stabile.
+
+Dettagli: {0}</value>
+  </data>
+  <data name="Apps_PruneConfirmTitle" xml:space="preserve">
+    <value>Elimina blob cloud orfani</value>
+  </data>
+  <data name="Apps_PruneConfirmHeaderFormat" xml:space="preserve">
+    <value>Eliminare {0} blob cloud orfani per {1} ({2})?</value>
+  </data>
+  <data name="Apps_PruneConfirmExplanation" xml:space="preserve">
+    <value>Questi blob esistono nel tuo provider cloud ({0}) ma NON sono indicizzati dall'indice di salvataggio locale (file_tokens.dat). Sono stati lasciati da una sessione precedente, da un'eliminazione non riuscita o da una sostituzione manuale e non verranno mai scaricati o rimossi dal percorso di sincronizzazione normale.</value>
+  </data>
+  <data name="Apps_PruneConfirmPreviewHeader" xml:space="preserve">
+    <value>File da eliminare:</value>
+  </data>
+  <data name="Apps_PruneConfirmMoreFormat" xml:space="preserve">
+    <value>...e altri {0}</value>
+  </data>
+  <data name="Apps_PruneConfirmWarning" xml:space="preserve">
+    <value>Questa operazione non può essere annullata. I salvataggi locali NON saranno interessati.</value>
+  </data>
+  <data name="Apps_PruneFinalConfirmTitle" xml:space="preserve">
+    <value>Conferma eliminazione</value>
+  </data>
+  <data name="Apps_PruneFinalConfirmMessageFormat" xml:space="preserve">
+    <value>Eliminare definitivamente {0} blob cloud orfani per {1}? Questa operazione non può essere annullata.</value>
+  </data>
+  <data name="Apps_PruneCompleteTitle" xml:space="preserve">
+    <value>Eliminazione completata</value>
+  </data>
+  <data name="Apps_PruneCompleteMessageFormat" xml:space="preserve">
+    <value>{0} blob cloud orfani eliminati per {1}.</value>
+  </data>
+  <data name="Apps_PrunePartialTitle" xml:space="preserve">
+    <value>Eliminazione parzialmente completata</value>
+  </data>
+  <data name="Apps_PrunePartialMessageFormat" xml:space="preserve">
+    <value>{0} di {1} blob cloud orfani eliminati per {2}. Impossibile eliminare {3} file:
+
+{4}
+
+Dettagli: {5}</value>
+  </data>
+  <data name="Apps_PruneFailedTitle" xml:space="preserve">
+    <value>Eliminazione non riuscita</value>
+  </data>
+  <data name="Apps_PruneFailedMessageFormat" xml:space="preserve">
+    <value>Impossibile eliminare nessuno dei {0} blob orfani per {1}.
+
+Dettagli: {2}</value>
+  </data>
+  <data name="Apps_SteamNotFound" xml:space="preserve">
+    <value>Steam non trovato</value>
+  </data>
+  <data name="Apps_NoDeleteBackups" xml:space="preserve">
+    <value>Nessun backup di eliminazione trovato.</value>
+  </data>
+  <data name="Apps_BackupCountFormat" xml:space="preserve">
+    <value>{0} backup trovati</value>
+  </data>
+  <data name="Apps_FailedLoadBackups" xml:space="preserve">
+    <value>Impossibile caricare i backup: {0}</value>
+  </data>
+  <data name="Apps_RestoreSavesExperimentalTitle" xml:space="preserve">
+    <value>Ripristina salvataggi (sperimentale)</value>
+  </data>
+  <data name="Apps_RestoreConfirmMessage" xml:space="preserve">
+    <value>Ripristinare i dati salvati dal backup del {0}?
+
+Il backup contiene: {1} file ({2})
+App: {3}
+
+IMPORTANTE: prima di eseguire il ripristino, devi disabilitare Steam Cloud per questo gioco:
+  Steam &gt; fai clic con il pulsante destro del mouse sul gioco &gt; Proprietà &gt; Generale &gt;
+  deseleziona "Mantieni i salvataggi del gioco nel cloud di Steam"
+
+Se Steam Cloud è abilitato, Steam potrebbe sovrascrivere i file ripristinati.
+
+Questa funzionalità è sperimentale. I file esistenti nelle posizioni originali verranno ignorati.
+Il backup stesso non viene mai modificato o eliminato.</value>
+  </data>
+  <data name="Apps_Restoring" xml:space="preserve">
+    <value>Ripristino…</value>
+  </data>
+  <data name="Apps_Restore" xml:space="preserve">
+    <value>Ripristina</value>
+  </data>
+  <data name="Apps_RestoreCompleteTitle" xml:space="preserve">
+    <value>Ripristino completato</value>
+  </data>
+  <data name="Apps_RestoredFormat" xml:space="preserve">
+    <value>{0} file ripristinati.</value>
+  </data>
+  <data name="Apps_RestoredRemotecacheFormat" xml:space="preserve">
+    <value>{0} cache remota/e.</value>
+  </data>
+  <data name="Apps_SkippedFormat" xml:space="preserve">
+    <value>{0} file ignorati (esistono già nella posizione originale).</value>
+  </data>
+  <data name="Apps_ErrorsFormat" xml:space="preserve">
+    <value>{0} errore/i:
+{1}</value>
+  </data>
+  <data name="Apps_RestoreFailedTitle" xml:space="preserve">
+    <value>Ripristino non riuscito</value>
+  </data>
+  <data name="Apps_AppFallbackName" xml:space="preserve">
+    <value>App {0}</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- CleanupPage XAML                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Cleanup_Title" xml:space="preserve">
+    <value>Ripulisci</value>
+  </data>
+  <data name="Cleanup_Description" xml:space="preserve">
+    <value>SteamTools ha reindirizzato i salvataggi nel cloud di tutte le app Lua attraverso l'app 760, contaminando la&lt;appid&gt; cartella //remote/ di ogni app Lua con tutti i file che SteamTools ha sincronizzato con l'app 760. Esegui la scansione per vedere quali app sono interessate, quindi seleziona i file da rimuovere.</value>
+  </data>
+  <data name="Cleanup_OstBanner_Title" xml:space="preserve">
+    <value>OpenSteamTool rilevato</value>
+  </data>
+  <data name="Cleanup_OstBanner_Description" xml:space="preserve">
+    <value>OpenSteamTool non instrada i salvataggi cloud attraverso l'app 760. Questa pagina serve per eliminare i file lasciati da una precedente installazione di SteamTools.</value>
+  </data>
+  <data name="Cleanup_ScanForContamination" xml:space="preserve">
+    <value>Esegui la scansione per rilevare contaminazioni</value>
+  </data>
+  <data name="Cleanup_RestoreFromBackup" xml:space="preserve">
+    <value>Riprista da backup</value>
+  </data>
+  <data name="Cleanup_UndoBannerDescription" xml:space="preserve">
+    <value>Il backup è sicuro: fai clic su Annulla per ripristinare tutti i file nelle loro posizioni originali.</value>
+  </data>
+  <data name="Cleanup_Undo" xml:space="preserve">
+    <value>Annulla</value>
+  </data>
+  <data name="Cleanup_Dismiss" xml:space="preserve">
+    <value>Ignora</value>
+  </data>
+  <data name="Cleanup_ScanningApps" xml:space="preserve">
+    <value>Analisi delle app in corso...</value>
+  </data>
+  <data name="Cleanup_DangerZone" xml:space="preserve">
+    <value>Zona di pericolo</value>
+  </data>
+  <data name="Cleanup_CleanAllSuspectFiles" xml:space="preserve">
+    <value>Pulisci tutti i file sospetti</value>
+  </data>
+  <data name="Cleanup_Back" xml:space="preserve">
+    <value>Indietro</value>
+  </data>
+  <data name="Cleanup_RefreshBackups" xml:space="preserve">
+    <value>Aggiorna backup</value>
+  </data>
+  <data name="Cleanup_RestoreDescription" xml:space="preserve">
+    <value>Ripristina i file da un backup di pulizia precedente. Ogni esecuzione di pulizia crea un backup immutabile con timestamp. Il ripristino copia i file senza modificare il backup.</value>
+  </data>
+  <data name="Cleanup_LoadingBackups" xml:space="preserve">
+    <value>Caricamento dei backup in corso...</value>
+  </data>
+  <!-- CleanupPage code-behind -->
+  <data name="Cleanup_SteamNotFound" xml:space="preserve">
+    <value>Steam non trovato</value>
+  </data>
+  <data name="Cleanup_NoNamespaceApps" xml:space="preserve">
+    <value>Nessuna app dello spazio dei nomi con file trovata.</value>
+  </data>
+  <data name="Cleanup_ScanStatusFormat" xml:space="preserve">
+    <value>{0} app scansionate, {1} file sospetti in {2} app</value>
+  </data>
+  <data name="Cleanup_NukeDescriptionFormat" xml:space="preserve">
+    <value>Rimuovi tutti i {0} file sospetti ({1}) in {2} app in un'unica operazione. Tutto viene sottoposto a backup e può essere ripristinato dalla scheda Ripristina.</value>
+  </data>
+  <data name="Cleanup_ScanFailed" xml:space="preserve">
+    <value>Scansione non riuscita: {0}</value>
+  </data>
+  <data name="Cleanup_Cleaning" xml:space="preserve">
+    <value>Pulizia...</value>
+  </data>
+  <data name="Cleanup_ConfirmCleanAllTitle" xml:space="preserve">
+    <value>Pulisci tutti i file sospetti</value>
+  </data>
+  <data name="Cleanup_ConfirmCleanAllMessage" xml:space="preserve">
+    <value>Questa operazione sposterà {0} file sospetti ({1}) in {2} app nella cartella di backup.
+
+Posizione del backup: cloud_redirect/cleanup_tab_backup/
+
+Tutto può essere ripristinato dalla scheda Ripristina.
+
+Confermi?</value>
+  </data>
+  <data name="Cleanup_CleanupCompleteTitle" xml:space="preserve">
+    <value>Pulizia completata</value>
+  </data>
+  <data name="Cleanup_CleanupCompleteMessage" xml:space="preserve">
+    <value>{0} file spostati nel backup.
+Se necessario, puoi ripristinarli dalla scheda Ripristina.</value>
+  </data>
+  <data name="Cleanup_CleanupFailedTitle" xml:space="preserve">
+    <value>Pulizia non riuscita</value>
+  </data>
+  <data name="Cleanup_CleanedBannerFormat" xml:space="preserve">
+    <value>{0} file ripuliti per il backup.</value>
+  </data>
+  <data name="Cleanup_BackToScan" xml:space="preserve">
+    <value>Torna a Scansione</value>
+  </data>
+  <data name="Cleanup_NoBackupsFound" xml:space="preserve">
+    <value>Nessun backup trovato.</value>
+  </data>
+  <data name="Cleanup_BackupCountFormat" xml:space="preserve">
+    <value>{0} backup trovati</value>
+  </data>
+  <data name="Cleanup_FailedLoadBackups" xml:space="preserve">
+    <value>Impossibile caricare i backup: {0}</value>
+  </data>
+  <data name="Cleanup_RestoreFromBackupTitle" xml:space="preserve">
+    <value>Riprista da backup</value>
+  </data>
+  <data name="Cleanup_RestoreConfirmMessage" xml:space="preserve">
+    <value>Questa operazione copierà i file dal backup su {0} riportandoli nelle loro posizioni originali.
+
+Account: {1}
+File: {2}
+App: {3}
+
+I file esistenti nelle posizioni originali verranno IGNORATI.
+Il backup in sé non viene mai modificato o eliminato.
+
+Continuare?</value>
+  </data>
+  <data name="Cleanup_RestoreCompleteTitle" xml:space="preserve">
+    <value>Ripristino completato</value>
+  </data>
+  <data name="Cleanup_RestoredFormat" xml:space="preserve">
+    <value>{0} file ripristinati, {1} cache remote ripristinate.</value>
+  </data>
+  <data name="Cleanup_SkippedFormat" xml:space="preserve">
+    <value>{0} file ignorati (esistono già nella posizione originale).</value>
+  </data>
+  <data name="Cleanup_ErrorsFormat" xml:space="preserve">
+    <value>Si sono verificati {0} errori:
+{1}</value>
+  </data>
+  <data name="Cleanup_RestoreFailedTitle" xml:space="preserve">
+    <value>Ripristino non riuscito</value>
+  </data>
+  <data name="Cleanup_UndoFailedTitle" xml:space="preserve">
+    <value>Annullamento non riuscito</value>
+  </data>
+  <data name="Cleanup_UndoSteamNotFound" xml:space="preserve">
+    <value>Steam non trovato.</value>
+  </data>
+  <data name="Cleanup_UndoNoBackupFound" xml:space="preserve">
+    <value>Impossibile trovare il backup dell'ultima pulizia. Utilizza Ripristina da backup per trovarlo manualmente.</value>
+  </data>
+  <data name="Cleanup_UndoCompleteTitle" xml:space="preserve">
+    <value>Annullamento completato</value>
+  </data>
+  <!-- Cleanup file classification badges -->
+  <data name="Cleanup_Badge_CrossApp" xml:space="preserve">
+    <value>cross-app</value>
+  </data>
+  <data name="Cleanup_Badge_WrongAppId" xml:space="preserve">
+    <value>ID app errato</value>
+  </data>
+  <data name="Cleanup_Badge_Mangled" xml:space="preserve">
+    <value>storpiato</value>
+  </data>
+  <data name="Cleanup_Badge_Orphan" xml:space="preserve">
+    <value>orfano</value>
+  </data>
+  <data name="Cleanup_Badge_Legit" xml:space="preserve">
+    <value>legit.</value>
+  </data>
+  <data name="Cleanup_Badge_Unknown" xml:space="preserve">
+    <value>sconosciuto</value>
+  </data>
+  <!-- Cleanup file list -->
+  <data name="Cleanup_SuspectFiles" xml:space="preserve">
+    <value>File sospetti</value>
+  </data>
+  <data name="Cleanup_Unknown" xml:space="preserve">
+    <value>Sconosciuto</value>
+  </data>
+  <data name="Cleanup_Legitimate" xml:space="preserve">
+    <value>O riservatari, o legittimari</value>
+  </data>
+  <data name="Cleanup_GroupHeaderFormat" xml:space="preserve">
+    <value>{0} ({1})</value>
+  </data>
+  <data name="Cleanup_Clean" xml:space="preserve">
+    <value>pulito</value>
+  </data>
+  <data name="Cleanup_Suspect" xml:space="preserve">
+    <value>{0} sospetto</value>
+  </data>
+  <data name="Cleanup_FilesCount" xml:space="preserve">
+    <value>{0} file</value>
+  </data>
+  <data name="Cleanup_ReviewFiles" xml:space="preserve">
+    <value>Rivedi file</value>
+  </data>
+  <data name="Cleanup_ViewFiles" xml:space="preserve">
+    <value>Vedi files</value>
+  </data>
+  <data name="Cleanup_Collapse" xml:space="preserve">
+    <value>Riduci</value>
+  </data>
+  <data name="Cleanup_SelectAllSuspect" xml:space="preserve">
+    <value>Seleziona tutti i sospetti</value>
+  </data>
+  <data name="Cleanup_DeselectAll" xml:space="preserve">
+    <value>Deseleziona tutto</value>
+  </data>
+  <data name="Cleanup_CleanSelected" xml:space="preserve">
+    <value>Pulisci selezione</value>
+  </data>
+  <data name="Cleanup_NothingSelectedTitle" xml:space="preserve">
+    <value>Nessun elemento selezionato</value>
+  </data>
+  <data name="Cleanup_NothingSelectedMessage" xml:space="preserve">
+    <value>Seleziona i file da rimuovere spuntando le caselle.</value>
+  </data>
+  <data name="Cleanup_ConfirmCleanupTitle" xml:space="preserve">
+    <value>Conferma pulizia</value>
+  </data>
+  <data name="Cleanup_ConfirmCleanupMessage" xml:space="preserve">
+    <value>Questa operazione sposterà {0} file ({1}) nella cartella di backup.
+
+Posizione del backup: cloud_redirect/cleanup_tab_backup/{2}/
+
+I file possono essere ripristinati dalla scheda Ripristina. Continuare?</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- SettingsPage XAML                                                  -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Settings_Title" xml:space="preserve">
+    <value>Impostazioni</value>
+  </data>
+  <data name="Settings_Updates" xml:space="preserve">
+    <value>Aggiornamenti</value>
+  </data>
+  <data name="Settings_CheckForUpdates" xml:space="preserve">
+    <value>Verifica la disponibilità di Aggiornamenti</value>
+  </data>
+  <data name="Settings_CheckForUpdatesHint" xml:space="preserve">
+    <value>Fai clic per verificare la disponibilità di una versione più recente.</value>
+  </data>
+  <data name="Settings_Check" xml:space="preserve">
+    <value>Verifica</value>
+  </data>
+  <data name="Settings_Download" xml:space="preserve">
+    <value>Download</value>
+  </data>
+  <data name="Settings_DangerZone" xml:space="preserve">
+    <value>Zona di pericolo</value>
+  </data>
+  <data name="Settings_ResetCacheTitle" xml:space="preserve">
+    <value>Reimposta la cache locale di CloudRedirect</value>
+  </data>
+  <data name="Settings_ResetCacheDescription" xml:space="preserve">
+    <value>Elimina la cache locale di CloudRedirect. Questa operazione rimuove solo la cache e impone al provider cloud di eseguire nuovamente la sincronizzazione.</value>
+  </data>
+  <data name="Settings_Reset" xml:space="preserve">
+    <value>Reset</value>
+  </data>
+  <data name="Settings_About" xml:space="preserve">
+    <value>Informazioni</value>
+  </data>
+  <data name="Settings_CloudRedirect" xml:space="preserve">
+    <value>CloudRedirect</value>
+  </data>
+  <data name="Settings_AboutDescription" xml:space="preserve">
+    <value>Salvataggi su cloud per i giochi Steam non di proprietà</value>
+  </data>
+  <data name="Settings_GitHub" xml:space="preserve">
+    <value>GitHub</value>
+  </data>
+  <!-- SettingsPage code-behind -->
+  <data name="Settings_VersionFormat" xml:space="preserve">
+    <value>{0}.{1}.{2}</value>
+  </data>
+  <data name="Settings_Checking" xml:space="preserve">
+    <value>Verifica...</value>
+  </data>
+  <data name="Settings_ContactingGitHub" xml:space="preserve">
+    <value>Contatto con GitHub in corso...</value>
+  </data>
+  <data name="Settings_UpdateAvailableFormat" xml:space="preserve">
+    <value>Aggiornamento disponibile: {0}</value>
+  </data>
+  <data name="Settings_NewerVersionAvailable" xml:space="preserve">
+    <value>È disponibile una versione più recente. Stai utilizzando la versione v{0}.</value>
+  </data>
+  <data name="Settings_UpToDate" xml:space="preserve">
+    <value>Aggiornata</value>
+  </data>
+  <data name="Settings_LatestVersionFormat" xml:space="preserve">
+    <value>Stai utilizzando la versione più recente (v{0}).</value>
+  </data>
+  <data name="Settings_LatestReleaseFormat" xml:space="preserve">
+    <value>Ultima versione: {0}</value>
+  </data>
+  <data name="Settings_CouldNotCompare" xml:space="preserve">
+    <value>Impossibile confrontare le versioni automaticamente.</value>
+  </data>
+  <data name="Settings_FailedToCheck" xml:space="preserve">
+    <value>Impossibile verificare: {0}</value>
+  </data>
+  <data name="Settings_ConfirmResetTitle" xml:space="preserve">
+    <value>Conferma Reset</value>
+  </data>
+  <data name="Settings_ConfirmResetMessage" xml:space="preserve">
+    <value>Questa operazione eliminerà la cache locale di CloudRedirect e forzerà il provider cloud a eseguire nuovamente la sincronizzazione.
+
+Confermi?</value>
+  </data>
+  <data name="Settings_Done" xml:space="preserve">
+    <value>Fine</value>
+  </data>
+  <data name="Settings_ResetDoneMessage" xml:space="preserve">
+    <value>La cache locale è stata ripristinata. Il provider cloud eseguirà nuovamente la sincronizzazione al prossimo avvio.</value>
+  </data>
+  <data name="Settings_FailedReset" xml:space="preserve">
+    <value>Impossibile reimpostare: {0}</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- DisclaimerWindow XAML                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Disclaimer_WindowTitle" xml:space="preserve">
+    <value>Modalità cambio</value>
+  </data>
+  <data name="Disclaimer_Heading" xml:space="preserve">
+    <value>La vita è fatta di scelte.</value>
+  </data>
+  <data name="Disclaimer_Intro" xml:space="preserve">
+    <value>Qui c'era una schermata spaventosa. Ora quella schermata non c'è più. La vita è fatta di scelte. Voglio dire, la vita riguarda davvero gli altri, ma è un argomento un po' pesante per una schermata di avviso. O meglio, una ex schermata di avviso.</value>
+  </data>
+  <data name="Disclaimer_HowItWorks" xml:space="preserve">
+    <value>Cloud Redirect fa cose molto strane che comportano il reindirizzamento delle operazioni di Steam Cloud verso un provider di tua scelta. Se tale provider è specificamente Google Drive, hai accesso al controllo delle versioni dei file di Google Drive. Puoi scaricare versioni precedenti dei salvataggi.</value>
+  </data>
+  <data name="Disclaimer_TrackRecord" xml:space="preserve">
+    <value>QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS</value>
+  </data>
+  <data name="Disclaimer_ChoiceHeading" xml:space="preserve">
+    <value>È ora di fare una scelta.</value>
+  </data>
+  <data name="Disclaimer_ChoiceIntegrity" xml:space="preserve">
+    <value>Se ciò che ti preoccupa maggiormente è l'integrità dei tuoi salvataggi su disco, questo potrebbe non essere lo strumento adatto a te. Per me e per molti altri ha funzionato bene, ma potrebbe non fare al caso tuo.</value>
+  </data>
+  <data name="Disclaimer_ChoiceBackup" xml:space="preserve">
+    <value>Se il tuo scenario di errore è "reinstallazione di Windows e dimenticanza di eseguire il backup di tutti i salvataggi/guasto hardware/crash del gioco e danneggiamento del salvataggio", il CR può aiutarti.</value>
+  </data>
+  <data name="Disclaimer_ChoiceMultiPC" xml:space="preserve">
+    <value>Se vuoi giocare su due (o più) PC diversi, CR è il modo migliore per farlo. È più affidabile di qualsiasi altra cosa.</value>
+  </data>
+  <data name="Disclaimer_Closing" xml:space="preserve">
+    <value>Fai la tua scelta. Nessun giudizio.</value>
+  </data>
+  <data name="Disclaimer_Cancel" xml:space="preserve">
+    <value>Non per me.</value>
+  </data>
+  <data name="Disclaimer_AcceptButton" xml:space="preserve">
+    <value>Abilitare la modalità di reindirizzamento cloud?</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Dialog.cs                                                          -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Dialog_OK" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dialog_Yes" xml:space="preserve">
+    <value>Sì</value>
+  </data>
+  <data name="Dialog_No" xml:space="preserve">
+    <value>No</value>
+  </data>
+  <data name="Dialog_YesCountdownFormat" xml:space="preserve">
+    <value>Sì ({0})</value>
+  </data>
+  <data name="Dialog_YesDeleteEverything" xml:space="preserve">
+    <value>Eliminare tutto</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- SteamDetector.cs                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Steam_IsRunningTitle" xml:space="preserve">
+    <value>Il vapore è in funzione</value>
+  </data>
+  <data name="Steam_IsRunningMessage" xml:space="preserve">
+    <value>È necessario chiudere Steam prima di continuare. Chiudi Steam e riprova.</value>
+  </data>
+  <!-- CloudConfig.DisplayName -->
+  <data name="Provider_GoogleDrive" xml:space="preserve">
+    <value>Google Drive</value>
+  </data>
+  <data name="Provider_OneDrive" xml:space="preserve">
+    <value>OneDrive</value>
+  </data>
+  <data name="Provider_FolderNetworkDrive" xml:space="preserve">
+    <value>Cartella / Unità di rete</value>
+  </data>
+  <data name="Provider_R2" xml:space="preserve">
+    <value>Cloudflare R2</value>
+  </data>
+  <data name="Provider_S3" xml:space="preserve">
+    <value>Compatibile con S3</value>
+  </data>
+  <data name="Provider_LocalOnly" xml:space="preserve">
+    <value>Solo locale</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- BackupListBuilder.cs                                               -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Backup_UnknownApp" xml:space="preserve">
+    <value>App sconosciuta</value>
+  </data>
+  <data name="Backup_AppIdFormat" xml:space="preserve">
+    <value>ID app {0}</value>
+  </data>
+  <data name="Backup_Legacy" xml:space="preserve">
+    <value>eredità</value>
+  </data>
+  <data name="Backup_Recent" xml:space="preserve">
+    <value>recente</value>
+  </data>
+  <data name="Backup_FileCountFormat" xml:space="preserve">
+    <value>File {0}</value>
+  </data>
+  <data name="Backup_OperationsFormat" xml:space="preserve">
+    <value>{0} op(s)</value>
+  </data>
+  <data name="Backup_OtherAppsFormat" xml:space="preserve">
+    <value>(+ {0} altra app{1})</value>
+  </data>
+  <data name="Backup_Preview" xml:space="preserve">
+    <value>Anteprima</value>
+  </data>
+  <data name="Backup_HidePreview" xml:space="preserve">
+    <value>Nascondi l'anteprima</value>
+  </data>
+  <data name="Backup_Loading" xml:space="preserve">
+    <value>Caricamento in corso...</value>
+  </data>
+  <data name="Backup_NoFilesOnDisk" xml:space="preserve">
+    <value>Nessun file di backup trovato sul disco</value>
+  </data>
+  <!-- Shared preview/restore text -->
+  <data name="Preview_SummaryFormat" xml:space="preserve">
+    <value>Anteprima: {0} file da ripristinare, {1} ignorati (già esistenti), {2} cache remote</value>
+  </data>
+  <data name="Preview_Failed" xml:space="preserve">
+    <value>Anteprima non riuscita</value>
+  </data>
+  <data name="Preview_ErrorsHeader" xml:space="preserve">
+    <value>Errori:
+{0}</value>
+  </data>
+  <data name="Preview_FailedTitle" xml:space="preserve">
+    <value>Anteprima non riuscita</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- EmbeddedDll.cs                                                     -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="EmbeddedDll_NotEmbedded" xml:space="preserve">
+    <value>cloud_redirect.dll non è integrato in questa build</value>
+  </data>
+  <data name="EmbeddedDll_InUse" xml:space="preserve">
+    <value>cloud_redirect.dll è in uso (chiudi prima Steam)</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Common / Shared                                                    -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Common_Info" xml:space="preserve">
+    <value>Info</value>
+  </data>
+  <data name="Common_Error" xml:space="preserve">
+    <value>Errore</value>
+  </data>
+  <data name="Common_UpdateFailed" xml:space="preserve">
+    <value>Aggiornamento non riuscito</value>
+  </data>
+  <!-- OAuthService browser pages (user-facing HTML) -->
+  <data name="OAuth_AuthSuccessTitle" xml:space="preserve">
+    <value>Autorizzazione riuscita</value>
+  </data>
+  <data name="OAuth_AuthSuccessBody" xml:space="preserve">
+    <value>Puoi chiudere questa scheda e tornare a CloudRedirect.</value>
+  </data>
+  <data name="OAuth_AuthFailedTitle" xml:space="preserve">
+    <value>Autorizzazione noni concessa</value>
+  </data>
+  <data name="OAuth_AuthFailedBody" xml:space="preserve">
+    <value>Riavviare per riprovare.</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Language Selector (SettingsPage)                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Settings_Language" xml:space="preserve">
+    <value>Lingua</value>
+  </data>
+  <data name="Settings_LanguageHint" xml:space="preserve">
+    <value>Seleziona la tua lingua preferita. Le modifiche avranno effetto dopo il riavvio.</value>
+  </data>
+  <data name="Settings_RestartRequired" xml:space="preserve">
+    <value>È necessario riavviare per cambiare la lingua.</value>
+  </data>
+  <data name="Settings_RestartNow" xml:space="preserve">
+    <value>Riavvia ora</value>
+  </data>
+  <data name="Settings_FailedSaveLanguage" xml:space="preserve">
+    <value>Impossibile salvare la preferenza della lingua: {0}</value>
+  </data>
+  <data name="Settings_FailedSaveSync" xml:space="preserve">
+    <value>Impossibile salvare le impostazioni di sincronizzazione: {0}</value>
+  </data>
+  <data name="Settings_SystemDefault" xml:space="preserve">
+    <value>Predefinita</value>
+  </data>
+  <data name="Settings_LanguageEnglish" xml:space="preserve">
+    <value>Inglese</value>
+  </data>
+  <data name="Settings_LanguageSpanish" xml:space="preserve">
+    <value>Español</value>
+  </data>
+  <data name="Settings_LanguagePortuguese" xml:space="preserve">
+    <value>Português (Brasil)</value>
+  </data>
+  <data name="Settings_LanguageSimplifiedChinese" xml:space="preserve">
+    <value>简体中文</value>
+  </data>
+  <data name="Settings_LanguageItalian" xml:space="preserve">
+    <value>Italiano</value>
+  </data>
+  <data name="Settings_Sync" xml:space="preserve">
+    <value>Sincronizza</value>
+  </data>
+  <data name="Settings_SyncHint" xml:space="preserve">
+    <value>Queste impostazioni determinano quali dati vengono sincronizzati tra i tuoi PC tramite il provider cloud. Le modifiche diventano effettive dopo il riavvio di Steam.</value>
+  </data>
+  <data name="Settings_SyncAchievements" xml:space="preserve">
+    <value>Sincronizza i risultati</value>
+  </data>
+  <data name="Settings_SyncAchievementsHint" xml:space="preserve">
+    <value>Carica e unisci i progressi degli obiettivi per le app lua su tutti i PC.</value>
+  </data>
+  <data name="Settings_SyncPlaytime" xml:space="preserve">
+    <value>Sincronizza il tempo di riproduzione</value>
+  </data>
+  <data name="Settings_SyncPlaytimeHint" xml:space="preserve">
+    <value>Carica e unisci i dati relativi al tempo di gioco per le app lua su tutti i PC.</value>
+  </data>
+  <data name="CloudProvider_UploadInFlight" xml:space="preserve">
+    <value>Dimensione del caricamento simultaneo</value>
+  </data>
+  <data name="CloudProvider_UploadInFlightHint" xml:space="preserve">
+    <value>Controlla la dimensione massima dei file dei caricamenti simultanei. L'aumento NON velocizzerà i caricamenti, ma potrebbe impedire il caricamento di più salvataggi di grandi dimensioni. Le modifiche non sono consigliate. Apporta modifiche solo se sai cosa stai facendo.</value>
+  </data>
+  <data name="CloudProvider_UploadInFlightValue" xml:space="preserve">
+    <value>{0} MB</value>
+  </data>
+  <data name="CloudProvider_UploadInFlightConservative" xml:space="preserve">
+    <value>Cassaforte (24)</value>
+  </data>
+  <data name="CloudProvider_UploadInFlightBalanced" xml:space="preserve">
+    <value>Equilibrato (44)</value>
+  </data>
+  <data name="CloudProvider_UploadInFlightAggressive" xml:space="preserve">
+    <value>Aggressivo (64)</value>
+  </data>
+  <data name="Settings_SyncLuas" xml:space="preserve">
+    <value>File Lua</value>
+  </data>
+  <data name="Settings_SyncLuasHint" xml:space="preserve">
+    <value>Sincronizza i file lua tra i PC in modo da non doverli installare di nuovo.</value>
+  </data>
+  <data name="Settings_AutoUpdateDll" xml:space="preserve">
+    <value>Aggiornamento automatico</value>
+  </data>
+  <data name="Settings_AutoUpdateDllHint" xml:space="preserve">
+    <value>Cerca e installa automaticamente le versioni più recenti della DLL CloudRedirect all'avvio di Steam. L'aggiornamento entrerà in vigore al successivo riavvio di Steam.</value>
+  </data>
+  <data name="Settings_Extra" xml:space="preserve">
+    <value>Qualità della vita</value>
+  </data>
+  <data name="Settings_ExtraHint" xml:space="preserve">
+    <value>Optional che non fanno parte della sincronizzazione cloud.</value>
+  </data>
+  <data name="Settings_ShowNonSteamGame" xml:space="preserve">
+    <value>Mostra gioco Lua nello stato</value>
+  </data>
+  <data name="Settings_ShowNonSteamGameHint" xml:space="preserve">
+    <value>Quando giochi a un gioco sbloccato da un Lua, mostralo come tuo stato Steam invece di apparire online ma non attivamente in un gioco.</value>
+  </data>
+  <data name="Settings_Experimental" xml:space="preserve">
+    <value>Funzioni sperimentali</value>
+  </data>
+  <data name="Settings_ExperimentalHint" xml:space="preserve">
+    <value>SEGNAPOSTO LOREM IPSUM</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Cloud Redirect Toggle                                               -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Settings_CloudRedirectEnabled" xml:space="preserve">
+    <value>Abilita il reindirizzamento del salvataggio nel cloud</value>
+  </data>
+  <data name="Settings_CloudRedirectEnabledHint" xml:space="preserve">
+    <value>Quando è abilitata, i salvataggi nel cloud per le app lua vengono intercettati e archiviati localmente (e, facoltativamente, sincronizzati con il tuo provider di servizi cloud). Quando è disabilitata, sono attivi solo il blocco del manifest e le patch. Le modifiche diventano effettive dopo il riavvio di Steam.</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Manifest Pinning                                                    -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Settings_ManifestPinning" xml:space="preserve">
+    <value>Blocco del manifesto</value>
+  </data>
+  <data name="Settings_ManifestPinningHint" xml:space="preserve">
+    <value>Controlla se le app lua possono essere bloccate su versioni specifiche. I blocchi per singola app possono essere configurati nel file di configurazione nella cartella di Steam. Le modifiche diventano effettive dopo il riavvio di Steam.</value>
+  </data>
+  <data name="Settings_ManifestPinningEnabled" xml:space="preserve">
+    <value>Abilita il blocco del manifesto</value>
+  </data>
+  <data name="Settings_ManifestPinningEnabledHint" xml:space="preserve">
+    <value>Se abilitate, le app Lua possono essere bloccate su versioni specifiche.</value>
+  </data>
+  <data name="Settings_AutoComment" xml:space="preserve">
+    <value>ID impostazione commento automatico</value>
+  </data>
+  <data name="Settings_AutoCommentHint" xml:space="preserve">
+    <value>Se abilitato, il SetManifestID specificato nel file lua verrà trattato come se fosse commentato. Se disabilitato, il SetManifestID verrà rispettato, il che significa che il tuo gioco sarà bloccato sulla versione specificata nel lua. Questa impostazione non modifica mai i file lua sul disco.</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Per-app Manifest Pins                                               -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Pin_PerAppTitle" xml:space="preserve">
+    <value>App Lua</value>
+  </data>
+  <data name="Pin_PerAppHint" xml:space="preserve">
+    <value>Questi sono i tuoi giochi/app lua. Abilita l'app riportata di seguito per associarla alla versione specificata nel file lua. Quando il commento automatico è attivo, verranno bloccate solo le app abilitate qui. Le modifiche diventano effettive dopo il riavvio di Steam.</value>
+  </data>
+  <data name="Pin_AppId" xml:space="preserve">
+    <value>ID app</value>
+  </data>
+  <data name="Pin_DepotId" xml:space="preserve">
+    <value>ID deposito</value>
+  </data>
+  <data name="Pin_ManifestId" xml:space="preserve">
+    <value>ID manifesto</value>
+  </data>
+  <data name="Pin_Add" xml:space="preserve">
+    <value>Aggiungi</value>
+  </data>
+  <data name="Pin_Remove" xml:space="preserve">
+    <value>Rimuovi</value>
+  </data>
+  <data name="Pin_NoEntries" xml:space="preserve">
+    <value>Nessun file lua con setManifestid trovato.</value>
+  </data>
+  <data name="Pin_AppFallbackName" xml:space="preserve">
+    <value>App {0}</value>
+  </data>
+  <data name="Pin_FailedSavePinConfig" xml:space="preserve">
+    <value>Impossibile salvare la configurazione del PIN: {0}</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Search                                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Search_Placeholder" xml:space="preserve">
+    <value>Cerca per nome o ID ...</value>
+  </data>
+  <!-- ═══════════════════════ Parental Controls ═════════════════════════ -->
+  <data name="Settings_Parental" xml:space="preserve">
+    <value>Famiglia Steam</value>
+  </data>
+  <data name="Settings_ParentalHint" xml:space="preserve">
+    <value>Disabilita le restrizioni Famiglia di Steam</value>
+  </data>
+  <data name="Settings_ParentalIgnorePlaytime" xml:space="preserve">
+    <value>Ignora le restrizioni sul tempo di gioco</value>
+  </data>
+  <data name="Settings_ParentalIgnorePlaytimeHint" xml:space="preserve">
+    <value>Disattiva le restrizioni sul tempo di gioco. Segnala il tempo fino al limite impostato, ma non oltre.</value>
+  </data>
+  <data name="Settings_ParentalBypassPlaytime" xml:space="preserve">
+    <value>Disattiva le restrizioni familiari</value>
+  </data>
+  <data name="Settings_ParentalBypassPlaytimeHint" xml:space="preserve">
+    <value>Non vengono applicate restrizioni per famiglie lato client.</value>
+  </data>
+  <!-- ═══════════════════════ App Update Banner ═════════════════════════ -->
+  <data name="AppUpdate_Skip" xml:space="preserve">
+    <value>Salta</value>
+  </data>
+  <data name="AppUpdate_UpdateNow" xml:space="preserve">
+    <value>Aggiorna subito</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- News Page                                                           -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="News_WhatsNew" xml:space="preserve">
+    <value>Quali sono le novità?</value>
+  </data>
+  <data name="News_AchievementSync_Title" xml:space="preserve">
+    <value>Sincronizzazione dei risultati e del tempo di gioco</value>
+  </data>
+  <data name="News_AchievementSync_Description" xml:space="preserve">
+    <value>Ora è possibile sincronizzare i risultati e il tempo di gioco con il cloud! È supportato il gioco su più dispositivi. Funziona attraverso i normali sistemi Steam. Attiva nelle Impostazioni se ti interessa. Tieni presente che questa funzione è sperimentale!</value>
+  </data>
+  <data name="News_ShowLuaGame_Title" xml:space="preserve">
+    <value>Mostra gioco Lua nello stato</value>
+  </data>
+  <data name="News_ShowLuaGame_Description" xml:space="preserve">
+    <value>Ora le app Lua possono essere visualizzate nel tuo stato Steam. Vengono visualizzate come giochi non Steam con il nome corretto. Questa modifica è attiva per impostazione predefinita. Disattivala nelle Impostazioni se non la desideri.</value>
+  </data>
+  <data name="News_760CleanUp_Title" xml:space="preserve">
+    <value>RIPULIRE</value>
+  </data>
+  <data name="News_760CleanUp_Description" xml:space="preserve">
+    <value>È disponibile un nuovo strumento (sperimentale) in grado di eliminare i salvataggi caricati da SteamTools su AppID 760. Per ulteriori informazioni, leggi le note di rilascio su Github.</value>
+  </data>
+  <data name="News_AndMore_Title" xml:space="preserve">
+    <value>... e molto di più.</value>
+  </data>
+  <data name="News_AndMore_Description" xml:space="preserve">
+    <value>Correzioni di bug, miglioramenti delle prestazioni di Google Drive, lavori di preparazione per i futuri aggiornamenti, funzionalità non annunciate sparse nell'interfaccia utente di CR. Divertimento per tutti!</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Setup Page                                                          -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Cloud Provider & Stats                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="CloudProvider_Authenticated" xml:space="preserve">
+    <value>Autenticato</value>
+  </data>
+  <data name="Stats_LoadingFromCloud" xml:space="preserve">
+    <value>Caricamento dei dati dal cloud in corso...</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Settings - Quality of Life                                          -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Settings_AutoUpdate" xml:space="preserve">
+    <value>Aggiornamento automatico</value>
+  </data>
+  <data name="Settings_AutoUpdate_Description" xml:space="preserve">
+    <value>Scarica automaticamente la versione più recente della DLL di reindirizzamento cloud all'avvio di Steam</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- 760 Clean Up Page                                                   -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Cloud760_Title" xml:space="preserve">
+    <value>RIPULIRE</value>
+  </data>
+  <data name="Cloud760_Description" xml:space="preserve">
+    <value>Visualizza ed elimina i salvataggi che SteamTools ha scritto in 760 (Screenshot di Steam). In questo modo, SteamTools non scaricherà nuovamente quei salvataggi quando verrà eseguito senza le patch CloudRedirect, evitando che SteamTools contamini i dati utente di ogni gioco iniettato.</value>
+  </data>
+  <data name="Cloud760_Connect" xml:space="preserve">
+    <value>Connettiti</value>
+  </data>
+  <data name="Cloud760_Refresh" xml:space="preserve">
+    <value>Aggiorna</value>
+  </data>
+  <data name="Cloud760_NoFilesYet" xml:space="preserve">
+    <value>NESSUN FILE</value>
+  </data>
+  <data name="Cloud760_NoFilesYet_Description" xml:space="preserve">
+    <value>Connettiti per caricare i tuoi file cloud AppID 760. Se non viene visualizzato nulla, apri la console di Steam ed esegui </value>
+  </data>
+  <data name="Cloud760_ThenRefresh" xml:space="preserve">
+    <value>, quindi Aggiorna.</value>
+  </data>
+  <data name="Cloud760_OpenConsole" xml:space="preserve">
+    <value>Apri console</value>
+  </data>
+  <data name="Cloud760_CopyCommand" xml:space="preserve">
+    <value>Copia comando</value>
+  </data>
+  <data name="Cloud760_SelectAll" xml:space="preserve">
+    <value>Seleziona tutto</value>
+  </data>
+  <data name="Cloud760_Clear" xml:space="preserve">
+    <value>Cancella</value>
+  </data>
+  <data name="Cloud760_DeleteCloudFiles" xml:space="preserve">
+    <value>Elimina i file nel cloud</value>
+  </data>
+  <data name="Cloud760_DeleteWarning" xml:space="preserve">
+    <value>La rimozione dei file in questa sezione è permanente e non può essere annullata.</value>
+  </data>
+  <data name="Cloud760_DeleteSelected" xml:space="preserve">
+    <value>Elimina selezionato</value>
+  </data>
+  <data name="Cloud760_DeleteAll" xml:space="preserve">
+    <value>Cancella Tutti</value>
+  </data>
+  <data name="Cloud760_FilesSelected" xml:space="preserve">
+    <value>{0} di {1} selezionati</value>
+  </data>
+  <data name="Cloud760_FilesCount" xml:space="preserve">
+    <value>File {0}</value>
+  </data>
+  <data name="Cloud760_ConsoleOpened" xml:space="preserve">
+    <value>Console Steam aperta. Esegui "cloud_sync_up {0}", quindi Connetti.</value>
+  </data>
+  <data name="Cloud760_CommandCopied" xml:space="preserve">
+    <value>"cloud_sync_up {0}" copiato negli appunti. Incollalo nella console di Steam.</value>
+  </data>
+  <data name="Cloud760_Connecting" xml:space="preserve">
+    <value>Connessione al cloud di Steam come AppID {0}...</value>
+  </data>
+  <data name="Cloud760_QuotaUsed" xml:space="preserve">
+    <value>{0} / {1} utilizzati</value>
+  </data>
+  <data name="Cloud760_ConnectedNoFiles" xml:space="preserve">
+    <value>Connesso all'AppID {0}, ma non sono stati trovati file cloud.</value>
+  </data>
+  <data name="Cloud760_Refreshing" xml:space="preserve">
+    <value>Aggiornamento in corso...</value>
+  </data>
+  <data name="Cloud760_LoadedFiles" xml:space="preserve">
+    <value>File {0} caricati per AppID {1}.</value>
+  </data>
+  <data name="Cloud760_DeletingFiles" xml:space="preserve">
+    <value>Eliminazione dei file {0} in corso...</value>
+  </data>
+  <data name="Cloud760_DeletedFiles" xml:space="preserve">
+    <value>File {0} eliminati</value>
+  </data>
+  <data name="Cloud760_DeletedFilesFailed" xml:space="preserve">
+    <value>Eliminazione dei file {0} riuscita, eliminazione di {1} non riuscita.</value>
+  </data>
+  <data name="Cloud760_Error" xml:space="preserve">
+    <value>Errore: {0}</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- OAuth / Authentication                                              -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="OAuth_Authenticated" xml:space="preserve">
+    <value>Autenticato</value>
+  </data>
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <!-- Migration                                                           -->
+  <!-- ═══════════════════════════════════════════════════════════════════ -->
+  <data name="Nav_Migration" xml:space="preserve">
+    <value>Migrazione</value>
+  </data>
+  <data name="Migration_Title" xml:space="preserve">
+    <value>Migrazione dei dati cloud</value>
+  </data>
+  <data name="Migration_Description" xml:space="preserve">
+    <value>Copia tutti i dati di salvataggio nel cloud da un provider a un altro. I dati di origine vengono mantenuti intatti.</value>
+  </data>
+  <data name="Migration_Source" xml:space="preserve">
+    <value>Origine</value>
+  </data>
+  <data name="Migration_Destination" xml:space="preserve">
+    <value>Destinazione</value>
+  </data>
+  <data name="Migration_SteamAccount" xml:space="preserve">
+    <value>Account Steam</value>
+  </data>
+  <data name="Migration_SameProvider" xml:space="preserve">
+    <value>L'origine e la destinazione devono essere fornitori diversi.</value>
+  </data>
+  <data name="Migration_CheckingCredentials" xml:space="preserve">
+    <value>Controllo credenziali ...</value>
+  </data>
+  <data name="Migration_StartMigration" xml:space="preserve">
+    <value>Inizio migrazione dati.</value>
+  </data>
+  <data name="Migration_Migrating" xml:space="preserve">
+    <value>Migrazione in corso...</value>
+  </data>
+  <data name="Migration_Starting" xml:space="preserve">
+    <value>Avvio in corso...</value>
+  </data>
+  <data name="Migration_Cancelling" xml:space="preserve">
+    <value>Cancellazione...</value>
+  </data>
+  <data name="Migration_Cancel" xml:space="preserve">
+    <value>Annulla</value>
+  </data>
+  <data name="Migration_Back" xml:space="preserve">
+    <value>Indietro</value>
+  </data>
+  <data name="Migration_RetryFailed" xml:space="preserve">
+    <value>Riprova con i file non riusciti</value>
+  </data>
+  <data name="Migration_SwitchProvider" xml:space="preserve">
+    <value>Cambia provider attivo</value>
+  </data>
+  <data name="Migration_Complete" xml:space="preserve">
+    <value>Migrazione completata</value>
+  </data>
+  <data name="Migration_CompleteWithErrors" xml:space="preserve">
+    <value>Migrazione completata con errori</value>
+  </data>
+  <data name="Migration_Failed" xml:space="preserve">
+    <value>Migrazione non riuscita</value>
+  </data>
+  <data name="Migration_Cancelled" xml:space="preserve">
+    <value>Migrazione annullata</value>
+  </data>
+  <data name="Migration_NoSteamPath" xml:space="preserve">
+    <value>Percorso Steam non trovato</value>
+  </data>
+  <data name="Migration_NoLocalData" xml:space="preserve">
+    <value>Nessun dato cloud locale trovato</value>
+  </data>
+  <data name="Migration_NoAccounts" xml:space="preserve">
+    <value>Nessun account trovato nella memoria locale</value>
+  </data>
+  <data name="Migration_SwitchedTo" xml:space="preserve">
+    <value>Passato a {0}</value>
+  </data>
+  <data name="Migration_SwitchedToActive" xml:space="preserve">
+    <value>Ora utilizza {0} per i salvataggi nel cloud.</value>
+  </data>
+  <data name="Migration_NowUsing" xml:space="preserve">
+    <value>Stai già utilizzando {0} per i salvataggi cloud.</value>
+  </data>
+  <data name="Migration_ActiveProvider" xml:space="preserve">
+    <value>Provider attivo</value>
+  </data>
+  <data name="Migration_ScanningSource" xml:space="preserve">
+    <value>Analisi del provider di origine in corso...</value>
+  </data>
+</root>

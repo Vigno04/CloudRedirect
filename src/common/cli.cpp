@@ -828,6 +828,186 @@ std::string CmdPublishFullManifest(const std::string& provider, const std::strin
     });
 }
 
+std::string CmdFetchCloudState(const std::string& provider, const std::string& accountId, const std::string& appId) {
+    std::string tokenPath = GetTokenPath(provider);
+    if (tokenPath.empty()) {
+        return JsonError("Cannot determine config directory");
+    }
+
+    uint32_t parsedAccountId = static_cast<uint32_t>(std::strtoul(accountId.c_str(), nullptr, 10));
+    uint32_t parsedAppId = static_cast<uint32_t>(std::strtoul(appId.c_str(), nullptr, 10));
+    if (parsedAccountId == 0 || parsedAppId == 0) {
+        return JsonError("Invalid account_id or app_id");
+    }
+
+    auto prov = CreateCloudProvider(provider);
+    if (!prov) {
+        return JsonError("Unknown provider: " + provider);
+    }
+    if (!prov->Init(tokenPath) || !prov->IsAuthenticated()) {
+        prov->Shutdown();
+        return JsonObject({
+            {"success", JsonBool(false)},
+            {"offline", JsonBool(true)},
+            {"error", JsonString("Not authenticated or network unavailable")}
+        });
+    }
+
+    CloudStorage::AppState_Init(prov.get());
+    auto res = CloudStorage::FetchCloudState(parsedAccountId, parsedAppId);
+    CloudStorage::AppState_Shutdown();
+    prov->Shutdown();
+
+    if (res.status == CloudStorage::StateFetchStatus::Ok) {
+        uint64_t maxTs = 0;
+        for (const auto& [name, fe] : res.state.files) {
+            if (fe.timestamp > maxTs) maxTs = fe.timestamp;
+        }
+        return JsonObject({
+            {"success", JsonBool(true)},
+            {"found", JsonBool(true)},
+            {"cn", JsonInt(static_cast<int64_t>(res.state.cn))},
+            {"max_ts", JsonInt(static_cast<int64_t>(maxTs))},
+            {"file_count", JsonInt(static_cast<int64_t>(res.state.files.size()))}
+        });
+    }
+    if (res.status == CloudStorage::StateFetchStatus::NotFound) {
+        return JsonObject({
+            {"success", JsonBool(true)},
+            {"found", JsonBool(false)},
+            {"cn", JsonInt(0)},
+            {"max_ts", JsonInt(0)},
+            {"file_count", JsonInt(0)}
+        });
+    }
+    return JsonObject({
+        {"success", JsonBool(false)},
+        {"offline", JsonBool(true)},
+        {"error", JsonString("Failed to fetch cloud state")}
+    });
+}
+
+std::string CmdCommitApp(const std::string& provider, const std::string& accountId, const std::string& appId,
+                         const std::string& cloudRootArg, const std::string& baseCnArg, const std::string& forceArg) {
+    std::string tokenPath = GetTokenPath(provider);
+    if (tokenPath.empty()) {
+        return JsonError("Cannot determine config directory");
+    }
+
+    uint32_t parsedAccountId = static_cast<uint32_t>(std::strtoul(accountId.c_str(), nullptr, 10));
+    uint32_t parsedAppId = static_cast<uint32_t>(std::strtoul(appId.c_str(), nullptr, 10));
+    if (parsedAccountId == 0 || parsedAppId == 0) {
+        return JsonError("Invalid account_id or app_id");
+    }
+    uint64_t baseCn = static_cast<uint64_t>(std::strtoull(baseCnArg.c_str(), nullptr, 10));
+    bool force = (forceArg == "1" || forceArg == "true");
+
+    auto prov = CreateCloudProvider(provider);
+    if (!prov) {
+        return JsonError("Unknown provider: " + provider);
+    }
+    if (!prov->Init(tokenPath) || !prov->IsAuthenticated()) {
+        prov->Shutdown();
+        return JsonObject({
+            {"success", JsonBool(false)},
+            {"offline", JsonBool(true)},
+            {"error", JsonString("Not authenticated or network unavailable")}
+        });
+    }
+
+    std::string cloudRoot = NormalizeCloudRoot(cloudRootArg);
+    if (cloudRoot.empty()) {
+        prov->Shutdown();
+        return JsonError("cloud_root is required");
+    }
+    std::string storageRoot = cloudRoot + "storage/";
+#ifdef _WIN32
+    for (auto& c : storageRoot) { if (c == '/') c = '\\'; }
+#endif
+
+    LocalStorage::Init(storageRoot);
+    LocalMetadataStore::Init(storageRoot);
+    LocalStorage::InitApp(parsedAccountId, parsedAppId);
+    LocalMetadataStore::InitApp(parsedAccountId, parsedAppId);
+    PendingOpsJournal::Init(storageRoot);
+    ICloudProvider* provPtr = prov.get();
+    CloudStorage::Init(cloudRoot, std::move(prov));
+
+    auto cloudRes = CloudStorage::FetchCloudState(parsedAccountId, parsedAppId);
+    if (cloudRes.status != CloudStorage::StateFetchStatus::Ok &&
+        cloudRes.status != CloudStorage::StateFetchStatus::NotFound) {
+        CloudStorage::Shutdown();
+        return JsonObject({
+            {"success", JsonBool(false)},
+            {"offline", JsonBool(true)},
+            {"error", JsonString("Failed to check remote state (offline)")}
+        });
+    }
+
+    uint64_t cloudCn = (cloudRes.status == CloudStorage::StateFetchStatus::Ok) ? cloudRes.state.cn : 0;
+    if (!force && cloudRes.status == CloudStorage::StateFetchStatus::Ok && cloudCn > baseCn) {
+        uint64_t cloudMaxTs = 0;
+        for (const auto& [name, fe] : cloudRes.state.files) {
+            if (fe.timestamp > cloudMaxTs) cloudMaxTs = fe.timestamp;
+        }
+        CloudStorage::Shutdown();
+        return JsonObject({
+            {"success", JsonBool(false)},
+            {"conflict", JsonBool(true)},
+            {"cloud_cn", JsonInt(static_cast<int64_t>(cloudCn))},
+            {"cloud_max_ts", JsonInt(static_cast<int64_t>(cloudMaxTs))},
+            {"cloud_file_count", JsonInt(static_cast<int64_t>(cloudRes.state.files.size()))},
+            {"error", JsonString("Cloud state is newer than local base CN")}
+        });
+    }
+
+    uint64_t targetCn = (std::max)(baseCn, cloudCn) + 1;
+    CloudStorage::Manifest localManifest = CloudStorage::BuildManifestFromLocalBlobs(parsedAccountId, parsedAppId);
+    CloudStorage::CloudAppState state;
+    state.cn = targetCn;
+    for (const auto& [name, me] : localManifest) {
+        CloudStorage::FileEntry fe;
+        fe.sha = me.sha;
+        fe.timestamp = me.timestamp;
+        fe.size = me.size;
+        state.files[name] = std::move(fe);
+    }
+
+    bool manifestOk = CloudStorage::PublishCloudState(parsedAccountId, parsedAppId, state);
+    if (manifestOk && provPtr) {
+        std::string appRoot = LocalStorage::GetAppPath(parsedAccountId, parsedAppId);
+        if (!appRoot.empty() && appRoot.back() != '/' && appRoot.back() != '\\') appRoot += '/';
+        for (const char* metaName : {"file_tokens.cloudredirect", "root_token.cloudredirect"}) {
+            std::string metaPath = appRoot + metaName;
+            FILE* mf = fopen(metaPath.c_str(), "rb");
+            if (mf) {
+                fseek(mf, 0, SEEK_END);
+                long mlen = ftell(mf);
+                if (mlen > 0) {
+                    rewind(mf);
+                    std::vector<uint8_t> buf(static_cast<size_t>(mlen));
+                    if (fread(buf.data(), 1, static_cast<size_t>(mlen), mf) == static_cast<size_t>(mlen)) {
+                        std::string cloudMetaPath = std::to_string(parsedAccountId) + "/" +
+                                                    std::to_string(parsedAppId) + "/" + metaName;
+                        provPtr->Upload(cloudMetaPath, buf.data(), buf.size());
+                    }
+                }
+                fclose(mf);
+            }
+        }
+        LocalStorage::SetChangeNumber(parsedAccountId, parsedAppId, targetCn);
+    }
+    bool drained = CloudWorkQueue::DrainQueueForApp(parsedAccountId, parsedAppId);
+    CloudStorage::Shutdown();
+
+    return JsonObject({
+        {"success", JsonBool(manifestOk && drained)},
+        {"offline", JsonBool(!manifestOk)},
+        {"cn", JsonInt(static_cast<int64_t>(manifestOk ? targetCn : baseCn))},
+        {"file_count", JsonInt(static_cast<int64_t>(state.files.size()))}
+    });
+}
+
 static std::string ReadSyncPath() {
     std::string configDir = GetConfigDir();
     if (configDir.empty()) return "";

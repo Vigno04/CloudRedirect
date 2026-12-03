@@ -21,6 +21,18 @@ using HttpUtil::Iso8601ToUnix;
 using HttpUtil::UnixToIso8601;
 using HttpUtil::HttpResp;
 
+namespace {
+std::mutex g_gdriveSharedMtx;
+std::unordered_map<std::string, std::string> g_gdriveSharedFolders;
+std::unordered_map<std::string, std::string> g_gdriveSharedFiles;
+} // namespace
+
+GoogleDriveProvider::GoogleDriveProvider() {
+    std::lock_guard<std::mutex> lk(g_gdriveSharedMtx);
+    m_folders = g_gdriveSharedFolders;
+    m_files = g_gdriveSharedFiles;
+}
+
 // clasp (Google's Apps Script CLI) OAuth credentials
 static constexpr const char* CLIENT_ID =
     "1072944905499-vm2v2i5dvn0a0d2o4ca36i1vge8cvbn0.apps.googleusercontent.com";
@@ -59,8 +71,12 @@ void GoogleDriveProvider::CacheFolderChild(const std::string& parentId,
                                             const std::string& id) {
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty() || id.empty()) return;
-    std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
-    m_folders[key] = id;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        m_folders[key] = id;
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    g_gdriveSharedFolders[key] = id;
 }
 
 void GoogleDriveProvider::CacheFileChild(const std::string& parentId,
@@ -68,36 +84,52 @@ void GoogleDriveProvider::CacheFileChild(const std::string& parentId,
                                           const std::string& id) {
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty() || id.empty()) return;
-    std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
-    m_files[key] = id;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        m_files[key] = id;
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    g_gdriveSharedFiles[key] = id;
 }
 
 void GoogleDriveProvider::InvalidateFolderChild(const std::string& parentId,
                                                  const std::string& name) {
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty()) return;
-    std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
-    m_folders.erase(key);
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        m_folders.erase(key);
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    g_gdriveSharedFolders.erase(key);
 }
 
 void GoogleDriveProvider::InvalidateFileChild(const std::string& parentId,
                                                const std::string& name) {
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty()) return;
-    std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
-    m_files.erase(key);
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        m_files.erase(key);
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    g_gdriveSharedFiles.erase(key);
 }
 
 void GoogleDriveProvider::InvalidateFilesInFolder(const std::string& folderId) {
     if (folderId.empty()) return;
-    std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
     std::string prefix = folderId + "/";
-    for (auto it = m_files.begin(); it != m_files.end(); ) {
-        if (it->first.rfind(prefix, 0) == 0) {
-            it = m_files.erase(it);
-        } else {
-            ++it;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        for (auto it = m_files.begin(); it != m_files.end(); ) {
+            if (it->first.rfind(prefix, 0) == 0) it = m_files.erase(it);
+            else ++it;
         }
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    for (auto it = g_gdriveSharedFiles.begin(); it != g_gdriveSharedFiles.end(); ) {
+        if (it->first.rfind(prefix, 0) == 0) it = g_gdriveSharedFiles.erase(it);
+        else ++it;
     }
 }
 
@@ -136,6 +168,15 @@ void GoogleDriveProvider::InvalidateFolderById(const std::string& folderId) {
         } else {
             ++it;
         }
+    }
+    std::lock_guard<std::mutex> slk(g_gdriveSharedMtx);
+    for (auto it = g_gdriveSharedFolders.begin(); it != g_gdriveSharedFolders.end(); ) {
+        if (it->second == folderId || it->first.rfind(prefix, 0) == 0) it = g_gdriveSharedFolders.erase(it);
+        else ++it;
+    }
+    for (auto it = g_gdriveSharedFiles.begin(); it != g_gdriveSharedFiles.end(); ) {
+        if (it->first.rfind(prefix, 0) == 0) it = g_gdriveSharedFiles.erase(it);
+        else ++it;
     }
 }
 
@@ -206,6 +247,7 @@ GoogleDriveProvider::LookupStatus GoogleDriveProvider::LookupRootFolder(std::str
     if (status == LookupStatus::Exists) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders["root"] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders["root"] = id; }
         if (outId) *outId = id;
     }
     return status;
@@ -239,6 +281,7 @@ GoogleDriveProvider::LookupStatus GoogleDriveProvider::LookupAccountFolder(uint3
     if (status == LookupStatus::Exists) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         if (outId) *outId = id;
     } else if (status == LookupStatus::Missing) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
@@ -276,6 +319,7 @@ GoogleDriveProvider::LookupStatus GoogleDriveProvider::LookupAppFolder(uint32_t 
     if (status == LookupStatus::Exists) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         if (outId) *outId = id;
     } else if (status == LookupStatus::Missing) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
@@ -318,6 +362,7 @@ std::string GoogleDriveProvider::GetRootFolder() {
         if (!id.empty()) {
             std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
             m_folders["root"] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders["root"] = id; }
         }
         return id;
     }
@@ -332,6 +377,7 @@ std::string GoogleDriveProvider::GetRootFolder() {
     if (!id.empty()) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders["root"] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders["root"] = id; }
     }
     return id;
 }
@@ -348,6 +394,7 @@ std::string GoogleDriveProvider::GetAccountFolder(uint32_t accountId) {
         if (!id.empty()) {
             std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
             m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         }
         return id;
     }
@@ -365,6 +412,7 @@ std::string GoogleDriveProvider::GetAccountFolder(uint32_t accountId) {
     if (!id.empty()) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         m_missingFolders.erase(key);
     }
     return id;
@@ -382,6 +430,7 @@ std::string GoogleDriveProvider::GetAppFolder(uint32_t accountId, uint32_t appId
         if (!id.empty()) {
             std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
             m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         }
         return id;
     }
@@ -399,6 +448,7 @@ std::string GoogleDriveProvider::GetAppFolder(uint32_t accountId, uint32_t appId
     if (!id.empty()) {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         m_folders[key] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[key] = id; }
         m_missingFolders.erase(key);
     }
     return id;
@@ -455,6 +505,7 @@ GoogleDriveProvider::LookupStatus GoogleDriveProvider::ResolveSubfolders(
             {
                 std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
                 m_folders[cacheKey] = id;
+        { std::lock_guard<std::mutex> slk(g_gdriveSharedMtx); g_gdriveSharedFolders[cacheKey] = id; }
                 current = id;
             }
         }
@@ -572,17 +623,60 @@ GoogleDriveProvider::DownloadFileById(const std::string& fileId) {
     return std::vector<uint8_t>(r.body.begin(), r.body.end());
 }
 
+bool GoogleDriveProvider::LoadFolderTree() {
+    using namespace std::chrono;
+    {
+        std::lock_guard<std::mutex> lk(m_treeMtx);
+        if (m_treeLoaded && steady_clock::now() - m_treeLoadedAt < seconds(60)) return true;
+    }
+    std::unordered_map<std::string, std::pair<std::string, std::string>> tree;
+    std::string baseUrl = "/drive/v3/files?q=" +
+        UrlEncode("mimeType='application/vnd.google-apps.folder' and trashed=false") +
+        "&fields=nextPageToken,files(id,name,parents)&pageSize=1000";
+    std::string pageToken;
+    int pages = 0;
+    do {
+        std::string url = baseUrl;
+        if (!pageToken.empty()) url += "&pageToken=" + UrlEncode(pageToken);
+        auto r = ApiGet(url);
+        if (r.status != 200) return false;
+        auto j = Json::Parse(r.body);
+        auto& files = j["files"];
+        for (size_t i = 0; i < files.size(); ++i) {
+            std::pair<std::string, std::string> info;
+            info.first = files[i]["name"].str();
+            auto& parents = files[i]["parents"];
+            if (parents.size() > 0) info.second = parents[(size_t)0].str();
+            tree[files[i]["id"].str()] = std::move(info);
+        }
+        pageToken = j["nextPageToken"].str();
+    } while (!pageToken.empty() && ++pages < 20);
+
+    std::lock_guard<std::mutex> lk(m_treeMtx);
+    for (auto& kv : tree) m_treeInfo[kv.first] = std::move(kv.second);
+    m_treeLoaded = true;
+    m_treeLoadedAt = steady_clock::now();
+    return true;
+}
+
 std::vector<ICloudProvider::SearchHit>
-GoogleDriveProvider::SearchByName(const std::string& filename, bool* outSupported) {
+GoogleDriveProvider::SearchByName(const std::string& filename, bool* outSupported, bool fetchContent) {
     if (outSupported) *outSupported = true;
     std::vector<SearchHit> hits;
 
     // Per-folder-id name resolution with a tiny local cache (account/app
     // folders repeat across hits). Returns "" on failure.
-    std::unordered_map<std::string, std::pair<std::string, std::string>> folderInfo; // id -> {name, parentId}
+    bool treeTried = false;
     auto getFolder = [&](const std::string& id) -> std::pair<std::string, std::string> {
-        auto it = folderInfo.find(id);
-        if (it != folderInfo.end()) return it->second;
+        if (!treeTried) {
+            treeTried = true;
+            LoadFolderTree();   // one bulk query instead of a GET per folder
+        }
+        {
+            std::lock_guard<std::mutex> lk(m_treeMtx);
+            auto it = m_treeInfo.find(id);
+            if (it != m_treeInfo.end()) return it->second;
+        }
         auto r = ApiGet("/drive/v3/files/" + id + "?fields=name,parents");
         std::pair<std::string, std::string> info;
         if (r.status == 200) {
@@ -591,7 +685,8 @@ GoogleDriveProvider::SearchByName(const std::string& filename, bool* outSupporte
             auto& parents = j["parents"];
             if (parents.size() > 0) info.second = parents[(size_t)0].str();
         }
-        folderInfo[id] = info;
+        std::lock_guard<std::mutex> lk(m_treeMtx);
+        m_treeInfo[id] = info;
         return info;
     };
 
@@ -634,12 +729,13 @@ GoogleDriveProvider::SearchByName(const std::string& filename, bool* outSupporte
             for (char c : acctInfo.first) if (c < '0' || c > '9') { ok = false; break; }
             if (!ok) continue;
 
-            auto content = DownloadFileById(fileId);
-            if (!content || content->empty()) continue;
-
             SearchHit hit;
             hit.path = acctInfo.first + "/" + appInfo.first + "/" + filename;
-            hit.content = std::move(*content);
+            if (fetchContent) {
+                auto content = DownloadFileById(fileId);
+                if (!content || content->empty()) continue;
+                hit.content = std::move(*content);
+            }
             hits.push_back(std::move(hit));
         }
 

@@ -106,12 +106,12 @@ static std::string DiscoverCloudGamesJson(const std::string& provider) {
     };
 
     bool supported = false;
-    auto hits = prov->SearchByName(CloudIntercept::kManifestFilename, &supported);
+    auto hits = prov->SearchByName(CloudIntercept::kManifestFilename, &supported, /*fetchContent=*/false);
     if (supported) {
         for (const auto& h : hits) recordPath(h.path);
-        auto legacyHits = prov->SearchByName(CloudIntercept::kLegacyManifestFilename, nullptr);
+        auto legacyHits = prov->SearchByName(CloudIntercept::kLegacyManifestFilename, nullptr, false);
         for (const auto& h : legacyHits) recordPath(h.path);
-        auto cnHits = prov->SearchByName(CloudIntercept::kCNFilename, nullptr);
+        auto cnHits = prov->SearchByName(CloudIntercept::kCNFilename, nullptr, false);
         for (const auto& h : cnHits) recordPath(h.path);
     } else {
         for (const auto& f : prov->List("")) {
@@ -192,6 +192,10 @@ Java_com_cloudredirect_nativecore_CloudRedirectNative_nativeRunCommand(
         result = CloudRedirectCli::CmdPruneLocalLegacyMetadata(args[0]);
     } else if (cmd == "publish-full-manifest" && args.size() >= 4) {
         result = CloudRedirectCli::CmdPublishFullManifest(args[0], args[1], args[2], args[3]);
+    } else if (cmd == "fetch-cloud-state" && args.size() >= 3) {
+        result = CloudRedirectCli::CmdFetchCloudState(args[0], args[1], args[2]);
+    } else if (cmd == "commit-app" && args.size() >= 6) {
+        result = CloudRedirectCli::CmdCommitApp(args[0], args[1], args[2], args[3], args[4], args[5]);
     } else if (cmd == "discover-cloud-games" && args.size() >= 1) {
         result = DiscoverCloudGamesJson(args[0]);
     } else {

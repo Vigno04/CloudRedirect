@@ -715,6 +715,10 @@ RpcResult HandleGetChangelist(uint32_t appId, const std::vector<PB::Field>& reqB
     uint64_t serverChangeNumber = 0;  // Initialize to prevent UB in edge cases
     bool responseIsDelta = true;
 
+    const uint64_t guardLocalCN = LocalStorage::GetChangeNumber(accountId, appId);
+    const bool interruptedUpload =
+        PendingOpsJournal::HasInterruptedUpload(accountId, appId);
+
     if (inconclusiveFetch) {
         // Cloud state unknown: serve local files as a pure delta (is_only_delta=1)
         // so Steam never reconcile-deletes or treats it as cloud-empty. Don't rewind CN.
@@ -741,6 +745,15 @@ RpcResult HandleGetChangelist(uint32_t appId, const std::vector<PB::Field>& reqB
         LOG("[NS-CL] GetAppFileChangelist app=%u: cloud manifest is empty at CN=%llu, "
             "returning empty authoritative (native advances local CN to match)",
             appId, cloudCN);
+    } else if (haveCloudManifest && !cloudManifest.empty() && interruptedUpload &&
+               cloudCN <= guardLocalCN && clientChangeNumber >= cloudCN) {
+        SetRpcCrashContext("GetChangelist:interrupted-upload", "Cloud.GetAppFileChangelist#1", appId);
+        serverChangeNumber = clientChangeNumber > cloudCN ? clientChangeNumber : cloudCN;
+        responseIsDelta = true;
+        LOG("[NS-CL] GetAppFileChangelist app=%u: interrupted upload (cloudCN=%llu <= "
+            "localCN=%llu, %zu cloud files); returning empty delta at CN=%llu to protect "
+            "unpublished local content",
+            appId, cloudCN, guardLocalCN, cloudManifest.size(), serverChangeNumber);
     } else if (haveCloudManifest && !cloudManifest.empty()) {
         SetRpcCrashContext("GetChangelist:manifest-delta", "Cloud.GetAppFileChangelist#1", appId);
         // Steam-faithful delta: compute diff between clientCN snapshot and current manifest.
@@ -1306,11 +1319,10 @@ RpcResult HandleLaunchIntent(uint32_t appId, const std::vector<PB::Field>& reqBo
         }
     }
 
+    // Do not clear the upload marker here: changelist recovery may need it.
+    // RecordLaunchIntent re-persists it unless ignorePendingOperations is true.
     auto pending = PendingOpsJournal::RecordLaunchIntent(
         accountId, appId, currentSession, ignorePendingOperations);
-
-    // Launch intent clears pending-upload state.
-    PendingOpsJournal::ClearUploadPending(accountId, appId);
 
     for (const auto& entry : pending) {
         PB::Writer op;
@@ -2169,9 +2181,10 @@ RpcResult HandleCompleteBatch(uint32_t appId, const std::vector<PB::Field>& reqB
         }
 
         if (!publishSucceeded) {
-            PendingOpsJournal::RecordUploadBatchEnd(accountId, appId);
-            LOG("[NS] CompleteBatch(pub): all publish attempts exhausted for app %u",
-                appId);
+            // Nothing reached the cloud: retain the marker as UploadPending.
+            PendingOpsJournal::RecordUploadBatchInterrupted(accountId, appId);
+            LOG("[NS] CompleteBatch(pub): all publish attempts exhausted for app %u "
+                "-- upload left pending", appId);
         }
         // Resolve the barrier BEFORE GC — session release must not wait on housekeeping.
         publishPromise.set_value();

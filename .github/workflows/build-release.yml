@@ -105,9 +105,9 @@ jobs:
       - name: Package Linux Release Asset
         run: |
           mkdir -p dist/linux
-          cp build-linux/libcloud_redirect.so dist/linux/
+          cp build-linux/cloud_redirect.so dist/linux/
           cp build-linux/cloud_redirect_cli dist/linux/
-          tar -czf dist/cloud_redirect_linux.tar.gz -C dist/linux libcloud_redirect.so cloud_redirect_cli
+          tar -czf dist/cloud_redirect_linux.tar.gz -C dist/linux cloud_redirect.so cloud_redirect_cli
           cd dist
           sha256sum cloud_redirect_linux.tar.gz > cloud_redirect_linux.tar.gz.sha256
 
@@ -201,7 +201,7 @@ jobs:
             - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).
             - `cloud_redirect.dll`: Direct Steam hook DLL for Windows.
             - `cloud_redirect_cli.exe`: Windows CLI (includes `v4-*` and `v4-bridge-*` commands).
-            - `cloud_redirect_linux.tar.gz`: Linux `libcloud_redirect.so` and `cloud_redirect_cli`.
+            - `cloud_redirect_linux.tar.gz`: Linux `cloud_redirect.so` and `cloud_redirect_cli`.
             - `CloudRedirect-Android.apk`: Standalone Android companion app (`arm64-v8a`).
             - `cloud_redirect_android.zip`: Android JNI libraries (`arm64-v8a`, `armeabi-v7a`) and `CloudRedirectNative.kt` binding.
           files: |

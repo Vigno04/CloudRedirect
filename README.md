@@ -1,70 +1,95 @@
+<div align="center">
+
 # CloudRedirect v4
 
-Unified, multi-system cloud save synchronization and playtime tracking for **Windows**, **Linux**, and **Android**.
+**Unified, multi-system cloud save synchronization & playtime tracking for Windows, Linux, and Android.**
 
-CloudRedirect intercepts Steam's internal cloud save RPCs and also provides a generic **v4 Bridge** for Android and Desktop launchers/emulators (GameNative, Eden, Longshot, RetroArch, etc.), syncing saves to your own cloud storage with Git-style snapshot history.
+[![Version](https://img.shields.io/badge/version-4.0.0-blue.svg)](https://github.com/Vigno04/CloudRedirect/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android-22c55e.svg)](#quick-start)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-## Features
+[Features](#features) • [Ecosystem](#supported-apps--ecosystem) • [Storage Providers](#supported-storage-providers) • [For Developers](#for-developers--add-cloudredirect-to-your-app) • [Quick Start](#quick-start) • [Building](#building-from-source)
 
-- **Unified v4 Engine (Git-style Snapshots):** Content-addressed SHA-256 blobs with `miniz` compression, atomic two-phase pulls, automatic pre-pull backups, anti-corruption guardrails, snapshot pinning, and non-destructive rollback.
-- **Multi-System Layout:** `systems/<system>/<profile>/<gameId>/` supports Steam, Switch/Eden, native recompilations (e.g. Longshot), and any future emulator or launcher without modifying CloudRedirect.
-- **Resumable v3 → v4 Migration:** Non-destructive migration of legacy v3 Steam saves, playtime, and achievements with pause/resume support.
-- **Cross-Platform Playtime & Achievements:** Tracks PC (Windows/Linux) and Android sessions in `activity/<year>.json` and `stats.json`, plus bidirectional GSE `achievements.json` merging.
-- **Standalone Android Companion App:** Jetpack Compose UI with Git timeline, playtime heatmap, profile limbo assignment, and APK-signature-verified `content://com.cloudredirect.bridge`.
-- **Generic Desktop Bridge (Windows & Linux):** App-approval gate + automatic profile resolution, save sync, and session playtime tracking for third-party PC apps.
-- **Steam Ecosystem Compatibility:** Works out of the box with Steam build 1791+, **LuaTools**, and **GameNative**.
-
-## Supported Storage Providers
-
-- **Google Drive** *(Note: using the default shared `clasp` OAuth key is not advised for v3 → v4 migrations or heavy transfers due to Google HTTP 403 rate limits. All platforms include a built-in 5-step guide to configure your own free personal Google Cloud Client ID/Secret.)*
-- **OneDrive**
-- **Cloudflare R2**
-- **S3-Compatible Storage** (AWS S3, MinIO, Backblaze B2, Wasabi, etc.)
-- **WebDAV** (Nextcloud, ownCloud, Alist, custom servers)
-- **Local Folder / Mapped Drive**
-
-## Supported Apps & Ecosystem
-
-| App / Project | Platforms | Description |
-|---|---|---|
-| **[CloudRedirect](https://github.com/Vigno04/CloudRedirect)** *(this repo)* | Windows, Linux, Android | Core v4 sync engine, Steam Cloud RPC hook (`cloud_redirect.dll` / `libcloud_redirect.so`), Desktop GUI, CLI, and standalone Android companion app. |
-| **[GameNative](https://github.com/Vigno04/GameNative)** | Android | Android Steam game launcher integrated with CloudRedirect v4 via `content://com.cloudredirect.bridge` (cloud saves, Android playtime tracking, and bidirectional GSE achievements). |
-| **[LuaTools-Android](https://github.com/Vigno04/LuaTools-Android)** & **[LuaTools-Fixes](https://github.com/Vigno04/LuaTools-Fixes)** | Android, Windows | Companion tools and patches for the LuaTools Steam ecosystem, fully compatible with CloudRedirect. |
-| **[melonDS Android](https://github.com/Vigno04/melonDS-android)** *(Emulator Proof of Concept)* | Android | Open-source Nintendo DS emulator forked as a reference PoC for CloudRedirect v4 (`system="nds"`, `.sav` sync & playtime). **Total integration diff: only 3 files (+17 lines in existing code + 1 standalone 177-line `CloudRedirectBridge.kt`).** |
+</div>
 
 ---
 
-## For Developers — Add CloudRedirect Support to Your App
+CloudRedirect intercepts Steam's internal cloud save RPCs (`cloud_redirect.dll` / `cloud_redirect.so`) and provides a **generic v4 Bridge** for Android and Desktop launchers, emulators, and native game ports—syncing saves to **your own cloud storage** with Git-style snapshot history, cross-platform playtime tracking, and zero vendor lock-in.
 
-Any Windows, Linux, or Android launcher, emulator, or native port (such as **Longshot**, **RetroArch**, or custom emulators) can add full multi-provider cloud saves and playtime tracking **without modifying CloudRedirect**.
+## Features
+
+- **Unified v4 Engine (Git-Style Snapshots):** Content-addressed SHA-256 blobs with `miniz` compression, atomic two-phase pulls, automatic pre-pull local backups, anti-corruption guardrails, snapshot pinning, and non-destructive rollback.
+- **Multi-System Layout:** Stores saves under `systems/<system>/<profile>/<gameId>/`, supporting Steam, Nintendo DS, Switch/Switch 2, PS2, PSP, native ports (e.g. Longshot), and custom systems without modifying CloudRedirect.
+- **Resumable v3 → v4 Migration:** Non-destructive migration of legacy v3 Steam saves, playtime, and achievements with pause/resume support (original v3 files remain untouched).
+- **Cross-Platform Playtime & Achievements:** Tracks PC (Windows/Linux) and Android sessions in `activity/<year>.json` and `stats.json` (with a 12-week GitHub-style heatmap on Android), plus bidirectional GSE `achievements.json` merging.
+- **Standalone Android Companion App:** Jetpack Compose UI with system icons, Git snapshot timeline, profile management & Limbo assignment, and APK-signature-verified `content://com.cloudredirect.bridge`.
+- **Generic Desktop Bridge (Windows & Linux):** Two-command CLI bridge (`v4-bridge-pre-launch` / `v4-bridge-post-exit`) with user app-approval, profile Limbo, and automatic session playtime tracking.
+- **Steam Ecosystem Compatibility:** Works out of the box with Steam build 1791+, **LuaTools**, and **GameNative**.
+
+## Supported Apps & Ecosystem
+
+All ecosystem repositories are organized under the **[CloudRedirect GitHub Project](https://github.com/users/Vigno04/projects/1)**:
+
+| App / Project | Platforms | Description |
+|---|---|---|
+| **[CloudRedirect](https://github.com/Vigno04/CloudRedirect)** *(this repo)* | Windows, Linux, Android | Core v4 sync engine, Steam Cloud RPC hook (`cloud_redirect.dll` / `cloud_redirect.so`), Windows/Linux GUI, CLI, and standalone Android companion app. |
+| **[GameNative](https://github.com/Vigno04/GameNative)** | Android | Android Steam game launcher integrated with CloudRedirect v4 via `content://com.cloudredirect.bridge` (cloud saves, Android playtime tracking, and bidirectional GSE achievements). |
+| **[LuaTools-Android](https://github.com/Vigno04/LuaTools-Android)** & **[LuaTools-Fixes](https://github.com/Vigno04/LuaTools-Fixes)** | Android, Windows | Companion tools and patches for the LuaTools Steam ecosystem, fully compatible with CloudRedirect v4. |
+| **[melonDS Android](https://github.com/Vigno04/melonDS-android)** *(Emulator Proof of Concept)* | Android | Open-source Nintendo DS emulator forked as a reference PoC for CloudRedirect v4 (`system="nds"`, `.sav` sync & playtime). **Total integration diff: only 3 files (+17 lines in existing code + 1 standalone 177-line `CloudRedirectBridge.kt`).** |
+
+## Supported Storage Providers
+
+| Provider | Notes |
+|---|---|
+| **Google Drive** | Uses `clasp` OAuth by default. **Not advised for v3 → v4 migrations or heavy transfers** due to Google HTTP 403 rate limits—all platforms include a built-in 5-step guide to configure your own free personal Google Cloud Client ID/Secret. |
+| **OneDrive** | OAuth2 PKCE login on Windows, Linux, and Android. |
+| **Cloudflare R2** | S3-compatible object storage with custom endpoint & prefix support. |
+| **S3-Compatible** | AWS S3, MinIO, Backblaze B2, Wasabi, DigitalOcean Spaces, etc. |
+| **WebDAV** | Nextcloud, ownCloud, Alist, and custom WebDAV servers. |
+| **Local Folder / Mapped Drive** | Sync directly to a local directory, NAS, or Syncthing/network share. |
+
+## For Developers — Add CloudRedirect to Your App
+
+Any Windows, Linux, or Android launcher, emulator, or native port (such as **Longshot**, **melonDS**, **RetroArch**, etc.) can add full multi-provider cloud saves and playtime tracking **without modifying CloudRedirect**.
 
 On desktop, it takes just two CLI calls around game launch and exit:
 
 ```sh
-# Pull latest saves & start playtime session
+# 1) Pull latest saves & start playtime session
 cloud_redirect_cli v4-bridge-pre-launch <app_id> <app_name> <system> <local_profile> <game_id> <save_dir> [game_title]
 
-# Push updated saves & record playtime session
+# 2) Push updated saves & record playtime session
 cloud_redirect_cli v4-bridge-post-exit  <app_id> <app_name> <system> <local_profile> <game_id> <save_dir> [game_title]
 ```
 
-Users approve your app once inside CloudRedirect, and everything else (cloud provider auth, profile limbo mapping, SHA-256 deduplication, snapshot history, anti-corruption guardrails, and playtime tracking) is handled automatically.
+Users approve your app **once** inside CloudRedirect, and everything else—provider auth, profile Limbo mapping, SHA-256 deduplication, snapshot history, anti-corruption guardrails, and playtime tracking—is handled automatically.
 
-👉 **Read the full integration tutorial (Desktop CLI + Android `ContentProvider`, JSON responses, and Rust/Python/Kotlin examples) in [`docs/INTEGRATION.md`](docs/INTEGRATION.md), or inspect the live [melonDS Android Proof of Concept](https://github.com/Vigno04/melonDS-android) (+17 lines across 2 existing files + 1 standalone bridge file).**
+👉 **Read the full integration tutorial (Desktop CLI + Android `ContentProvider`, standardized system IDs, JSON schemas, and Rust/Python/Kotlin examples) in [`docs/INTEGRATION.md`](docs/INTEGRATION.md), or inspect the [melonDS Android Proof of Concept](https://github.com/Vigno04/melonDS-android).**
 
-## Usage (Windows)
+## Quick Start
 
-1. Download the latest release from the [Releases](https://github.com/Vigno04/CloudRedirect/releases) page.
-2. Run `CloudRedirect.exe`.
-3. In **Setup**, run the patches and deploy `cloud_redirect.dll`.
-4. In **Cloud Provider**, select your storage provider and sign in / configure credentials.
-5. In **Cloud v4**, migrate existing v3 saves (if any), browse snapshot timelines, and approve Desktop Bridge apps.
+### Windows
+1. Download `CloudRedirect.exe` from the [Releases](https://github.com/Vigno04/CloudRedirect/releases) page.
+2. Open **Setup**, run the patches, and deploy `cloud_redirect.dll`.
+3. Open **Cloud Provider**, pick your storage provider, and sign in / configure credentials.
+4. Open **Cloud v4** to migrate existing v3 saves (if any), browse snapshot timelines, or approve Desktop Bridge apps.
+
+### Linux
+1. Download `cloud_redirect_linux.tar.gz` from [Releases](https://github.com/Vigno04/CloudRedirect/releases) (or build `cloud-redirect-ui` from `ui-linux/`).
+2. Configure your storage provider in **Cloud Provider** and deploy `cloud_redirect.so`.
+3. Use the **Cloud v4** tab to manage v3 → v4 migration, snapshots, and Desktop Bridge approvals.
+
+### Android
+1. Install `CloudRedirect-Android.apk` from [Releases](https://github.com/Vigno04/CloudRedirect/releases).
+2. Grant Notifications & Battery Optimization exclusion when prompted (so background sync and approval prompts work reliably).
+3. Configure your storage provider in **Impostazioni → Cloud & Provider**.
+4. Launch games from **GameNative** or **melonDS Android**—tap **Approva** on the first-launch notification and link your profile in **Limbo** if prompted.
 
 ## Building from Source
 
 ### Windows
 ```cmd
-cmake -S . -B build -G "Ninja Multi-Config"
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --target cloud_redirect cloud_redirect_cli v4_engine_tests
 ctest --test-dir build -C Release --output-on-failure
 dotnet publish ui/CloudRedirect.csproj -c Release -r win-x64 --self-contained false -o dist/publish
@@ -73,12 +98,22 @@ dotnet publish ui/CloudRedirect.csproj -c Release -r win-x64 --self-contained fa
 ### Linux
 ```sh
 cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-linux --target cloud_redirect cloud_redirect_cli v4_engine_tests
+cmake --build build-linux --parallel
 ctest --test-dir build-linux --output-on-failure
+```
+
+### Android
+```sh
+cmake -S . -B build-android-arm64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+cmake --build build-android-arm64 --target cloud_redirect_android --parallel
+cp build-android-arm64/libcloud_redirect_android.so android/app/src/main/jniLibs/arm64-v8a/
+cd android && ./gradlew assembleDebug --no-daemon
 ```
 
 ## Credits & License
 
 - Original project by [Selectively11](https://github.com/Selectively11).
 - Maintained and extended to v4 by [Davide Vignali (Vigno04)](https://github.com/Vigno04).
-- Licensed under the MIT License.
+- Licensed under the [MIT License](LICENSE).

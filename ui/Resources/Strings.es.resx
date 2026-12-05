@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:element name="root" msdata:IsDataSet="true">
@@ -1950,4 +1950,127 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Migration_ScanningSource" xml:space="preserve">
     <value>Escaneando proveedor de origen...</value>
   </data>
+  <data name="CloudProvider_GDriveCustomTitle" xml:space="preserve">
+    <value>Google Drive — Clave OAuth personal (recomendada)</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomWarning" xml:space="preserve">
+    <value>Aviso: no se recomienda usar la clave compartida predeterminada (clasp), especialmente en migraciones v3 → v4 o transferencias grandes, debido a los límites HTTP 403 de Google.</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomTutorial" xml:space="preserve">
+    <value>Cómo crear un Client ID gratuito (elimina límites 403):
+1. Abre Google Cloud Console → Crear proyecto (ej. CloudRedirect)
+2. APIs y servicios → Biblioteca → habilita Google Drive API
+3. Pantalla de consentimiento OAuth → Externo → añade tu correo en Usuarios de prueba
+4. Credenciales → Crear credenciales → ID de cliente OAuth → Aplicación de escritorio
+5. Pega Client ID y Client Secret abajo y haz clic en Iniciar sesión</value>
+  </data>
+  <data name="CloudProvider_GDriveOpenConsole" xml:space="preserve">
+    <value>Abrir Google Cloud Console</value>
+  </data>
+  <data name="CloudProvider_GDriveClientIdLabel" xml:space="preserve">
+    <value>Client ID personalizado (opcional)</value>
+  </data>
+  <data name="CloudProvider_GDriveClientSecretLabel" xml:space="preserve">
+    <value>Client Secret personalizado (opcional)</value>
+  </data>
+  <data name="CloudProvider_GDriveSaveOAuth" xml:space="preserve">
+    <value>Guardar claves OAuth</value>
+  </data>
+  <data name="CloudProvider_GDriveOAuthSaved" xml:space="preserve">
+    <value>Claves OAuth de Google Drive guardadas. Haz clic en Iniciar sesión.</value>
+  </data>
+  <data name="V4_CheckingFormat" xml:space="preserve">
+    <value>Comprobando formato en la nube...</value>
+  </data>
+  <data name="V4_FilterAll" xml:space="preserve">
+    <value>Todos</value>
+  </data>
+  <data name="V4_Refresh" xml:space="preserve">
+    <value>Actualizar</value>
+  </data>
+  <data name="V4_MigrationTitle" xml:space="preserve">
+    <value>Migración v3 → v4 disponible</value>
+  </data>
+  <data name="V4_MigrationDesc" xml:space="preserve">
+    <value>Copia no destructiva de partidas, tiempo de juego y logros al nuevo formato v4.</value>
+  </data>
+  <data name="V4_StartMigration" xml:space="preserve">
+    <value>Iniciar migración v4</value>
+  </data>
+  <data name="V4_ResumeMigration" xml:space="preserve">
+    <value>Reanudar migración v4</value>
+  </data>
+  <data name="V4_Pause" xml:space="preserve">
+    <value>Pausar</value>
+  </data>
+  <data name="V4_StatsLoading" xml:space="preserve">
+    <value>Estadísticas v4 (PC + Android): cargando...</value>
+  </data>
+  <data name="V4_StatsSummary" xml:space="preserve">
+    <value>Tiempo total v4: {0}h {1}m  •  PC: {2}h {3}m  •  Android: {4}h {5}m</value>
+  </data>
+  <data name="V4_NoStats" xml:space="preserve">
+    <value>Aún no hay estadísticas v4 disponibles.</value>
+  </data>
+  <data name="V4_GamesHeader" xml:space="preserve">
+    <value>Juegos v4 ({0})</value>
+  </data>
+  <data name="V4_TimelinePlaceholder" xml:space="preserve">
+    <value>Historial de instantáneas (selecciona un juego)</value>
+  </data>
+  <data name="V4_TimelineGame" xml:space="preserve">
+    <value>Historial — {0} (CN #{1})</value>
+  </data>
+  <data name="V4_PinUnpin" xml:space="preserve">
+    <value>Fijar / Desfijar</value>
+  </data>
+  <data name="V4_Rollback" xml:space="preserve">
+    <value>Restaurar instantánea</value>
+  </data>
+  <data name="V4_BridgeTitle" xml:space="preserve">
+    <value>Desktop Bridge — Apps conectadas (Longshot, Emuladores, Launchers)</value>
+  </data>
+  <data name="V4_BridgeDesc" xml:space="preserve">
+    <value>Las apps externas que llaman a v4-bridge-pre-launch / v4-bridge-post-exit requieren tu aprobación aquí antes de acceder a la nube.</value>
+  </data>
+  <data name="V4_Approve" xml:space="preserve">
+    <value>Aprobar</value>
+  </data>
+  <data name="V4_Block" xml:space="preserve">
+    <value>Bloquear</value>
+  </data>
+  <data name="V4_Revoke" xml:space="preserve">
+    <value>Revocar</value>
+  </data>
+  <data name="V4_StatusChecking" xml:space="preserve">
+    <value>Proveedor: {0} — comprobando formato...</value>
+  </data>
+  <data name="V4_StatusFormat" xml:space="preserve">
+    <value>Proveedor: {0} • Formato: {1}</value>
+  </data>
+  <data name="V4_StatusError" xml:space="preserve">
+    <value>Error v4: {0}</value>
+  </data>
+  <data name="V4_MigrationProgress" xml:space="preserve">
+    <value>Migración v3 → v4: {0}/{1} ({2}%) {3}</value>
+  </data>
+  <data name="V4_MigrationDone" xml:space="preserve">
+    <value>¡Migración a v4 completada!</value>
+  </data>
+  <data name="V4_MigrationPaused" xml:space="preserve">
+    <value>Migración pausada o interrumpida (progreso guardado).</value>
+  </data>
+  <data name="V4_MigrationPausing" xml:space="preserve">
+    <value>Pausando tras el juego actual...</value>
+  </data>
+  <data name="V4_StatusPending" xml:space="preserve">
+    <value>PENDIENTE</value>
+  </data>
+  <data name="V4_StatusApproved" xml:space="preserve">
+    <value>APROBADA</value>
+  </data>
+  <data name="V4_StatusBlocked" xml:space="preserve">
+    <value>BLOQUEADA</value>
+  </data>
+
 </root>

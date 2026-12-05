@@ -84,6 +84,8 @@ bool CloudProviderBase::LoadTokens() {
     m_tok.access = j["access_token"].str();
     m_tok.refresh = j["refresh_token"].str();
     m_tok.expiresAt = j["expires_at"].integer();
+    m_tok.clientId = j["client_id"].str();
+    m_tok.clientSecret = j["client_secret"].str();
     if (m_tok.refresh.empty()) {
         LOG("%s LoadTokens: token file exists but refresh_token is empty/missing", LogTag());
         return false;
@@ -97,6 +99,8 @@ bool CloudProviderBase::SaveTokens() {
     obj.objVal["access_token"] = Json::String(m_tok.access);
     obj.objVal["refresh_token"] = Json::String(m_tok.refresh);
     obj.objVal["expires_at"] = Json::Number((double)m_tok.expiresAt);
+    if (!m_tok.clientId.empty()) obj.objVal["client_id"] = Json::String(m_tok.clientId);
+    if (!m_tok.clientSecret.empty()) obj.objVal["client_secret"] = Json::String(m_tok.clientSecret);
 
     std::string json = Json::Stringify(obj);
     if (!m_tokenStore->Write(m_tokenPath, json)) {

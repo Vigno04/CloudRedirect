@@ -118,6 +118,10 @@
                 <ui:NavigationViewItem Content="{res:Loc Nav_Stats}"
                                          Icon="{ui:SymbolIcon Trophy24}"
                                          TargetPageType="{x:Type pages:StatsPage}" />
+                <ui:NavigationViewItem x:Name="NavV4Cloud"
+                                         Content="Cloud v4"
+                                         Icon="{ui:SymbolIcon CloudSync24}"
+                                         TargetPageType="{x:Type pages:V4CloudPage}" />
                 <ui:NavigationViewItem x:Name="NavMigration"
                                          Content="{res:Loc Nav_Migration}"
                                          Icon="{ui:SymbolIcon ArrowSync24}"

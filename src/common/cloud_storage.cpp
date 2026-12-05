@@ -14,6 +14,8 @@
 #include "log.h"
 #include "common.h"
 #include "json.h"
+#include "v4/v4_paths.h"
+#include "v4/v4_sync_engine.h"
 #include <fstream>
 #include <filesystem>
 #include <sstream>
@@ -26,6 +28,8 @@
 #include <unordered_set>
 #ifdef _WIN32
 #include <Windows.h>
+#else
+#include <unistd.h>
 #endif
 
 using CloudIntercept::kManifestFilename;
@@ -80,6 +84,50 @@ std::string CanonicalizeInternalMetadataName(std::string_view filename) {
 
 static std::string                       g_localRoot;     // local cache root (e.g. "C:\Games\Steam\cloud_redirect\")
 static std::unique_ptr<ICloudProvider>   g_provider;      // may be nullptr (local-only mode)
+static std::atomic<int>                  g_v4CloudMode{-1}; // -1=unknown, 0=v3, 1=v4
+
+static bool IsV4Cloud() {
+    if (!g_provider || !g_provider->IsAuthenticated()) return false;
+    int cached = g_v4CloudMode.load(std::memory_order_acquire);
+    if (cached >= 0) return cached == 1;
+    auto chk = CloudRedirectV4::SyncEngine::DetectCloudFormat(g_provider.get());
+    int mode = (chk.kind == CloudRedirectV4::CloudFormatKind::V4) ? 1 : 0;
+    g_v4CloudMode.store(mode, std::memory_order_release);
+    LOG("[CloudStorage] Detected cloud format: %s", mode == 1 ? "v4" : "v3");
+    return mode == 1;
+}
+
+static CloudRedirectV4::DeviceInfo GetCurrentDesktopDevice() {
+    CloudRedirectV4::DeviceInfo dev;
+#ifdef _WIN32
+    char host[256] = {};
+    DWORD sz = sizeof(host);
+    if (GetComputerNameA(host, &sz) && host[0]) {
+        dev.deviceName = host;
+    } else {
+        dev.deviceName = "Windows PC";
+    }
+    dev.platform = "windows";
+    dev.deviceId = "win-" + dev.deviceName;
+#else
+    char host[256] = {};
+    if (gethostname(host, sizeof(host) - 1) == 0 && host[0]) {
+        dev.deviceName = host;
+    } else {
+        dev.deviceName = "Linux PC";
+    }
+    dev.platform = "linux";
+    dev.deviceId = "lin-" + dev.deviceName;
+#endif
+    return dev;
+}
+
+static std::string ResolveV4OrV3MetadataPath(uint32_t accountId, uint32_t appId, const char* name) {
+    if (appId == CloudIntercept::kAccountScopeAppId && name && std::strcmp(name, "stats.json") == 0 && IsV4Cloud()) {
+        return CloudRedirectV4::Paths::ProfileStats("steam", std::to_string(accountId));
+    }
+    return CloudMetadataPath(accountId, appId, name);
+}
 static std::mutex                        g_mutex;
 
 // Cache confirmed-missing metadata paths to avoid repeated API round trips.
@@ -569,7 +617,7 @@ bool UploadCloudMetadataText(uint32_t accountId, uint32_t appId,
                                      const char* name,
                                      const std::string& content) {
     if (!g_provider || !g_provider->IsAuthenticated()) return false;
-    std::string path = CloudMetadataPath(accountId, appId, name);
+    std::string path = ResolveV4OrV3MetadataPath(accountId, appId, name);
     const uint8_t emptyByte = 0;
     const uint8_t* data = content.empty()
         ? &emptyByte
@@ -681,7 +729,7 @@ MetadataFetch FetchCloudMetadataStatus(uint32_t accountId, uint32_t appId,
     outData.clear();
     if (!g_provider || !g_provider->IsAuthenticated()) return MetadataFetch::Error;
 
-    std::string canonicalPath = CloudMetadataPath(accountId, appId, canonicalName);
+    std::string canonicalPath = ResolveV4OrV3MetadataPath(accountId, appId, canonicalName);
     const bool cacheableMissing =
         std::string_view(canonicalName) != kCNFilename &&
         std::string_view(canonicalName) != kManifestFilename;
@@ -948,6 +996,7 @@ void Init(const std::string& localRoot, std::unique_ptr<ICloudProvider> provider
     // would underflow it; the counter self-balances across restart.
 
     g_provider = std::move(provider);
+    g_v4CloudMode.store(-1, std::memory_order_release);
 
     ManifestStore_Init(g_localRoot, g_provider.get());
     TokenStore_Init(g_localRoot, g_provider.get());
@@ -1843,6 +1892,25 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
         batchShaHexes.push_back(std::move(shaHex));
     }
 
+    if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
+        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+        CloudRedirectV4::PushOptions opts;
+        opts.device = GetCurrentDesktopDevice();
+        opts.source = "steam";
+        opts.forceBypassGuardrails = true; // Steam commit already validated by user session
+        auto pr = CloudRedirectV4::SyncEngine::PushGame(
+            g_provider.get(), key, LocalStoragePath(accountId, appId), g_localRoot + "v4_meta", opts);
+        if (pr.ok) {
+            LOG("[CloudStorage] PromoteStagedBatch v4 app %u: published CN %llu (%d uploaded, %d reused)",
+                appId, (unsigned long long)pr.newCn, pr.uploadedBlobs, pr.reusedBlobs);
+            InvalidateBlobIndex(accountId, appId);
+            InvalidateBlobListingCache(accountId, appId);
+            return true;
+        }
+        LOG("[CloudStorage] PromoteStagedBatch v4 app %u failed (%s), falling back to v3",
+            appId, pr.error.c_str());
+    }
+
     if (!batchItems.empty()) {
         // CAS dedup moved into UploadBatch's parallel workers (per-file, native-faithful).
         if (!g_provider->UploadBatch(batchItems)) {
@@ -2274,6 +2342,24 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep,
     bool haveMergedCloudRootTokens = false;
     bool haveMergedCloudFileTokens = false;
     bool rolledBackNewerCloudState = false;
+
+    if (IsV4Cloud()) {
+        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+        auto pr = CloudRedirectV4::SyncEngine::PullGame(
+            g_provider.get(), key, storagePath, g_localRoot + "v4_meta");
+        if (pr.ok) {
+            uint64_t curLocalCn = LocalStorage::GetChangeNumber(accountId, appId);
+            if (pr.cloudCn > curLocalCn) {
+                LocalStorage::SetChangeNumber(accountId, appId, pr.cloudCn);
+            }
+            if (outAppliedCloudManifest) *outAppliedCloudManifest = pr.hadNewer;
+            LOG("[CloudStorage] SyncFromCloud v4 app %u: CN=%llu downloaded=%d unchanged=%d",
+                appId, (unsigned long long)pr.cloudCn, pr.downloadedBlobs, pr.skippedUnchanged);
+            return pr.hadNewer;
+        }
+        LOG("[CloudStorage] SyncFromCloud v4 app %u: not in v4 yet (%s), falling back to v3",
+            appId, pr.error.c_str());
+    }
 
     // Sync CN: take max of local and cloud.
     {

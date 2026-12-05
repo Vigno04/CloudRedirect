@@ -15,6 +15,9 @@ public:
     GoogleDriveProvider();
     const char* Name() const override { return "Google Drive"; }
 
+    bool Init(const std::string& configPath) override;
+    void Shutdown() override;
+
     bool Upload(const std::string& path, const uint8_t* data, size_t len) override;
     bool UploadBatch(const std::vector<UploadItem>& items) override;
     bool Download(const std::string& path, std::vector<uint8_t>& outData) override;
@@ -45,6 +48,10 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_missingFolders; // negative cache with TTL
     std::unordered_map<std::string, std::string> m_files;
     std::recursive_mutex m_folderMtx;
+    std::string m_idCachePath;
+    std::atomic<bool> m_idCacheDirty{false};
+    void LoadPersistentIdCache();
+    void SavePersistentIdCache();
     // Folder id -> {name, parentId}, bulk-loaded once (see LoadFolderTree) so path
     // resolution for global searches needs no per-folder round-trips.
     std::mutex m_treeMtx;
@@ -82,6 +89,11 @@ private:
     std::string GetAppFolder(uint32_t accountId, uint32_t appId);
     LookupStatus ResolveSubfolders(const std::string& parentId, const std::string& relDir,
                                    std::string* outId, bool create);
+    // Generic path resolver for v4 relative paths (e.g. "FORMAT_VERSION.txt", "systems/switch/...")
+    LookupStatus ResolveGenericPath(const std::string& path,
+                                    std::string& outParentId,
+                                    std::string& outLeafName,
+                                    bool create);
 
     // File operations
     struct DriveFileInfo {

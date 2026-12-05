@@ -2,6 +2,7 @@
 // Package: com.cloudredirect.nativecore.CloudRedirectNative
 
 #include "cli.h"
+#include "v4/v4_cli.h"
 #include "cloud_metadata_paths.h"
 #include "cloud_provider.h"
 #include "cloud_provider_base.h"
@@ -198,6 +199,8 @@ Java_com_cloudredirect_nativecore_CloudRedirectNative_nativeRunCommand(
         result = CloudRedirectCli::CmdCommitApp(args[0], args[1], args[2], args[3], args[4], args[5]);
     } else if (cmd == "discover-cloud-games" && args.size() >= 1) {
         result = DiscoverCloudGamesJson(args[0]);
+    } else if (CloudRedirectV4Cli::DispatchCommand(cmd, args, result)) {
+        // Handled by v4 engine
     } else {
         result = "{\"success\":false,\"error\":\"unknown command or missing args: " + cmd + "\"}";
     }

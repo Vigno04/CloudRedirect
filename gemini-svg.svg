@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#1E1B4B" />
+    </linearGradient>
+
+    
+    <radialGradient id="ambientGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.20" />
+      <stop offset="60%" stop-color="#7C3AED" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0" />
+    </radialGradient>
+
+    
+    <linearGradient id="floppyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6D28D9" />
+      <stop offset="100%" stop-color="#3B0764" />
+    </linearGradient>
+
+    
+    <linearGradient id="shutterGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="55%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#94A3B8" />
+    </linearGradient>
+
+    
+    <linearGradient id="labelStripeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#818CF8" />
+    </linearGradient>
+
+    
+    <linearGradient id="cloudGrad" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="55%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+
+    
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)" stroke="#312E81" stroke-width="4" />
+  <circle cx="256" cy="256" r="220" fill="url(#ambientGlow)" />
+
+  
+  <g transform="translate(-10, 2)">
+
+    
+    <g filter="url(#softShadow)">
+      
+      <path d="M 124 96 L 332 96 L 376 140 L 376 348 Q 376 368 356 368 L 124 368 Q 104 368 104 348 L 104 116 Q 104 96 124 96 Z" fill="url(#floppyGrad)" stroke="#A78BFA" stroke-opacity="0.45" stroke-width="3" />
+
+      
+      <path d="M 150 96 L 306 96 L 306 188 Q 306 202 292 202 L 164 202 Q 150 202 150 188 Z" fill="#1E1B4B" />
+
+      
+      <path d="M 164 96 L 296 96 L 296 184 Q 296 194 286 194 L 174 194 Q 164 194 164 184 Z" fill="url(#shutterGrad)" />
+
+      
+      <rect x="246" y="114" width="28" height="62" rx="6" fill="#1E1B4B" />
+
+      
+      <path d="M 144 244 Q 144 230 158 230 L 322 230 Q 336 230 336 244 L 336 368 L 144 368 Z" fill="#F8FAFC" />
+
+      
+      <path d="M 144 244 Q 144 230 158 230 L 322 230 Q 336 230 336 244 L 336 258 L 144 258 Z" fill="url(#labelStripeGrad)" />
+
+      
+      <rect x="164" y="282" width="152" height="6" rx="3" fill="#CBD5E1" />
+      <rect x="164" y="306" width="110" height="6" rx="3" fill="#CBD5E1" />
+      <rect x="164" y="330" width="84" height="6" rx="3" fill="#E2E8F0" />
+
+      
+      <rect x="118" y="338" width="12" height="12" rx="3" fill="#0F172A" />
+    </g>
+
+    
+    <path d="M 258 412
+             A 40 40 0 1 1 260.0 332.1
+             A 56 56 0 0 1 371.4 325.9
+             A 44 44 0 1 1 384 412 Z" fill="#141736" stroke="#141736" stroke-width="22" stroke-linejoin="round" />
+
+    
+    <g filter="url(#softShadow)">
+      <path d="M 258 412
+               A 40 40 0 1 1 260.0 332.1
+               A 56 56 0 0 1 371.4 325.9
+               A 44 44 0 1 1 384 412 Z" fill="url(#cloudGrad)" />
+    </g>
+
+  </g>
+</svg>

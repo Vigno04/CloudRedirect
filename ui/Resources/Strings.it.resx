@@ -1941,4 +1941,127 @@ Confermi?</value>
   <data name="Migration_ScanningSource" xml:space="preserve">
     <value>Analisi del provider di origine in corso...</value>
   </data>
+  <data name="CloudProvider_GDriveCustomTitle" xml:space="preserve">
+    <value>Google Drive — Chiave OAuth personale (consigliata)</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomWarning" xml:space="preserve">
+    <value>Attenzione: usare la chiave condivisa predefinita (clasp) è sconsigliato, soprattutto per migrazioni v3 → v4 o trasferimenti pesanti, perché è soggetta ai limiti HTTP 403 di Google.</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomTutorial" xml:space="preserve">
+    <value>Come creare un Client ID gratuito (elimina i limiti 403):
+1. Apri Google Cloud Console → Crea progetto (es. CloudRedirect)
+2. API e servizi → Libreria → abilita Google Drive API
+3. Schermata consenso OAuth → Esterno → aggiungi la tua email tra gli Utenti di test
+4. Credenziali → Crea credenziali → ID client OAuth → App desktop
+5. Incolla Client ID e Client Secret qui sotto e clicca Accedi</value>
+  </data>
+  <data name="CloudProvider_GDriveOpenConsole" xml:space="preserve">
+    <value>Apri Google Cloud Console</value>
+  </data>
+  <data name="CloudProvider_GDriveClientIdLabel" xml:space="preserve">
+    <value>Client ID personalizzato (opzionale)</value>
+  </data>
+  <data name="CloudProvider_GDriveClientSecretLabel" xml:space="preserve">
+    <value>Client Secret personalizzato (opzionale)</value>
+  </data>
+  <data name="CloudProvider_GDriveSaveOAuth" xml:space="preserve">
+    <value>Salva chiavi OAuth</value>
+  </data>
+  <data name="CloudProvider_GDriveOAuthSaved" xml:space="preserve">
+    <value>Chiavi OAuth Google Drive salvate. Clicca Accedi per autenticarti con il tuo Client ID.</value>
+  </data>
+  <data name="V4_CheckingFormat" xml:space="preserve">
+    <value>Controllo formato cloud...</value>
+  </data>
+  <data name="V4_FilterAll" xml:space="preserve">
+    <value>Tutti</value>
+  </data>
+  <data name="V4_Refresh" xml:space="preserve">
+    <value>Aggiorna</value>
+  </data>
+  <data name="V4_MigrationTitle" xml:space="preserve">
+    <value>Migrazione v3 → v4 disponibile</value>
+  </data>
+  <data name="V4_MigrationDesc" xml:space="preserve">
+    <value>Copia non distruttiva dei salvataggi, Playtime e Achievement nel nuovo layout v4.</value>
+  </data>
+  <data name="V4_StartMigration" xml:space="preserve">
+    <value>Avvia Migrazione v4</value>
+  </data>
+  <data name="V4_ResumeMigration" xml:space="preserve">
+    <value>Riprendi Migrazione v4</value>
+  </data>
+  <data name="V4_Pause" xml:space="preserve">
+    <value>Pausa</value>
+  </data>
+  <data name="V4_StatsLoading" xml:space="preserve">
+    <value>Statistiche v4 (PC + Android): caricamento...</value>
+  </data>
+  <data name="V4_StatsSummary" xml:space="preserve">
+    <value>Playtime totale v4: {0}h {1}m  •  PC: {2}h {3}m  •  Android: {4}h {5}m</value>
+  </data>
+  <data name="V4_NoStats" xml:space="preserve">
+    <value>Nessuna statistica v4 ancora disponibile.</value>
+  </data>
+  <data name="V4_GamesHeader" xml:space="preserve">
+    <value>Giochi v4 ({0})</value>
+  </data>
+  <data name="V4_TimelinePlaceholder" xml:space="preserve">
+    <value>Timeline Snapshot (seleziona un gioco)</value>
+  </data>
+  <data name="V4_TimelineGame" xml:space="preserve">
+    <value>Timeline — {0} (CN #{1})</value>
+  </data>
+  <data name="V4_PinUnpin" xml:space="preserve">
+    <value>Pin / Unpin</value>
+  </data>
+  <data name="V4_Rollback" xml:space="preserve">
+    <value>Ripristina Snapshot</value>
+  </data>
+  <data name="V4_BridgeTitle" xml:space="preserve">
+    <value>Desktop Bridge — App Connesse (Longshot, Emulatori, Launcher)</value>
+  </data>
+  <data name="V4_BridgeDesc" xml:space="preserve">
+    <value>Le app esterne che chiamano v4-bridge-pre-launch / v4-bridge-post-exit richiedono la tua approvazione qui prima di accedere ai salvataggi cloud.</value>
+  </data>
+  <data name="V4_Approve" xml:space="preserve">
+    <value>Approva</value>
+  </data>
+  <data name="V4_Block" xml:space="preserve">
+    <value>Blocca</value>
+  </data>
+  <data name="V4_Revoke" xml:space="preserve">
+    <value>Revoca</value>
+  </data>
+  <data name="V4_StatusChecking" xml:space="preserve">
+    <value>Provider: {0} — controllo formato...</value>
+  </data>
+  <data name="V4_StatusFormat" xml:space="preserve">
+    <value>Provider: {0} • Formato: {1}</value>
+  </data>
+  <data name="V4_StatusError" xml:space="preserve">
+    <value>Errore v4: {0}</value>
+  </data>
+  <data name="V4_MigrationProgress" xml:space="preserve">
+    <value>Migrazione v3 → v4: {0}/{1} ({2}%) {3}</value>
+  </data>
+  <data name="V4_MigrationDone" xml:space="preserve">
+    <value>Migrazione a v4 completata!</value>
+  </data>
+  <data name="V4_MigrationPaused" xml:space="preserve">
+    <value>Migrazione in pausa o interrotta (progressi salvati).</value>
+  </data>
+  <data name="V4_MigrationPausing" xml:space="preserve">
+    <value>Messa in pausa dopo il gioco corrente...</value>
+  </data>
+  <data name="V4_StatusPending" xml:space="preserve">
+    <value>IN ATTESA</value>
+  </data>
+  <data name="V4_StatusApproved" xml:space="preserve">
+    <value>APPROVATA</value>
+  </data>
+  <data name="V4_StatusBlocked" xml:space="preserve">
+    <value>BLOCCATA</value>
+  </data>
+
 </root>

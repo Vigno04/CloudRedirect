@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
     <xsd:element name="root" msdata:IsDataSet="true">
@@ -1976,6 +1976,127 @@
     <value>正在扫描来源提供商...</value>
   </data>
 
+  <data name="CloudProvider_GDriveCustomTitle" xml:space="preserve">
+    <value>Google Drive — 个人 OAuth 密钥（推荐）</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomWarning" xml:space="preserve">
+    <value>注意：不建议使用默认共享密钥 (clasp)，特别是在 v3 → v4 迁移或大文件传输时，容易触发 Google HTTP 403 限流。</value>
+  </data>
+  <data name="CloudProvider_GDriveCustomTutorial" xml:space="preserve">
+    <value>如何创建免费个人 Client ID（消除 403 限流）：
+1. 打开 Google Cloud Console → 创建项目（如 CloudRedirect）
+2. API 和服务 → 库 → 启用 Google Drive API
+3. OAuth 同意屏幕 → 外部 → 在测试用户中添加你的邮箱
+4. 凭据 → 创建凭据 → OAuth 客户端 ID → 桌面应用
+5. 在下方粘贴 Client ID 和 Client Secret 并点击登录</value>
+  </data>
+  <data name="CloudProvider_GDriveOpenConsole" xml:space="preserve">
+    <value>打开 Google Cloud Console</value>
+  </data>
+  <data name="CloudProvider_GDriveClientIdLabel" xml:space="preserve">
+    <value>自定义 Client ID（可选）</value>
+  </data>
+  <data name="CloudProvider_GDriveClientSecretLabel" xml:space="preserve">
+    <value>自定义 Client Secret（可选）</value>
+  </data>
+  <data name="CloudProvider_GDriveSaveOAuth" xml:space="preserve">
+    <value>保存 OAuth 密钥</value>
+  </data>
+  <data name="CloudProvider_GDriveOAuthSaved" xml:space="preserve">
+    <value>Google Drive OAuth 密钥已保存，请点击登录以使用个人 Client ID。</value>
+  </data>
+  <data name="V4_CheckingFormat" xml:space="preserve">
+    <value>正在检查云端格式...</value>
+  </data>
+  <data name="V4_FilterAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="V4_Refresh" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="V4_MigrationTitle" xml:space="preserve">
+    <value>可迁移至 v4</value>
+  </data>
+  <data name="V4_MigrationDesc" xml:space="preserve">
+    <value>无损复制存档、游玩时长和成就到新的 v4 结构。</value>
+  </data>
+  <data name="V4_StartMigration" xml:space="preserve">
+    <value>开始 v4 迁移</value>
+  </data>
+  <data name="V4_ResumeMigration" xml:space="preserve">
+    <value>继续 v4 迁移</value>
+  </data>
+  <data name="V4_Pause" xml:space="preserve">
+    <value>暂停</value>
+  </data>
+  <data name="V4_StatsLoading" xml:space="preserve">
+    <value>v4 统计 (PC + Android)：加载中...</value>
+  </data>
+  <data name="V4_StatsSummary" xml:space="preserve">
+    <value>v4 总时长：{0}h {1}m  •  PC：{2}h {3}m  •  Android：{4}h {5}m</value>
+  </data>
+  <data name="V4_NoStats" xml:space="preserve">
+    <value>暂无 v4 统计数据。</value>
+  </data>
+  <data name="V4_GamesHeader" xml:space="preserve">
+    <value>v4 游戏 ({0})</value>
+  </data>
+  <data name="V4_TimelinePlaceholder" xml:space="preserve">
+    <value>快照时间线（请选择游戏）</value>
+  </data>
+  <data name="V4_TimelineGame" xml:space="preserve">
+    <value>时间线 — {0} (CN #{1})</value>
+  </data>
+  <data name="V4_PinUnpin" xml:space="preserve">
+    <value>置顶 / 取消置顶</value>
+  </data>
+  <data name="V4_Rollback" xml:space="preserve">
+    <value>恢复快照</value>
+  </data>
+  <data name="V4_BridgeTitle" xml:space="preserve">
+    <value>Desktop Bridge — 已连接应用（Longshot、模拟器、启动器）</value>
+  </data>
+  <data name="V4_BridgeDesc" xml:space="preserve">
+    <value>调用 v4-bridge-pre-launch / v4-bridge-post-exit 的外部应用需在此获得您的批准后才能访问云存档。</value>
+  </data>
+  <data name="V4_Approve" xml:space="preserve">
+    <value>批准</value>
+  </data>
+  <data name="V4_Block" xml:space="preserve">
+    <value>屏蔽</value>
+  </data>
+  <data name="V4_Revoke" xml:space="preserve">
+    <value>撤销</value>
+  </data>
+  <data name="V4_StatusChecking" xml:space="preserve">
+    <value>提供商：{0} — 正在检查格式...</value>
+  </data>
+  <data name="V4_StatusFormat" xml:space="preserve">
+    <value>提供商：{0} • 格式：{1}</value>
+  </data>
+  <data name="V4_StatusError" xml:space="preserve">
+    <value>v4 错误：{0}</value>
+  </data>
+  <data name="V4_MigrationProgress" xml:space="preserve">
+    <value>v3 → v4 迁移：{0}/{1} ({2}%) {3}</value>
+  </data>
+  <data name="V4_MigrationDone" xml:space="preserve">
+    <value>v4 迁移已完成！</value>
+  </data>
+  <data name="V4_MigrationPaused" xml:space="preserve">
+    <value>迁移已暂停或中断（进度已保存）。</value>
+  </data>
+  <data name="V4_MigrationPausing" xml:space="preserve">
+    <value>将在当前游戏完成后暂停...</value>
+  </data>
+  <data name="V4_StatusPending" xml:space="preserve">
+    <value>待批准</value>
+  </data>
+  <data name="V4_StatusApproved" xml:space="preserve">
+    <value>已批准</value>
+  </data>
+  <data name="V4_StatusBlocked" xml:space="preserve">
+    <value>已屏蔽</value>
+  </data>
+
 </root>
-
-

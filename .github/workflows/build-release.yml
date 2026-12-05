@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v3.0.2)'
+        description: 'Release version tag (e.g. v4.0.0)'
         required: true
-        default: 'v3.0.2'
+        default: 'v4.0.0'
 
 permissions:
   contents: write
@@ -32,6 +32,31 @@ jobs:
             cmake --build "build-android-${ABI}" --target cloud_redirect_android --parallel
           done
 
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build Android App (APK)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp build-android-arm64-v8a/libcloud_redirect_android.so android/app/src/main/jniLibs/arm64-v8a/
+          cd android
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            export KEYSTORE_PATH="$(pwd)/release.keystore"
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
+
       - name: Package Android Release Asset
         run: |
           mkdir -p dist/android/jniLibs/arm64-v8a dist/android/jniLibs/armeabi-v7a dist/android/kotlin
@@ -41,7 +66,13 @@ jobs:
           cd dist/android
           zip -r ../cloud_redirect_android.zip jniLibs kotlin
           cd ..
+          if [ -f ../android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp ../android/app/build/outputs/apk/release/app-release.apk ./CloudRedirect-Android.apk
+          else
+            cp ../android/app/build/outputs/apk/debug/app-debug.apk ./CloudRedirect-Android.apk
+          fi
           sha256sum cloud_redirect_android.zip > cloud_redirect_android.zip.sha256
+          sha256sum CloudRedirect-Android.apk > CloudRedirect-Android.apk.sha256
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
@@ -50,9 +81,46 @@ jobs:
           path: |
             dist/cloud_redirect_android.zip
             dist/cloud_redirect_android.zip.sha256
+            dist/CloudRedirect-Android.apk
+            dist/CloudRedirect-Android.apk.sha256
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libcurl4-openssl-dev libssl-dev
+
+      - name: Configure & Build Linux Core, CLI and Tests
+        run: |
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --parallel
+
+      - name: Run Native Tests (Linux)
+        run: ctest --test-dir build-linux --output-on-failure
+
+      - name: Package Linux Release Asset
+        run: |
+          mkdir -p dist/linux
+          cp build-linux/libcloud_redirect.so dist/linux/
+          cp build-linux/cloud_redirect_cli dist/linux/
+          tar -czf dist/cloud_redirect_linux.tar.gz -C dist/linux libcloud_redirect.so cloud_redirect_cli
+          cd dist
+          sha256sum cloud_redirect_linux.tar.gz > cloud_redirect_linux.tar.gz.sha256
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: |
+            dist/cloud_redirect_linux.tar.gz
+            dist/cloud_redirect_linux.tar.gz.sha256
 
   build:
-    needs: [build-android]
+    needs: [build-android, build-linux]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,8 +136,11 @@ jobs:
       - name: Configure CMake
         run: cmake -S . -B build -G "Ninja Multi-Config"
 
-      - name: Build C++ DLL and CLI
-        run: cmake --build build --config Release --target cloud_redirect cloud_redirect_cli
+      - name: Build C++ DLL, CLI and Tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run Native Tests (Windows)
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Publish WPF GUI (CloudRedirect.exe)
         run: dotnet publish ui/CloudRedirect.csproj -c Release -r win-x64 --self-contained false -o dist/publish
@@ -92,6 +163,12 @@ jobs:
           name: android-release
           path: dist/release
 
+      - name: Download Linux Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: dist/release
+
       - name: Determine Tag
         id: tag_name
         shell: pwsh
@@ -100,7 +177,7 @@ jobs:
             echo "tag=$env:GITHUB_REF_NAME" >> $env:GITHUB_OUTPUT
           } else {
             $ver = '${{ github.event.inputs.version }}'
-            if (-not $ver) { $ver = 'v3.0.2' }
+            if (-not $ver) { $ver = 'v4.0.0' }
             echo "tag=$ver" >> $env:GITHUB_OUTPUT
           }
 
@@ -110,20 +187,22 @@ jobs:
           tag_name: ${{ steps.tag_name.outputs.tag }}
           name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
           body: |
-            ## CloudRedirect (LuaTools / BetterSteamTools / OpenSteamTool Compatible)
+            ## CloudRedirect v4.0 — Unified Multi-System Cloud Saves
 
-            This release is compatible with the latest Steam updates (build 1791+), **LuaTools**, **BetterSteamTools (BST)**, and **OpenSteamTool (OST)**.
+            ### What's New in v4.0
+            - **Unified Multi-System v4 Engine:** Git-style deduplicated snapshots (`systems/<system>/<profile>/<gameId>/`), SHA-256 blob verification, atomic two-phase pulls, automatic pre-pull backups, anti-corruption guardrails, pin & non-destructive rollback.
+            - **Resumable Non-Destructive v3 → v4 Migration:** Safely copies existing v3 Steam saves, playtime, and achievements into v4 without touching v3 files.
+            - **Standalone Android Companion App (`CloudRedirect-Android.apk`):** Full Jetpack Compose UI, GitHub-style playtime heatmap, bidirectional GSE achievements sync, and `content://com.cloudredirect.bridge` for GameNative & emulators.
+            - **Generic Desktop Bridge (`v4-bridge-pre-launch` / `v4-bridge-post-exit`):** Third-party Windows/Linux launchers & emulators (e.g. Longshot, Eden PC, RetroArch) can integrate with a 2-call hook; users approve the app inside CloudRedirect and cloud saves + playtime tracking work automatically.
+            - **Google Drive Personal OAuth Key Support:** Built-in 5-step setup guide across Windows, Linux, and Android to avoid shared-key (`clasp`) HTTP 403 rate limits.
+            - **Steam 1791+ & Ecosystem Compatibility:** Works out of the box with LuaTools, BetterSteamTools (BST), OpenSteamTool (OST), and GameNative.
 
-            ### Changes:
-            - **Steam 1791+ Compatibility**: Fixed protobuf `CProtoBufMsg` and `AppInfoCache` dynamic offsets.
-            - **BetterSteamTools / LuaTools Detection**: `CloudRedirect.exe` now recognizes `BetterSteamTools` and avoids locking the setup buttons.
-            - **Auto-configuration**: Detects and configures both `bettersteamtools.toml` and `opensteamtool.toml` with `[cloud] enabled = true`.
-            - **WebDAV & System Proxy**: Full WebDAV backend support and automatic system proxy handling.
-
-            ### Included files:
-            - `CloudRedirect.exe`: Standalone GUI companion app (embeds the updated `cloud_redirect.dll`).
-            - `cloud_redirect.dll`: Direct Steam hook DLL (place in Steam root next to `steam.exe`).
-            - `cloud_redirect_cli.exe`: CLI version.
+            ### Included Files
+            - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).
+            - `cloud_redirect.dll`: Direct Steam hook DLL for Windows.
+            - `cloud_redirect_cli.exe`: Windows CLI (includes `v4-*` and `v4-bridge-*` commands).
+            - `cloud_redirect_linux.tar.gz`: Linux `libcloud_redirect.so` and `cloud_redirect_cli`.
+            - `CloudRedirect-Android.apk`: Standalone Android companion app (`arm64-v8a`).
             - `cloud_redirect_android.zip`: Android JNI libraries (`arm64-v8a`, `armeabi-v7a`) and `CloudRedirectNative.kt` binding.
           files: |
             dist/release/*

@@ -178,6 +178,7 @@ ApplicationWindow {
             TabButton { text: "Setup";          width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
             TabButton { text: "Stats Sync";     width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
             TabButton { text: "Migration";      width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: "Cloud v4";       width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
         }
 
         StackLayout {
@@ -192,6 +193,7 @@ ApplicationWindow {
             SetupPage {}
             StatsPage {}
             MigrationPage {}
+            V4CloudPage {}
         }
     }
 }

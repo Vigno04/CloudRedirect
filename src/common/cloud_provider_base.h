@@ -153,6 +153,8 @@ protected:
         std::string access;
         std::string refresh;
         int64_t expiresAt = 0;
+        std::string clientId;     // optional custom OAuth client_id (overrides default)
+        std::string clientSecret; // optional custom OAuth client_secret
     };
 
     Tokens m_tok;

@@ -119,6 +119,8 @@ public:
     Q_INVOKABLE void startMigration(const QString &src, const QString &dst);
     // Cancels an in-flight scan or migration.
     Q_INVOKABLE void cancelMigration();
+    // Executes a CloudRedirect v4 CLI command (v4-detect-format, v4-list-games, v4-migrate-v3, etc.) and returns JSON.
+    Q_INVOKABLE QString runV4Cli(const QString &command, const QStringList &args = QStringList());
 
 signals:
     void statusChanged();

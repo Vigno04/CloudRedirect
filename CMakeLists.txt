@@ -91,6 +91,10 @@ set(COMMON_SOURCES
     src/common/miniz_tdef.c
     src/common/miniz_tinfl.c
     src/common/miniz_zip.c
+    src/common/v4/v4_format.cpp
+    src/common/v4/v4_sync_engine.cpp
+    src/common/v4/v4_bridge.cpp
+    src/common/v4/v4_cli.cpp
 )
 
 # ── Platform-specific sources ───────────────────────────────────────────
@@ -582,6 +586,41 @@ if(NOT ANDROID)
         if(WIN32)
             target_link_libraries(r2_provider_tests PRIVATE Shlwapi Advapi32 ws2_32 winhttp Crypt32 Shell32 Ole32)
         endif()
+    endif()
+
+    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/v4_engine_tests.cpp
+       AND NOT TARGET v4_engine_tests)
+        add_executable(v4_engine_tests
+            tests/v4_engine_tests.cpp
+            src/common/v4/v4_format.cpp
+            src/common/v4/v4_sync_engine.cpp
+            src/common/v4/v4_bridge.cpp
+            src/common/json.cpp
+            src/common/sha256_hmac.cpp
+            src/common/miniz.c
+            src/common/miniz_tdef.c
+            src/common/miniz_tinfl.c
+            src/common/miniz_zip.c
+            src/providers/local_disk_provider.cpp
+        )
+        target_include_directories(v4_engine_tests PRIVATE src/common src/providers)
+        target_compile_definitions(v4_engine_tests PRIVATE
+            MINIZ_NO_STDIO
+            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
+        if(WIN32)
+            target_include_directories(v4_engine_tests PRIVATE src/platform/win)
+            target_sources(v4_engine_tests PRIVATE
+                src/platform/win/log.cpp
+                src/platform/win/platform_win.cpp)
+            target_link_libraries(v4_engine_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
+        else()
+            target_include_directories(v4_engine_tests PRIVATE src/platform/linux)
+            target_sources(v4_engine_tests PRIVATE
+                src/platform/linux/log.cpp
+                src/platform/linux/platform_linux.cpp
+                src/platform/linux/file_util.cpp)
+        endif()
+        add_test(NAME v4_engine_tests COMMAND v4_engine_tests)
     endif()
 endif()
 

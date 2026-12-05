@@ -13,7 +13,9 @@ public:
     explicit OAuthService(QObject *parent = nullptr);
     ~OAuthService();
 
-    Q_INVOKABLE void startAuth(const QString &provider, const QString &tokenPath);
+    Q_INVOKABLE void startAuth(const QString &provider, const QString &tokenPath,
+                               const QString &customClientId = QString(),
+                               const QString &customClientSecret = QString());
     Q_INVOKABLE void cancel();
 
 signals:
@@ -36,5 +38,7 @@ private:
     QString m_state;
     QString m_codeVerifier;
     QString m_redirectUri;
+    QString m_customClientId;
+    QString m_customClientSecret;
     int m_port = 0;
 };

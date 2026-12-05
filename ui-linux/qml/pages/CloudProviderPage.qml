@@ -514,6 +514,63 @@ Page {
                 }
             }
 
+            Frame {
+                visible: currentProvider().value === "gdrive"
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                padding: 12
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 6
+
+                    Label {
+                        text: "Google Drive — Personal OAuth Key (Recommended)"
+                        font.bold: true
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        text: "Warning: using the default shared key (clasp) is not advised, especially for v3 → v4 migrations or heavy transfers, as it hits Google HTTP 403 rate limits."
+                        color: "#f59e0b"
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: 12
+                        Layout.fillWidth: true
+                    }
+
+                    Label {
+                        text: "How to create a free personal Client ID (removes 403 limits):\n" +
+                              "1. Open Google Cloud Console → Create project (e.g. CloudRedirect)\n" +
+                              "2. APIs & Services → Library → enable Google Drive API\n" +
+                              "3. OAuth consent screen → External → add your email under Test users\n" +
+                              "4. Credentials → Create credentials → OAuth client ID → Desktop app\n" +
+                              "5. Paste Client ID and Client Secret below, then click Sign in with Google"
+                        wrapMode: Text.WordWrap
+                        opacity: 0.8
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                    }
+
+                    Button {
+                        text: "Open Google Cloud Console"
+                        onClicked: Qt.openUrlExternally("https://console.cloud.google.com/apis/credentials")
+                    }
+
+                    TextField {
+                        id: gdriveClientIdField
+                        Layout.fillWidth: true
+                        placeholderText: "Custom Client ID (optional)"
+                    }
+
+                    TextField {
+                        id: gdriveClientSecretField
+                        Layout.fillWidth: true
+                        placeholderText: "Custom Client Secret (optional)"
+                    }
+                }
+            }
+
             Button {
                 visible: currentProvider().value === "gdrive"
                 Layout.leftMargin: 20
@@ -522,7 +579,7 @@ Page {
                 onClicked: {
                     if (backend && oauth) {
                         let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
-                        oauth.startAuth("gdrive", tokenPath)
+                        oauth.startAuth("gdrive", tokenPath, gdriveClientIdField.text.trim(), gdriveClientSecretField.text.trim())
                     }
                 }
             }

@@ -69,6 +69,7 @@ public sealed class OAuthService : IDisposable
         "1072944905499-vm2v2i5dvn0a0d2o4ca36i1vge8cvbn0.apps.googleusercontent.com";
     private const string GDriveClientSecret = "v6V3fKV_zWU7iw1DrpO1rknX"; // uwuuu
     private const string GDriveScope = "https://www.googleapis.com/auth/drive.file";
+    private const string GDriveCustomScope = "https://www.googleapis.com/auth/drive";
     private const string GDriveAuthUrl = "https://accounts.google.com/o/oauth2/v2/auth";
     private const string GDriveTokenUrl = "https://oauth2.googleapis.com/token";
 
@@ -102,8 +103,13 @@ public sealed class OAuthService : IDisposable
         string provider,
         string tokenPath,
         Action<string> log,
-        CancellationToken cancel = default)
+        CancellationToken cancel = default,
+        string? customClientId = null,
+        string? customClientSecret = null)
     {
+        string effectiveGDriveId = string.IsNullOrWhiteSpace(customClientId) ? GDriveClientId : customClientId.Trim();
+        string effectiveGDriveSecret = string.IsNullOrWhiteSpace(customClientId) ? GDriveClientSecret : (customClientSecret?.Trim() ?? "");
+        string effectiveGDriveScope = string.IsNullOrWhiteSpace(customClientId) ? GDriveScope : GDriveCustomScope;
         // Track current provider for state validation
         _currentProvider = provider;
         
@@ -191,7 +197,7 @@ public sealed class OAuthService : IDisposable
         // Build the authorization URL
         string authUrl = provider switch
         {
-            "gdrive" => BuildGDriveAuthUrl(redirectUriFinal, _oauthState, codeChallenge),
+            "gdrive" => BuildGDriveAuthUrl(redirectUriFinal, _oauthState, codeChallenge, effectiveGDriveId, effectiveGDriveScope),
             "onedrive" => BuildOneDriveAuthUrl(redirectUriFinal, _oauthState, codeChallenge),
             _ => throw new ArgumentException($"Unknown provider: {provider}")
         };
@@ -244,7 +250,7 @@ public sealed class OAuthService : IDisposable
         {
             tokens = provider switch
             {
-                "gdrive" => await ExchangeGDriveCodeAsync(code, redirectUriFinal, _codeVerifier!, cancel),
+                "gdrive" => await ExchangeGDriveCodeAsync(code, redirectUriFinal, _codeVerifier!, effectiveGDriveId, effectiveGDriveSecret, cancel),
                 "onedrive" => await ExchangeOneDriveCodeAsync(code, redirectUriFinal, _codeVerifier!, log, cancel),
                 _ => null
             };
@@ -266,14 +272,20 @@ public sealed class OAuthService : IDisposable
         {
             long expiresAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + tokens.ExpiresIn;
 
-            var tokenObj = new
+            var tokenDict = new Dictionary<string, object>
             {
-                access_token = tokens.AccessToken,
-                refresh_token = tokens.RefreshToken,
-                expires_at = expiresAt
+                ["access_token"] = tokens.AccessToken,
+                ["refresh_token"] = tokens.RefreshToken,
+                ["expires_at"] = expiresAt
             };
+            if (provider == "gdrive" && !string.IsNullOrWhiteSpace(customClientId))
+            {
+                tokenDict["client_id"] = effectiveGDriveId;
+                if (!string.IsNullOrEmpty(effectiveGDriveSecret))
+                    tokenDict["client_secret"] = effectiveGDriveSecret;
+            }
 
-            string json = JsonSerializer.Serialize(tokenObj, new JsonSerializerOptions
+            string json = JsonSerializer.Serialize(tokenDict, new JsonSerializerOptions
             {
                 WriteIndented = true
             });
@@ -325,13 +337,13 @@ public sealed class OAuthService : IDisposable
 
     // --- private helpers ---
 
-    private static string BuildGDriveAuthUrl(string redirectUri, string state, string codeChallenge)
+    private static string BuildGDriveAuthUrl(string redirectUri, string state, string codeChallenge, string clientId, string scope)
     {
         return $"{GDriveAuthUrl}" +
-               $"?client_id={Uri.EscapeDataString(GDriveClientId)}" +
+               $"?client_id={Uri.EscapeDataString(clientId)}" +
                $"&redirect_uri={Uri.EscapeDataString(redirectUri)}" +
                $"&response_type=code" +
-               $"&scope={Uri.EscapeDataString(GDriveScope)}" +
+               $"&scope={Uri.EscapeDataString(scope)}" +
                $"&access_type=offline" +
                $"&prompt=consent" +
                $"&state={Uri.EscapeDataString(state)}" +
@@ -416,17 +428,21 @@ public sealed class OAuthService : IDisposable
     }
 
     private async Task<TokenResult?> ExchangeGDriveCodeAsync(
-        string code, string redirectUri, string codeVerifier, CancellationToken cancel)
+        string code, string redirectUri, string codeVerifier,
+        string clientId, string clientSecret, CancellationToken cancel)
     {
-        var body = new FormUrlEncodedContent(new Dictionary<string, string>
+        var fields = new Dictionary<string, string>
         {
             ["code"] = code,
-            ["client_id"] = GDriveClientId,
-            ["client_secret"] = GDriveClientSecret,
+            ["client_id"] = clientId,
             ["redirect_uri"] = redirectUri,
             ["grant_type"] = "authorization_code",
             ["code_verifier"] = codeVerifier
-        });
+        };
+        if (!string.IsNullOrEmpty(clientSecret))
+            fields["client_secret"] = clientSecret;
+
+        var body = new FormUrlEncodedContent(fields);
 
         var resp = await _http.PostAsync(GDriveTokenUrl, body, cancel);
         var json = await resp.Content.ReadAsStringAsync(cancel);

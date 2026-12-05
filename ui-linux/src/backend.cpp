@@ -2603,3 +2603,18 @@ bool Backend::switchActiveProvider(const QString &provider)
     emit settingsChanged();
     return true;
 }
+
+QString Backend::runV4Cli(const QString &command, const QStringList &args)
+{
+    const QString cliPath = m_deployer ? m_deployer->cliPath() : QStringLiteral("cloud_redirect_cli");
+    QProcess proc;
+    QStringList allArgs;
+    allArgs << command << args;
+    proc.start(cliPath, allArgs);
+    if (!proc.waitForStarted(5000)) {
+        return QStringLiteral("{\"success\":false,\"error\":\"Failed to start cloud_redirect_cli\"}");
+    }
+    proc.waitForFinished(180000);
+    const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    return out.isEmpty() ? QStringLiteral("{\"success\":false,\"error\":\"Empty CLI output\"}") : out;
+}

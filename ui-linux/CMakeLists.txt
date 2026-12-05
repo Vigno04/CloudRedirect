@@ -72,6 +72,7 @@ qt_add_qml_module(cloud-redirect-ui
         qml/pages/CloudProviderPage.qml
         qml/pages/StatsPage.qml
         qml/pages/MigrationPage.qml
+        qml/pages/V4CloudPage.qml
 )
 
 target_include_directories(cloud-redirect-ui PRIVATE src)

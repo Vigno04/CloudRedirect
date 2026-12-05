@@ -18,7 +18,16 @@ tests/*
 ui/CloudRedirect.Tests/
 src/testutil/
 docs/
+!docs/INTEGRATION.md
 tools/
 flatpak/release.sh
 ui/native/
 release-*/
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/local.properties
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/*.iml

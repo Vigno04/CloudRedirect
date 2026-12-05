@@ -54,6 +54,7 @@ struct DevicePlaytime {
     uint32_t windows = 0;
     uint32_t mac = 0;
     uint32_t lin = 0;   // NOTE: not 'linux' -- that's a predefined macro on Linux/GCC
+    uint32_t android = 0;
     // Minutes bucketed by day index (unix ts / 86400), used to derive the rolling
     // two-week total. Pruned to the window on every recompute, so this holds at
     // most ~15 entries per device -- unlike a raw session list, it cannot grow.
@@ -70,6 +71,7 @@ struct PlaytimeData {
     uint32_t playtimeWindows = 0;
     uint32_t playtimeMac = 0;
     uint32_t playtimeLinux = 0;
+    uint32_t playtimeAndroid = 0;
 
     // Per-device sub-totals keyed by hostname (merge source of truth).
     std::map<std::string, DevicePlaytime> perDevice;

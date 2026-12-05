@@ -1,0 +1,86 @@
+<Page x:Class="CloudRedirect.Pages.V4CloudPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:res="clr-namespace:CloudRedirect.Resources"
+      Title="Cloud v4">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,16,20,24">
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="CloudRedirect v4" FontSize="24" FontWeight="SemiBold" />
+                    <TextBlock x:Name="StatusSubtitle" Text="{res:Loc V4_CheckingFormat}" Opacity="0.7" Margin="0,4,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ComboBox x:Name="SystemFilterBox" Width="140" Margin="0,0,8,0" SelectionChanged="SystemFilterBox_SelectionChanged">
+                        <ComboBoxItem Content="{res:Loc V4_FilterAll}" Tag="all" IsSelected="True" />
+                    </ComboBox>
+                    <ui:Button x:Name="RefreshBtn" Content="{res:Loc V4_Refresh}" Icon="{ui:SymbolIcon ArrowSync24}" Click="RefreshBtn_Click" />
+                </StackPanel>
+            </Grid>
+
+            <!-- v3 -> v4 Migration Banner (shown only when cloud is v3 or migration_in_progress) -->
+            <ui:Card x:Name="MigrationCard" Visibility="Collapsed" Margin="0,0,0,14" Padding="16">
+                <StackPanel>
+                    <TextBlock x:Name="MigrationTitle" Text="{res:Loc V4_MigrationTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock x:Name="MigrationStatusText" Text="{res:Loc V4_MigrationDesc}" Opacity="0.8" Margin="0,4,0,10" TextWrapping="Wrap" />
+                    <ProgressBar x:Name="MigrationProgressBar" Height="8" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,10" Visibility="Collapsed" />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button x:Name="StartMigrateBtn" Content="{res:Loc V4_StartMigration}" Appearance="Primary" Click="StartMigrateBtn_Click" Margin="0,0,8,0" />
+                        <ui:Button x:Name="PauseMigrateBtn" Content="{res:Loc V4_Pause}" Click="PauseMigrateBtn_Click" Visibility="Collapsed" />
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Playtime & Achievements KPI Summary -->
+            <ui:Card x:Name="StatsSummaryCard" Margin="0,0,0,14" Padding="14">
+                <TextBlock x:Name="StatsSummaryText" Text="{res:Loc V4_StatsLoading}" Opacity="0.85" />
+            </ui:Card>
+
+            <!-- Two-column layout: Games Catalog (left) + Git Snapshot Timeline (right) -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="1.5*" />
+                </Grid.ColumnDefinitions>
+
+                <ui:Card Grid.Column="0" Padding="12">
+                    <StackPanel>
+                        <TextBlock x:Name="GamesHeader" Text="CloudRedirect v4 (0)" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                        <ListBox x:Name="GamesList" Height="420" SelectionChanged="GamesList_SelectionChanged" />
+                    </StackPanel>
+                </ui:Card>
+
+                <ui:Card Grid.Column="2" Padding="12">
+                    <StackPanel>
+                        <TextBlock x:Name="TimelineHeader" Text="{res:Loc V4_TimelinePlaceholder}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                        <ListBox x:Name="SnapshotsList" Height="370" />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <ui:Button x:Name="PinBtn" Content="{res:Loc V4_PinUnpin}" Click="PinBtn_Click" Margin="0,0,8,0" IsEnabled="False" />
+                            <ui:Button x:Name="RollbackBtn" Content="{res:Loc V4_Rollback}" Appearance="Caution" Click="RollbackBtn_Click" IsEnabled="False" />
+                        </StackPanel>
+                    </StackPanel>
+                </ui:Card>
+            </Grid>
+
+            <!-- Desktop Bridge: Approved / Pending Third-Party Apps (Longshot, Emulators, Launchers) -->
+            <ui:Card Margin="0,16,0,0" Padding="14">
+                <StackPanel>
+                    <TextBlock Text="{res:Loc V4_BridgeTitle}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <TextBlock Text="{res:Loc V4_BridgeDesc}" Opacity="0.75" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <ListBox x:Name="BridgeAppsList" Height="130" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <ui:Button x:Name="ApproveBridgeAppBtn" Content="{res:Loc V4_Approve}" Appearance="Primary" Click="ApproveBridgeAppBtn_Click" Margin="0,0,8,0" />
+                        <ui:Button x:Name="BlockBridgeAppBtn" Content="{res:Loc V4_Block}" Appearance="Caution" Click="BlockBridgeAppBtn_Click" Margin="0,0,8,0" />
+                        <ui:Button x:Name="RevokeBridgeAppBtn" Content="{res:Loc V4_Revoke}" Click="RevokeBridgeAppBtn_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

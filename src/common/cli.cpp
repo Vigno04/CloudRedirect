@@ -2,6 +2,7 @@
 // Enables the DLL/so to be invoked directly for provider management
 
 #include "cli.h"
+#include "v4/v4_cli.h"
 #include "legacy_metadata_cleanup.h"
 #include "cloud_storage.h"
 #include "app_state.h"
@@ -1606,9 +1607,13 @@ int RunCli(int argc, char** argv) {
         return CmdMigrate(argv[3], argv[4]);
     }
     else {
-        fprintf(stderr, "Unknown command: %s\n", command);
-        PrintUsage();
-        return 1;
+        std::vector<std::string> v4Args;
+        for (int i = 3; i < argc; ++i) v4Args.push_back(argv[i]);
+        if (!CloudRedirectV4Cli::DispatchCommand(command, v4Args, result)) {
+            fprintf(stderr, "Unknown command: %s\n", command);
+            PrintUsage();
+            return 1;
+        }
     }
     
     // Output JSON result

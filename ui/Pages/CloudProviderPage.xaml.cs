@@ -218,6 +218,9 @@ public partial class CloudProviderPage : Page
         SignInButton.Visibility = needsOAuth ? Visibility.Visible : Visibility.Collapsed;
         // Upload in-flight cap is a Google Drive-only throttle.
         UploadInFlightSection.Visibility = tag == "gdrive" ? Visibility.Visible : Visibility.Collapsed;
+        // Google Drive custom OAuth credentials + tutorial panel.
+        GDriveCustomOAuthPanel.Visibility = tag == "gdrive" ? Visibility.Visible : Visibility.Collapsed;
+        if (tag == "gdrive") LoadGDriveCustomOAuthFields();
         // R2 credential entry panel.
         R2CredentialsPanel.Visibility = isR2 ? Visibility.Visible : Visibility.Collapsed;
         // S3-compatible credential entry panel.
@@ -344,11 +347,24 @@ public partial class CloudProviderPage : Page
 
         try
         {
+            string? customCid = null;
+            string? customCsec = null;
+            if (provider == "gdrive")
+            {
+                SaveGDriveCustomOAuthToConfig();
+                customCid = GDriveClientIdBox.Text?.Trim();
+                customCsec = GDriveClientSecretBox.Text?.Trim();
+                if (string.IsNullOrWhiteSpace(customCid)) customCid = null;
+                if (string.IsNullOrWhiteSpace(customCsec)) customCsec = null;
+            }
+
             bool success = await _oauth.AuthorizeAsync(
                 provider,
                 tokenPath,
                 msg => Dispatcher.BeginInvoke(() => AppendLog(msg)),
-                _authCts.Token);
+                _authCts.Token,
+                customCid,
+                customCsec);
 
             if (success)
             {
@@ -385,6 +401,70 @@ public partial class CloudProviderPage : Page
         _authCts?.Cancel();
         // Don't dispose _oauth here -- the SignIn_Click finally block handles cleanup
         // after the async operation observes cancellation.
+    }
+
+    private void LoadGDriveCustomOAuthFields()
+    {
+        try
+        {
+            string cfgPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "CloudRedirect", "config.json");
+            if (!File.Exists(cfgPath)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+            if (doc.RootElement.TryGetProperty("gdrive_client_id", out var cid))
+                GDriveClientIdBox.Text = cid.GetString() ?? "";
+            if (doc.RootElement.TryGetProperty("gdrive_client_secret", out var csec))
+                GDriveClientSecretBox.Text = csec.GetString() ?? "";
+        }
+        catch { }
+    }
+
+    private void SaveGDriveCustomOAuthToConfig()
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "CloudRedirect");
+            Directory.CreateDirectory(dir);
+            string cfgPath = Path.Combine(dir, "config.json");
+            System.Text.Json.Nodes.JsonObject obj;
+            if (File.Exists(cfgPath))
+                obj = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(cfgPath)) as System.Text.Json.Nodes.JsonObject
+                      ?? new System.Text.Json.Nodes.JsonObject();
+            else
+                obj = new System.Text.Json.Nodes.JsonObject();
+
+            string cid = GDriveClientIdBox.Text?.Trim() ?? "";
+            string csec = GDriveClientSecretBox.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(cid)) obj.Remove("gdrive_client_id");
+            else obj["gdrive_client_id"] = cid;
+            if (string.IsNullOrEmpty(csec)) obj.Remove("gdrive_client_secret");
+            else obj["gdrive_client_secret"] = csec;
+
+            File.WriteAllText(cfgPath, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    private void SaveGDriveOAuth_Click(object sender, RoutedEventArgs e)
+    {
+        SaveGDriveCustomOAuthToConfig();
+        AuthStatus.Text = S.Get("CloudProvider_GDriveOAuthSaved");
+    }
+
+    private void OpenGoogleConsole_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "https://console.cloud.google.com/apis/credentials",
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private async Task<bool> SaveConfigSilent()

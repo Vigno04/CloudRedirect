@@ -1011,8 +1011,9 @@ static bool ParseAppStatsJson(const std::string& content, AppStats& out) {
         out.playtime.playtimeWindows = (uint32_t)pt["windows"].integer();
         out.playtime.playtimeMac = (uint32_t)pt["mac"].integer();
         out.playtime.playtimeLinux = (uint32_t)pt["linux"].integer();
+        out.playtime.playtimeAndroid = (uint32_t)pt["android"].integer();
 
-        // Per-device sub-totals (authoritative). Object: deviceId -> {windows,mac,linux}.
+        // Per-device sub-totals (authoritative). Object: deviceId -> {windows,mac,linux,android}.
         const auto& pd = pt["per_device"];
         if (pd.type == Json::Type::Object) {
             for (const auto& [dev, v] : pd.objVal) {
@@ -1021,6 +1022,7 @@ static bool ParseAppStatsJson(const std::string& content, AppStats& out) {
                 dp.windows = (uint32_t)v["windows"].integer();
                 dp.mac     = (uint32_t)v["mac"].integer();
                 dp.lin     = (uint32_t)v["linux"].integer();
+                dp.android = (uint32_t)v["android"].integer();
                 // Day buckets for the rolling two-week window. Absent in blobs
                 // written before day tracking; those keep the legacy merge.
                 const auto& days = v["days"];
@@ -1045,6 +1047,8 @@ static bool ParseAppStatsJson(const std::string& content, AppStats& out) {
                 out.playtime.perDevice["__legacy_mac"].mac = out.playtime.playtimeMac;
             if (out.playtime.playtimeLinux)
                 out.playtime.perDevice["__legacy_linux"].lin = out.playtime.playtimeLinux;
+            if (out.playtime.playtimeAndroid)
+                out.playtime.perDevice["__legacy_android"].android = out.playtime.playtimeAndroid;
         }
         RecomputePlaytimeTotals(out.playtime);
     }
@@ -1098,6 +1102,8 @@ static std::string BuildAppStatsJson(const AppStats& stats) {
     pt.objVal["windows"] = Json::Number(stats.playtime.playtimeWindows);
     pt.objVal["mac"] = Json::Number(stats.playtime.playtimeMac);
     pt.objVal["linux"] = Json::Number(stats.playtime.playtimeLinux);
+    if (stats.playtime.playtimeAndroid > 0)
+        pt.objVal["android"] = Json::Number(stats.playtime.playtimeAndroid);
     // Authoritative per-device sub-totals (the merge source of truth).
     Json::Value perDev = Json::Object();
     for (const auto& [dev, dp] : stats.playtime.perDevice) {
@@ -1105,6 +1111,8 @@ static std::string BuildAppStatsJson(const AppStats& stats) {
         d.objVal["windows"] = Json::Number(dp.windows);
         d.objVal["mac"] = Json::Number(dp.mac);
         d.objVal["linux"] = Json::Number(dp.lin);
+        if (dp.android > 0)
+            d.objVal["android"] = Json::Number(dp.android);
         // Only when populated: an older build ignores the key, and a device with
         // nothing in the window writes the same shape it always did.
         if (!dp.days.empty()) {
@@ -1185,14 +1193,15 @@ static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink) {
         dp.windows = (std::min)(dp.windows, kMaxPlausiblePlaytimeMinutes);
         dp.mac     = (std::min)(dp.mac,     kMaxPlausiblePlaytimeMinutes);
         dp.lin     = (std::min)(dp.lin,     kMaxPlausiblePlaytimeMinutes);
+        dp.android = (std::min)(dp.android, kMaxPlausiblePlaytimeMinutes);
     }
     // Prune the rolling window before the totals below, so an expired day cannot
     // be counted. Applied to minutesLastTwoWeeks at each exit (it must be floored
     // by minutesForever, which is only final further down).
     uint32_t recentDays = PruneAndSumRecentDays(pt);
-    uint64_t win = 0, mac = 0, lin = 0;
+    uint64_t win = 0, mac = 0, lin = 0, andr = 0;
     for (const auto& [dev, dp] : pt.perDevice) {
-        win += dp.windows; mac += dp.mac; lin += dp.lin;
+        win += dp.windows; mac += dp.mac; lin += dp.lin; andr += dp.android;
     }
     auto clamp32 = [](uint64_t v) -> uint32_t {
         return v > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)v;
@@ -1203,7 +1212,8 @@ static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink) {
         pt.playtimeWindows = clamp32(win);
         pt.playtimeMac     = clamp32(mac);
         pt.playtimeLinux   = clamp32(lin);
-        pt.minutesForever  = clamp32(win + mac + lin);
+        pt.playtimeAndroid = clamp32(andr);
+        pt.minutesForever  = clamp32(win + mac + lin + andr);
         if (pt.daysTracked)
             pt.minutesLastTwoWeeks = (std::min)(recentDays, pt.minutesForever);
         return;
@@ -1212,7 +1222,8 @@ static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink) {
     pt.playtimeWindows = (std::max)(pt.playtimeWindows, clamp32(win));
     pt.playtimeMac     = (std::max)(pt.playtimeMac,     clamp32(mac));
     pt.playtimeLinux   = (std::max)(pt.playtimeLinux,   clamp32(lin));
-    pt.minutesForever  = (std::max)(pt.minutesForever,  clamp32(win + mac + lin));
+    pt.playtimeAndroid = (std::max)(pt.playtimeAndroid, clamp32(andr));
+    pt.minutesForever  = (std::max)(pt.minutesForever,  clamp32(win + mac + lin + andr));
 
     // When we have authoritative per-device buckets (already clamped above), the
     // derived totals can never exceed their sum. This defeats a corrupt derived
@@ -1222,7 +1233,8 @@ static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink) {
         pt.playtimeWindows = (std::min)(pt.playtimeWindows, clamp32(win));
         pt.playtimeMac     = (std::min)(pt.playtimeMac,     clamp32(mac));
         pt.playtimeLinux   = (std::min)(pt.playtimeLinux,   clamp32(lin));
-        pt.minutesForever  = (std::min)(pt.minutesForever,  clamp32(win + mac + lin));
+        pt.playtimeAndroid = (std::min)(pt.playtimeAndroid, clamp32(andr));
+        pt.minutesForever  = (std::min)(pt.minutesForever,  clamp32(win + mac + lin + andr));
     }
 
     // Authoritative once day buckets exist: assigned, not max-merged, so the
@@ -1238,6 +1250,8 @@ static void AccrueLocalPlaytime(PlaytimeData& pt, uint32_t minutes) {
     mine.windows += minutes;
 #elif defined(__APPLE__)
     mine.mac += minutes;
+#elif defined(__ANDROID__)
+    mine.android += minutes;
 #else
     mine.lin += minutes;
 #endif
@@ -1283,6 +1297,7 @@ static void MergePlaytime(PlaytimeData& dst, const PlaytimeData& src) {
         ddp.windows = (std::max)(ddp.windows, sdp.windows);
         ddp.mac     = (std::max)(ddp.mac,     sdp.mac);
         ddp.lin     = (std::max)(ddp.lin,     sdp.lin);
+        ddp.android = (std::max)(ddp.android, sdp.android);
         // Union the day buckets, max per day. Days are namespaced by device key,
         // so two devices never contend; max makes a same-device replay idempotent
         // under the last-writer-wins blob.

@@ -17,7 +17,7 @@ tests/*
 !tests/r2_provider_tests.cpp
 ui/CloudRedirect.Tests/
 src/testutil/
-docs/
+docs/*
 !docs/INTEGRATION.md
 tools/
 flatpak/release.sh

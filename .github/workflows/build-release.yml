@@ -185,17 +185,25 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_name.outputs.tag }}
-          name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
+          name: CloudRedirect ${{ steps.tag_name.outputs.tag }} — Multi-Language Android, Game Details & Release Notes
           body: |
-            ## CloudRedirect v4.0 — Unified Multi-System Cloud Saves
+            <!-- type: minor -->
+            Multi-language Android support, per-game Details & Snapshots on desktop, structured in-app release notes, and Windows UI fixes.
 
-            ### What's New in v4.0
-            - **Unified Multi-System v4 Engine:** Git-style deduplicated snapshots (`systems/<system>/<profile>/<gameId>/`), SHA-256 blob verification, atomic two-phase pulls, automatic pre-pull backups, anti-corruption guardrails, pin & non-destructive rollback.
-            - **Resumable Non-Destructive v3 → v4 Migration:** Safely copies existing v3 Steam saves, playtime, and achievements into v4 without touching v3 files.
-            - **Standalone Android Companion App (`CloudRedirect-Android.apk`):** Full Jetpack Compose UI, GitHub-style playtime heatmap, bidirectional GSE achievements sync, and `content://com.cloudredirect.bridge` for GameNative & emulators.
-            - **Generic Desktop Bridge (`v4-bridge-pre-launch` / `v4-bridge-post-exit`):** Third-party Windows/Linux launchers & emulators (e.g. Longshot, Eden PC, RetroArch) can integrate with a 2-call hook; users approve the app inside CloudRedirect and cloud saves + playtime tracking work automatically.
-            - **Google Drive Personal OAuth Key Support:** Built-in 5-step setup guide across Windows, Linux, and Android to avoid shared-key (`clasp`) HTTP 403 rate limits.
-            - **Steam 1791+ & Ecosystem Compatibility:** Works out of the box with LuaTools, BetterSteamTools (BST), OpenSteamTool (OST), and GameNative.
+            ### Highlights
+            - **Universal i18n & Android Localization:** Shared `i18n` catalog (`en`, `es`, `it`, `pt-BR`, `zh-CN`) with `sync_i18n.py` and full Android 13+ per-app language support.
+            - **Game Details Window:** Clicking any game in **Apps** opens **Playtime**, **Achievements**, and **Snapshots** (pin/restore).
+            - **In-App Release Notes:** Structured **What's New** popup with `Major` / `Minor` / `Patch` badges.
+            - **Google Drive OAuth Setup:** In-app wizard for configuring a personal Client ID/Secret.
+
+            ### Improvements
+            - **Windows Localization:** Localized Game Details, Release Notes, Cloud v4, Settings, Migration, and 760 Clean Up across all 5 languages.
+            - **Apps Search & Buttons:** Full-width search bar above wrapping action buttons with shorter button labels.
+            - **Desktop & Linux Polish:** Updated app icons and Windows version metadata (`version.rc.in`).
+
+            ### Bug Fixes
+            - **Game Card Clicks:** Fixed clicking games in **Apps** not opening the Game Details dialog (`CardControl.Click`).
+            - **Apps Page Width:** Removed `HorizontalAlignment="Left"` so the page stretches cleanly to `800px`.
 
             ### Included Files
             - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).

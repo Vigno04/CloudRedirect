@@ -26,7 +26,7 @@ class SyncKeepAliveService : Service() {
         private const val NOTIF_ID = 4100
         private val refCount = AtomicInteger(0)
 
-        fun acquire(ctx: Context, message: String = "Sincronizzazione in corso…", percent: Int = -1) {
+        fun acquire(ctx: Context, message: String = ctx.getString(com.cloudredirect.app.R.string.android_sync_in_progress), percent: Int = -1) {
             val appCtx = ctx.applicationContext
             if (refCount.incrementAndGet() == 1) {
                 val intent = Intent(appCtx, SyncKeepAliveService::class.java).apply {
@@ -64,7 +64,7 @@ class SyncKeepAliveService : Service() {
 
         inline fun <T> hold(
             ctx: Context,
-            message: String = "Sincronizzazione in corso…",
+            message: String = ctx.getString(com.cloudredirect.app.R.string.android_sync_in_progress),
             percent: Int = -1,
             block: () -> T
         ): T {
@@ -82,7 +82,7 @@ class SyncKeepAliveService : Service() {
                 nm.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
-                        "Attività CloudRedirect",
+                        ctx.getString(com.cloudredirect.app.R.string.android_sync_notif_channel),
                         NotificationManager.IMPORTANCE_LOW
                     )
                 )
@@ -111,7 +111,7 @@ class SyncKeepAliveService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val msg = intent?.getStringExtra("msg") ?: "Sincronizzazione in corso…"
+        val msg = intent?.getStringExtra("msg") ?: getString(com.cloudredirect.app.R.string.android_sync_in_progress)
         val pct = intent?.getIntExtra("percent", -1) ?: -1
         val notif = buildNotification(this, msg, pct)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -31,7 +31,7 @@
          rest and owns the only scrollbar. Pixel scroll keeps the mouse wheel
          working over cards while still UI-virtualizing (only visible cards are
          realized / images decoded), which kills the navigate-to-Apps lag. -->
-    <DockPanel Margin="24" MaxWidth="800" HorizontalAlignment="Left">
+    <DockPanel Margin="24" MaxWidth="800">
 
         <TextBlock DockPanel.Dock="Top"
                    Text="{res:Loc Apps_Title}"
@@ -49,27 +49,33 @@
 
             <DockPanel x:Name="AppListPanel">
 
-                <WrapPanel x:Name="ActionBar" DockPanel.Dock="Top" Margin="0,0,0,16">
-                    <ui:Button x:Name="RestoreSavesButton"
-                               Content="{res:Loc Apps_RestoreSaves}"
-                               Icon="{ui:SymbolIcon ArrowUndo24}"
-                               Click="RestoreSavesButton_Click"
-                               Margin="0,0,8,0" />
-                    <ui:Button x:Name="ScanOrphansButton"
-                               Content="{res:Loc Apps_ScanForOrphans}"
-                               Icon="{ui:SymbolIcon Broom24}"
-                               Click="ScanOrphans_Click"
-                               Margin="0,0,8,0" />
+                <StackPanel x:Name="ActionBar" DockPanel.Dock="Top" Margin="0,0,0,16">
                     <ui:TextBox x:Name="AppSearchBox"
                                 PlaceholderText="{res:Loc Search_Placeholder}"
-                                Width="250"
+                                Icon="{ui:SymbolIcon Search20}"
+                                Height="36"
                                 TextChanged="AppSearchBox_TextChanged"
-                                Margin="0,0,8,0" />
+                                Margin="0,0,0,10" />
+                    <WrapPanel Orientation="Horizontal">
+                        <ui:Button x:Name="RestoreSavesButton"
+                                   Content="{res:Loc Apps_RestoreSaves}"
+                                   Icon="{ui:SymbolIcon ArrowUndo20}"
+                                   Height="36"
+                                   Click="RestoreSavesButton_Click"
+                                   Margin="0,0,8,4" />
+                        <ui:Button x:Name="ScanOrphansButton"
+                                   Content="{res:Loc Apps_ScanForOrphans}"
+                                   Icon="{ui:SymbolIcon Broom20}"
+                                   Height="36"
+                                   Click="ScanOrphans_Click"
+                                   Margin="0,0,0,4" />
+                    </WrapPanel>
                     <TextBlock x:Name="ScanStatusText"
                                Text=""
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               VerticalAlignment="Center" />
-                </WrapPanel>
+                               FontSize="12"
+                               Margin="0,4,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
 
                 <ListBox x:Name="AppList"
                          BorderThickness="0"
@@ -84,7 +90,9 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <StackPanel Margin="0,0,0,8">
-                                <ui:CardControl>
+                                <ui:CardControl Cursor="Hand"
+                                                Click="AppCard_Click"
+                                                ToolTip="{res:Loc Apps_CardTooltip}">
                                     <ui:CardControl.Header>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -209,27 +217,39 @@
 
             <DockPanel x:Name="RestorePanel" Visibility="Collapsed">
 
-                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,16">
-                    <ui:Button x:Name="BackButton"
-                               Content="{res:Loc Apps_Back}"
-                               Icon="{ui:SymbolIcon ArrowLeft24}"
-                               Click="BackToApps_Click"
-                               Margin="0,0,8,0" />
-                    <ui:Button x:Name="RefreshBackupsButton"
-                               Content="{res:Loc Apps_Refresh}"
-                               Icon="{ui:SymbolIcon ArrowSync24}"
-                               Click="RefreshBackupsButton_Click"
-                               Margin="0,0,8,0" />
-                    <ui:TextBox x:Name="RestoreSearchBox"
-                                PlaceholderText="{res:Loc Search_Placeholder}"
-                                Width="250"
-                                TextChanged="RestoreSearchBox_TextChanged"
-                                Margin="0,0,8,0" />
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <ui:Button x:Name="BackButton"
+                                       Content="{res:Loc Apps_Back}"
+                                       Icon="{ui:SymbolIcon ArrowLeft20}"
+                                       Height="36"
+                                       Click="BackToApps_Click"
+                                       Margin="0,0,8,0" />
+                            <ui:Button x:Name="RefreshBackupsButton"
+                                       Content="{res:Loc Apps_Refresh}"
+                                       Icon="{ui:SymbolIcon ArrowSync20}"
+                                       Height="36"
+                                       Click="RefreshBackupsButton_Click" />
+                        </StackPanel>
+                        <ui:TextBox x:Name="RestoreSearchBox"
+                                    Grid.Column="1"
+                                    PlaceholderText="{res:Loc Search_Placeholder}"
+                                    Icon="{ui:SymbolIcon Search20}"
+                                    Height="36"
+                                    VerticalAlignment="Center"
+                                    TextChanged="RestoreSearchBox_TextChanged" />
+                    </Grid>
                     <TextBlock x:Name="RestoreStatus"
                                Text=""
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               VerticalAlignment="Center" />
-                </WrapPanel>
+                               FontSize="12"
+                               Margin="0,6,0,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
 
                 <TextBlock DockPanel.Dock="Top"
                            Text="{res:Loc Apps_RestoreDescription}"

@@ -12,6 +12,58 @@
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                        Margin="0,0,0,24" />
 
+            <!-- Steam & DLL management (moved from Setup tab) -->
+            <TextBlock Text="{res:Loc Settings_SteamAndDll}"
+                       FontSize="20" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       Margin="0,0,0,12" />
+
+            <ui:CardControl Margin="0,0,0,8">
+                <ui:CardControl.Header>
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc Setup_SteamPath}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="SteamPathText"
+                                   Text="{res:Loc Setup_Detecting}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </ui:CardControl.Header>
+                <ui:Button x:Name="ChangeSteamPathButton"
+                           Content="{res:Loc Setup_Change}"
+                           Icon="{ui:SymbolIcon FolderOpen24}"
+                           Click="BrowseSteamDir_Click" />
+            </ui:CardControl>
+
+            <ui:CardControl Margin="0,0,0,32">
+                <ui:CardControl.Header>
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc Setup_DllStatus}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="DllStatusText"
+                                   Text="{res:Loc Setup_NotChecked}"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </ui:CardControl.Header>
+                <StackPanel Orientation="Horizontal">
+                    <ui:Button x:Name="InstallReinstallDllButton"
+                               Content="{res:Loc Settings_InstallDll}"
+                               Icon="{ui:SymbolIcon ArrowDownload24}"
+                               Appearance="Primary"
+                               Click="InstallReinstallDll_Click" />
+                    <ui:Button x:Name="UninstallDllButton"
+                               Content="{res:Loc Setup_UninstallDll}"
+                               Icon="{ui:SymbolIcon Delete24}"
+                               Appearance="Secondary"
+                               Visibility="Collapsed"
+                               Margin="8,0,0,0"
+                               Click="UninstallDll_Click" />
+                </StackPanel>
+            </ui:CardControl>
+
             <TextBlock Text="{res:Loc Settings_Language}"
                        FontSize="20" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"

@@ -14,7 +14,9 @@ namespace CloudRedirect;
 public partial class MainWindow : FluentWindow
 {
     private Services.AppUpdater.CheckResult? _pendingUpdate;
+    private Services.ParsedReleaseNotes? _parsedReleaseNotes;
     public bool AppUpdateAvailable { get; private set; }
+    public Task AppUpdateCheckTask { get; private set; } = Task.CompletedTask;
 
     public MainWindow()
     {
@@ -26,21 +28,18 @@ public partial class MainWindow : FluentWindow
             {
                 SystemThemeWatcher.Watch(this);
 
-                _ = CheckForAutoUpdateAsync();
+                AppUpdateCheckTask = CheckForAutoUpdateAsync();
 
                 var mode = await Task.Run(() => MigrateLegacyMode());
                 ApplyMode(mode);
 
-                bool needsSetup = await Task.Run(() => NeedsSetup());
-
                 if (mode == null)
                     RootNavigation.Navigate(typeof(Pages.ChoiceModePage));
-                else if (needsSetup)
-                    RootNavigation.Navigate(typeof(Pages.SetupPage));
-                // else if (ShouldShowNews())
-                //     RootNavigation.Navigate(typeof(Pages.NewsPage));
                 else
                     RootNavigation.Navigate(typeof(Pages.DashboardPage));
+
+                // If cloud_redirect.dll is missing from Steam, offer a popup to install it immediately.
+                await PromptInstallMissingDllAsync();
             }
             catch { }
         };
@@ -75,7 +74,6 @@ public partial class MainWindow : FluentWindow
         NavCloudProvider.Visibility = vis;
         NavApps.Visibility = vis;
         NavCleanup.Visibility = vis;
-        NavCloud760.Visibility = vis;
 
         NavManifestPinning.Visibility = Visibility.Collapsed;
         NavChoiceMode.Visibility = Visibility.Collapsed;
@@ -146,19 +144,29 @@ public partial class MainWindow : FluentWindow
                 return;
 
             _pendingUpdate = result;
-            var versionStr = result.TagName?.TrimStart('v') ?? result.TagName ?? "unknown";
-            var body = result.Body?.Trim() ?? "";
+            var notes = Services.ReleaseNotesParser.Parse(
+                result.TagName,
+                result.ReleaseName,
+                result.Body,
+                result.LocalVersion,
+                result.RemoteVersion,
+                result.PublishedAt,
+                result.HtmlUrl);
+            _parsedReleaseNotes = notes;
 
-            UpdateBannerTitle.Text = $"Update available - v{versionStr}";
-            UpdateBannerStatus.Text = "A new version of CloudRedirect is ready to install.";
+            Windows.ReleaseNotesWindow.ApplyUpdateKindBadge(
+                UpdateKindBadge, UpdateKindText, notes.UpdateKind, notes.UpdateKindLabel);
+            UpdateKindBadge.Visibility = Visibility.Visible;
 
-            if (!string.IsNullOrEmpty(body))
-            {
-                UpdateChangelogText.Text = body;
-                UpdateChangelogScroll.Visibility = Visibility.Visible;
-            }
+            UpdateBannerTitle.Text = !string.IsNullOrWhiteSpace(notes.Title)
+                ? $"Update available \u2014 v{notes.VersionTag} \u00B7 {notes.Title}"
+                : $"Update available \u2014 v{notes.VersionTag}";
 
-            if (!string.IsNullOrEmpty(result.HtmlUrl))
+            UpdateBannerStatus.Text = !string.IsNullOrWhiteSpace(notes.SummaryLine)
+                ? notes.SummaryLine
+                : "A new version of CloudRedirect is ready to install.";
+
+            if (notes.HasNotes || !string.IsNullOrEmpty(result.HtmlUrl))
                 UpdateReleaseNotesButton.Visibility = Visibility.Visible;
 
             AppUpdateAvailable = true;
@@ -172,6 +180,11 @@ public partial class MainWindow : FluentWindow
 
     private async void UpdateNow_Click(object sender, RoutedEventArgs e)
     {
+        await StartPendingUpdateAsync();
+    }
+
+    private async Task StartPendingUpdateAsync()
+    {
         if (_pendingUpdate?.DownloadUrl == null) return;
 
         var versionStr = _pendingUpdate.TagName?.TrimStart('v') ?? "unknown";
@@ -180,7 +193,6 @@ public partial class MainWindow : FluentWindow
         UpdateNowButton.Visibility = Visibility.Collapsed;
         UpdateSkipButton.Visibility = Visibility.Collapsed;
         UpdateReleaseNotesButton.Visibility = Visibility.Collapsed;
-        UpdateChangelogScroll.Visibility = Visibility.Collapsed;
         UpdateBannerStatus.Text = $"Downloading v{versionStr}...";
         UpdateProgressBar.Visibility = Visibility.Visible;
         UpdateProgressBar.IsIndeterminate = true;
@@ -212,26 +224,76 @@ public partial class MainWindow : FluentWindow
                 System.Windows.Media.Color.FromRgb(0xC4, 0x2B, 0x1C));
             UpdateNowButton.Visibility = Visibility.Visible;
             UpdateSkipButton.Visibility = Visibility.Visible;
+            if (_parsedReleaseNotes != null && (_parsedReleaseNotes.HasNotes || !string.IsNullOrEmpty(_pendingUpdate?.HtmlUrl)))
+                UpdateReleaseNotesButton.Visibility = Visibility.Visible;
         }
         // If successful, the process will have exited already
     }
 
-    private void UpdateReleaseNotes_Click(object sender, RoutedEventArgs e)
+    private async void UpdateReleaseNotes_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingUpdate?.HtmlUrl != null)
+        if (_parsedReleaseNotes == null) return;
+
+        var popup = new Windows.ReleaseNotesWindow(_parsedReleaseNotes, allowUpdate: _pendingUpdate?.DownloadUrl != null)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = _pendingUpdate.HtmlUrl,
-                UseShellExecute = true
-            });
-        }
+            Owner = this
+        };
+        popup.ShowDialog();
+
+        if (popup.UpdateRequested)
+            await StartPendingUpdateAsync();
     }
 
     private void UpdateSkip_Click(object sender, RoutedEventArgs e)
     {
         UpdateBanner.Visibility = Visibility.Collapsed;
         _pendingUpdate = null;
+        _parsedReleaseNotes = null;
+    }
+
+    private async Task PromptInstallMissingDllAsync()
+    {
+        var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
+        if (string.IsNullOrEmpty(steamPath)) return;
+
+        var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
+        if (File.Exists(dllPath)) return;
+
+        bool installNow = await Services.Dialog.ChoiceAsync(
+            "CloudRedirect DLL Not Installed",
+            $"cloud_redirect.dll was not found in your Steam directory ({steamPath}).\n\nWould you like to install it now?",
+            "Install DLL",
+            "Later");
+
+        if (!installNow) return;
+
+        var res = await Services.DllInstallerService.InstallOrReinstallAsync(steamPath);
+        if (!res.Success)
+        {
+            await Services.Dialog.ShowErrorAsync("Install Failed", res.Message);
+            return;
+        }
+
+        if (res.SteamWasRunning)
+        {
+            bool restart = await Services.Dialog.ConfirmAsync(
+                CloudRedirect.Resources.S.Get("Dashboard_DllUpdatedTitle"),
+                CloudRedirect.Resources.S.Get("Dashboard_DllUpdatedRestartPrompt"));
+            if (restart)
+                Services.DllInstallerService.LaunchSteam(steamPath);
+        }
+        else
+        {
+            await Services.Dialog.ShowInfoAsync("CloudRedirect DLL", res.Message);
+        }
+
+        // Refresh Dashboard so DLL status flips to Installed immediately
+        RootNavigation.Navigate(typeof(Pages.DashboardPage));
+    }
+
+    public void NavigateToApps()
+    {
+        RootNavigation.Navigate(typeof(Pages.AppsPage));
     }
 
     public void ShowRestartSteam()

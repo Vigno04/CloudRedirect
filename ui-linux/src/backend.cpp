@@ -22,9 +22,11 @@
 #include <QAtomicInt>
 #include <QThread>
 #include <QVariantMap>
+#include <QSysInfo>
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
+#include <algorithm>
 
 // Defined below; used by loadConfig() before its definition.
 static bool r2CredentialsValid(const QString &path);
@@ -325,6 +327,8 @@ void Backend::loadConfig()
     m_statsSyncEnabled = obj.value("stats_sync_enabled").toBool(true);
     m_syncAchievements = obj.value("sync_achievements").toBool(false);
     m_syncPlaytime = obj.value("sync_playtime").toBool(false);
+    m_gdriveClientId = obj.value("gdrive_client_id").toString().trimmed();
+    m_gdriveClientSecret = obj.value("gdrive_client_secret").toString().trimmed();
     fprintf(stderr, "[Backend] loadConfig: provider=%s syncFolder=%s notifications=%s\n",
         m_providerName.toUtf8().constData(), m_syncFolderPath.toUtf8().constData(),
         m_notificationsEnabled ? "true" : "false");
@@ -400,6 +404,10 @@ void Backend::saveConfig()
     obj["stats_sync_enabled"] = m_statsSyncEnabled;
     obj["sync_achievements"] = m_syncAchievements;
     obj["sync_playtime"] = m_syncPlaytime;
+    if (m_gdriveClientId.isEmpty()) obj.remove("gdrive_client_id");
+    else obj["gdrive_client_id"] = m_gdriveClientId;
+    if (m_gdriveClientSecret.isEmpty()) obj.remove("gdrive_client_secret");
+    else obj["gdrive_client_secret"] = m_gdriveClientSecret;
 
     // Atomic write: write to temp, then rename
     QString tempPath = configPath + ".tmp";
@@ -871,8 +879,10 @@ QString Backend::readAccessToken() const
         // Synchronous refresh with reduced timeout
         QNetworkAccessManager nam;
         QUrlQuery body;
-        body.addQueryItem("client_id", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_ID : GDRIVE_CLIENT_ID);
-        body.addQueryItem("client_secret", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_SECRET : GDRIVE_CLIENT_SECRET);
+        QString gdId = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_ID) : m_gdriveClientId;
+        QString gdSec = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_SECRET) : m_gdriveClientSecret;
+        body.addQueryItem("client_id", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_ID : gdId);
+        body.addQueryItem("client_secret", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_SECRET : gdSec);
         body.addQueryItem("refresh_token", refreshToken);
         body.addQueryItem("grant_type", "refresh_token");
         if (m_providerName == "onedrive")
@@ -1572,9 +1582,41 @@ QString Backend::getAppName(uint appId) const
 
 QString Backend::getAppHeaderUrl(uint appId) const
 {
-    if (m_headerCache.contains(appId))
-        return m_headerCache[appId];
-    return QString("https://shared.steamstatic.com/store_item_assets/steam/apps/%1/header.jpg").arg(appId);
+    QString cacheDir = crConfigDir() + "/store_images";
+    QString localPath = QString("%1/%2.jpg").arg(cacheDir).arg(appId);
+    if (QFile::exists(localPath))
+        return QUrl::fromLocalFile(localPath).toString();
+
+    QString remoteUrl = m_headerCache.contains(appId)
+        ? m_headerCache[appId]
+        : QString("https://shared.steamstatic.com/store_item_assets/steam/apps/%1/header.jpg").arg(appId);
+
+    // Kick off a deduplicated background download to disk cache
+    if (m_nam && !m_inFlightImages.contains(appId)) {
+        m_inFlightImages.insert(appId);
+        QNetworkRequest req{QUrl{remoteUrl}};
+        req.setTransferTimeout(15000);
+        QNetworkReply *reply = m_nam->get(req);
+        connect(reply, &QNetworkReply::finished, const_cast<Backend*>(this),
+                [this, reply, appId, cacheDir, localPath]() {
+            reply->deleteLater();
+            m_inFlightImages.remove(appId);
+            if (reply->error() != QNetworkReply::NoError) return;
+            QByteArray data = reply->readAll();
+            if (data.isEmpty() || data.size() > 5 * 1024 * 1024) return;
+            QDir().mkpath(cacheDir);
+            QString tmpPath = localPath + ".tmp";
+            QFile f(tmpPath);
+            if (f.open(QIODevice::WriteOnly)) {
+                f.write(data);
+                f.close();
+                QFile::remove(localPath);
+                QFile::rename(tmpPath, localPath);
+            }
+        });
+    }
+
+    return remoteUrl;
 }
 
 // Verify an R2 credentials file exists and carries all four required fields.
@@ -2038,6 +2080,322 @@ static QString runFlatpakHostCommand(const QStringList &args, int timeoutMs = 15
     return proc.readAllStandardOutput();
 }
 
+static QVariantMap parseReleaseNotesStandard(const QString &tagName,
+                                             const QString &releaseName,
+                                             const QString &rawBody,
+                                             const QString &localVersionStr,
+                                             const QList<int> &cv,
+                                             const QList<int> &rv,
+                                             const QString &htmlUrl)
+{
+    QString versionTag = tagName;
+    if (versionTag.startsWith('v') || versionTag.startsWith('V'))
+        versionTag = versionTag.mid(1);
+
+    QString body = rawBody;
+    body.replace("\r\n", "\n");
+    body.replace('\r', '\n');
+
+    // 1. Update kind (HTML comment override -> SemVer diff)
+    QString updateKind = "patch";
+    QRegularExpression typeRe("<!--\\s*(?:release-)?type\\s*:\\s*(major|minor|patch)\\s*-->",
+                              QRegularExpression::CaseInsensitiveOption);
+    auto typeMatch = typeRe.match(body);
+    if (typeMatch.hasMatch()) {
+        updateKind = typeMatch.captured(1).toLower();
+    } else if (rv.size() >= 3 && cv.size() >= 3) {
+        if (rv[0] > cv[0]) updateKind = "major";
+        else if (rv[0] == cv[0] && rv[1] > cv[1]) updateKind = "minor";
+        else updateKind = "patch";
+    }
+
+    QString updateKindLabel = updateKind == "major" ? "Major Update"
+                            : updateKind == "minor" ? "Minor Update"
+                            : "Patch Update";
+
+    // 2. Strip HTML comments
+    body.remove(QRegularExpression("<!--[\\s\\S]*?-->"));
+
+    auto cleanTitle = [](QString s) -> QString {
+        s = s.trimmed();
+        s.remove(QRegularExpression("^(?:CloudRedirect\\s+)?v?\\d+(?:\\.\\d+)+(?:-[A-Za-z0-9.]+)?(?:\\s*[\\x{2014}\\x{2013}\\-:|]\\s*|\\s*$)",
+                                    QRegularExpression::CaseInsensitiveOption));
+        while (!s.isEmpty() && QString::fromUtf8("\u2014\u2013-:| ").contains(s[0]))
+            s.remove(0, 1);
+        s = s.trimmed();
+        if (s.compare("CloudRedirect", Qt::CaseInsensitive) == 0)
+            return QString();
+        return s;
+    };
+
+    auto normalizeKey = [](QString h) -> QString {
+        h = h.trimmed();
+        while (h.endsWith(':')) h.chop(1);
+        h = h.trimmed();
+        int idx = 0;
+        while (idx < h.size() && !h[idx].isLetterOrNumber()) idx++;
+        h = h.mid(idx).trimmed();
+        h.remove(QRegularExpression("\\s+in\\s+v?\\d+(?:\\.\\d+)*(?:-[A-Za-z0-9.]+)?\\s*$",
+                                    QRegularExpression::CaseInsensitiveOption));
+        return h.trimmed().toLower();
+    };
+
+    auto classifyTier = [&](const QString &heading) -> int {
+        QString k = normalizeKey(heading);
+        static const QSet<QString> breakingKeys = {
+            "breaking changes", "breaking", "important", "important notes",
+            "migration", "migration notes", "deprecations", "deprecated", "known issues"
+        };
+        static const QSet<QString> primaryKeys = {
+            "highlights", "what's new", "whats new", "major features",
+            "new features", "features", "added", "new", "overview", "summary"
+        };
+        static const QSet<QString> technicalKeys = {
+            "included files", "files", "downloads", "assets", "checksums",
+            "sha256", "full changelog", "technical details", "technical",
+            "internal", "build", "ci", "dependencies"
+        };
+        if (breakingKeys.contains(k)) return 0; // breaking
+        if (primaryKeys.contains(k))  return 1; // primary
+        if (technicalKeys.contains(k)) return 3; // technical
+        return 2; // secondary
+    };
+
+    auto isKnownHeading = [&](const QString &heading) -> bool {
+        QString k = normalizeKey(heading);
+        static const QSet<QString> secondaryKeys = {
+            "improvements", "improved", "changed", "changes", "enhancements",
+            "performance", "other changes", "bug fixes", "bugfixes", "fixed",
+            "fixes", "security", "removed", "polish"
+        };
+        int t = classifyTier(heading);
+        return t != 2 || secondaryKeys.contains(k);
+    };
+
+    QString title = cleanTitle(releaseName);
+    QStringList lines = body.split('\n');
+
+    // Promote leading # / ## heading to title if not a known section
+    QRegularExpression topHeadingRe("^#{1,2}\\s+(.+?)\\s*#*$");
+    for (int i = 0; i < lines.size(); ++i) {
+        if (lines[i].trimmed().isEmpty()) continue;
+        auto m = topHeadingRe.match(lines[i].trimmed());
+        if (m.hasMatch()) {
+            QString headingText = m.captured(1).trimmed();
+            if (!isKnownHeading(headingText)) {
+                QString extracted = cleanTitle(headingText);
+                if (title.isEmpty() && !extracted.isEmpty())
+                    title = extracted;
+                lines.removeAt(i);
+            }
+        }
+        break;
+    }
+
+    // Split intro + sections
+    QRegularExpression secHeadingRe("^#{2,3}\\s+(.+?)\\s*#*$");
+    QStringList introLines;
+    struct RawSec { QString heading; QStringList lines; int tier; int count; int order; };
+    QList<RawSec> rawSections;
+    bool inCodeFence = false;
+
+    for (const QString &line : lines) {
+        QString trimmed = line.trimmed();
+        if (trimmed.startsWith("```")) {
+            inCodeFence = !inCodeFence;
+        } else if (!inCodeFence) {
+            auto m = secHeadingRe.match(trimmed);
+            if (m.hasMatch()) {
+                RawSec s;
+                s.heading = m.captured(1).trimmed();
+                s.tier = classifyTier(s.heading);
+                s.order = rawSections.size();
+                rawSections.append(s);
+                continue;
+            }
+        }
+        if (rawSections.isEmpty())
+            introLines.append(line);
+        else
+            rawSections.last().lines.append(line);
+    }
+
+    auto trimBlanks = [](const QStringList &ls) -> QString {
+        int a = 0, b = ls.size() - 1;
+        while (a <= b && ls[a].trimmed().isEmpty()) a++;
+        while (b >= a && ls[b].trimmed().isEmpty()) b--;
+        if (a > b) return QString();
+        return ls.mid(a, b - a + 1).join('\n');
+    };
+
+    QRegularExpression listItemRe("^(?:[-*+]|\\d+\\.)\\s+");
+    auto countItems = [&](const QString &md) -> int {
+        int c = 0;
+        bool fence = false;
+        for (const QString &l : md.split('\n')) {
+            QString t = l.trimmed();
+            if (t.startsWith("```")) { fence = !fence; continue; }
+            if (fence) continue;
+            int indent = 0;
+            while (indent < l.size() && l[indent] == ' ') indent++;
+            if (indent < 2 && listItemRe.match(l.mid(indent)).hasMatch()) c++;
+        }
+        return c;
+    };
+
+    QString introMd = trimBlanks(introLines);
+    bool hasPrimaryOrIntro = !introMd.isEmpty();
+    int nonTechItems = 0;
+
+    QList<RawSec> nonEmpty;
+    for (auto &s : rawSections) {
+        QString md = trimBlanks(s.lines);
+        if (md.isEmpty()) continue;
+        s.lines = QStringList{md};
+        s.count = countItems(md);
+        if (s.tier == 1) hasPrimaryOrIntro = true;
+        if (s.tier != 3) nonTechItems += s.count;
+        nonEmpty.append(s);
+    }
+
+    bool promoteSecondary = !hasPrimaryOrIntro || (nonTechItems > 0 && nonTechItems <= 5);
+    std::stable_sort(nonEmpty.begin(), nonEmpty.end(), [](const RawSec &a, const RawSec &b) {
+        return a.tier < b.tier;
+    });
+
+    QVariantList sectionsList;
+    for (const auto &s : nonEmpty) {
+        QVariantMap m;
+        m["heading"] = s.heading;
+        m["markdown"] = s.lines.first();
+        m["tier"] = s.tier == 0 ? "breaking" : s.tier == 1 ? "primary" : s.tier == 3 ? "technical" : "secondary";
+        m["itemCount"] = s.count;
+        m["expanded"] = (s.tier == 0 || s.tier == 1) ? true : (s.tier == 3 ? false : promoteSecondary);
+        sectionsList.append(m);
+    }
+
+    QVariantMap result;
+    result["version"] = versionTag;
+    result["installedVersion"] = localVersionStr.section('+', 0, 0);
+    result["updateKind"] = updateKind;
+    result["updateKindLabel"] = updateKindLabel;
+    result["title"] = title;
+    result["htmlUrl"] = htmlUrl;
+    result["introMarkdown"] = introMd;
+    result["sections"] = sectionsList;
+    return result;
+}
+
+void Backend::openUrl(const QString &url)
+{
+    QUrl parsed(url);
+    if (parsed.isValid() && (parsed.scheme() == "https" || parsed.scheme() == "http"))
+        QDesktopServices::openUrl(parsed);
+}
+
+void Backend::verifyAndSaveGDriveOAuth(const QString &rawClientId,
+                                       const QString &rawClientSecret,
+                                       bool skipNetworkCheck)
+{
+    const QString cid = rawClientId.trimmed();
+    const QString csec = rawClientSecret.trimmed();
+
+    auto commit = [this](const QString &newCid, const QString &newCsec, const QString &msg) {
+        const bool changed = (newCid != m_gdriveClientId) || (newCsec != m_gdriveClientSecret);
+        m_gdriveClientId = newCid;
+        m_gdriveClientSecret = newCsec;
+        saveConfig();
+        emit settingsChanged();
+        emit gdriveOAuthVerified(true, changed, false, msg);
+    };
+
+    if (cid.isEmpty() && csec.isEmpty()) {
+        commit(QString(), QString(), "Reset to default shared key.");
+        return;
+    }
+
+    if (cid.isEmpty()) {
+        emit gdriveOAuthVerified(false, false, false, "Client ID is required when a Client Secret is provided.");
+        return;
+    }
+    if (csec.isEmpty()) {
+        emit gdriveOAuthVerified(false, false, false, "Client Secret is required when a Client ID is provided.");
+        return;
+    }
+    if (cid.startsWith("GOCSPX-", Qt::CaseInsensitive)) {
+        emit gdriveOAuthVerified(false, false, false,
+            "That looks like a Client Secret in the Client ID field. Client IDs end with .apps.googleusercontent.com.");
+        return;
+    }
+    static const QRegularExpression cidRe("^\\d+-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com$");
+    if (!cidRe.match(cid).hasMatch()) {
+        emit gdriveOAuthVerified(false, false, false,
+            "Invalid Client ID format. Expected something like 123456789012-xxxx.apps.googleusercontent.com (no spaces).");
+        return;
+    }
+    if (csec.endsWith(".apps.googleusercontent.com", Qt::CaseInsensitive)) {
+        emit gdriveOAuthVerified(false, false, false,
+            "That looks like a Client ID in the Client Secret field.");
+        return;
+    }
+    static const QRegularExpression csecRe("^[A-Za-z0-9_-]{10,}$");
+    if (!csecRe.match(csec).hasMatch()) {
+        emit gdriveOAuthVerified(false, false, false,
+            "Invalid Client Secret format. Paste the exact secret from Google Cloud Console (no spaces).");
+        return;
+    }
+
+    if (skipNetworkCheck || !m_nam) {
+        commit(cid, csec, "Credentials saved.");
+        return;
+    }
+
+    QNetworkRequest req(QUrl("https://oauth2.googleapis.com/token"));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    req.setTransferTimeout(10000);
+
+    QUrlQuery form;
+    form.addQueryItem("client_id", cid);
+    form.addQueryItem("client_secret", csec);
+    form.addQueryItem("code", "cloudredirect_verify_probe");
+    form.addQueryItem("redirect_uri", "http://127.0.0.1");
+    form.addQueryItem("grant_type", "authorization_code");
+
+    QNetworkReply *reply = m_nam->post(req, form.toString(QUrl::FullyEncoded).toUtf8());
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cid, csec, commit]() {
+        reply->deleteLater();
+        const QByteArray body = reply->readAll();
+        QJsonDocument doc = QJsonDocument::fromJson(body);
+        QString errCode;
+        QString errDesc;
+        if (doc.isObject()) {
+            errCode = doc.object().value("error").toString();
+            errDesc = doc.object().value("error_description").toString();
+        }
+
+        if (errCode.compare("invalid_client", Qt::CaseInsensitive) == 0) {
+            QString detail = errDesc.isEmpty() ? QString() : (" (" + errDesc + ")");
+            emit gdriveOAuthVerified(false, false, false,
+                "Google rejected these credentials: Client ID not found or Client Secret does not match" + detail + ".");
+            return;
+        }
+        if (errCode.compare("unauthorized_client", Qt::CaseInsensitive) == 0) {
+            emit gdriveOAuthVerified(false, false, false,
+                "This OAuth client is not authorized as a Desktop app in Google Cloud Console.");
+            return;
+        }
+        if (errCode.compare("invalid_grant", Qt::CaseInsensitive) == 0 ||
+            errCode.compare("redirect_uri_mismatch", Qt::CaseInsensitive) == 0 ||
+            errCode.compare("invalid_request", Qt::CaseInsensitive) == 0) {
+            commit(cid, csec, "Credentials verified with Google.");
+            return;
+        }
+
+        emit gdriveOAuthVerified(false, false, true,
+            "Could not reach Google to verify credentials (" + reply->errorString() + ").");
+    });
+}
+
 void Backend::checkForFlatpakUpdate()
 {
     // Only relevant inside or alongside a Flatpak install
@@ -2062,7 +2420,7 @@ void Backend::checkForFlatpakUpdate()
     QString current = QCoreApplication::applicationVersion();
     auto parseVer = [](const QString &v) -> QList<int> {
         // Strip prerelease suffix (e.g. "-TEST4") for comparison
-        QString base = v.section('-', 0, 0);
+        QString base = v.section('-', 0, 0).section('+', 0, 0);
         QList<int> parts;
         for (const QString &p : base.split('.'))
             parts.append(p.toInt());
@@ -2078,8 +2436,38 @@ void Backend::checkForFlatpakUpdate()
         if (rv[i] < cv[i]) break;
     }
 
-    if (remoteNewer)
+    if (!remoteNewer)
+        return;
+
+    QString tag = remoteVersion.startsWith('v') ? remoteVersion : ("v" + remoteVersion);
+    m_pendingUpdateInfo = parseReleaseNotesStandard(tag, QString(), QString(), current, cv, rv, QString());
+
+    if (!m_nam) {
         emit flatpakUpdateAvailable();
+        return;
+    }
+
+    // Fetch GitHub release notes asynchronously so the dialog can render structured Markdown
+    QNetworkRequest req(QUrl("https://api.github.com/repos/Vigno04/CloudRedirect/releases/tags/" + tag));
+    req.setHeader(QNetworkRequest::UserAgentHeader, "CloudRedirect-AutoUpdate");
+    req.setTransferTimeout(5000);
+    QNetworkReply *reply = m_nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, tag, current, cv, rv]() {
+        reply->deleteLater();
+        if (reply->error() == QNetworkReply::NoError) {
+            QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            if (doc.isObject()) {
+                QJsonObject obj = doc.object();
+                m_pendingUpdateInfo = parseReleaseNotesStandard(
+                    obj.value("tag_name").toString(tag),
+                    obj.value("name").toString(),
+                    obj.value("body").toString(),
+                    current, cv, rv,
+                    obj.value("html_url").toString());
+            }
+        }
+        emit flatpakUpdateAvailable();
+    });
 }
 
 void Backend::applyFlatpakUpdate()
@@ -2617,4 +3005,59 @@ QString Backend::runV4Cli(const QString &command, const QStringList &args)
     proc.waitForFinished(180000);
     const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
     return out.isEmpty() ? QStringLiteral("{\"success\":false,\"error\":\"Empty CLI output\"}") : out;
+}
+
+QString Backend::loadV4Cache(const QString &provider) const
+{
+    const QString cachePath = crConfigDir() + "/v4_cache.json";
+    QFile f(cachePath);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    const QByteArray raw = f.readAll();
+    f.close();
+    QJsonDocument doc = QJsonDocument::fromJson(raw);
+    if (!doc.isObject()) return QString();
+    if (doc.object().value("provider").toString().compare(provider, Qt::CaseInsensitive) != 0)
+        return QString();
+    return QString::fromUtf8(raw);
+}
+
+void Backend::saveV4Cache(const QString &provider, const QString &json)
+{
+    QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8());
+    if (!doc.isObject()) return;
+    QJsonObject obj = doc.object();
+    obj["provider"] = provider;
+    obj["updated_utc"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+
+    const QString dir = crConfigDir();
+    QDir().mkpath(dir);
+    const QString cachePath = dir + "/v4_cache.json";
+    const QString tmpPath = cachePath + ".tmp";
+    QFile f(tmpPath);
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(obj).toJson());
+        f.close();
+        if (!QFile::rename(tmpPath, cachePath)) {
+            QFile::remove(cachePath);
+            QFile::rename(tmpPath, cachePath);
+        }
+    }
+}
+
+void Backend::invalidateV4Cache()
+{
+    QFile::remove(crConfigDir() + "/v4_cache.json");
+}
+
+QString Backend::localV4Root() const
+{
+    const QString root = crConfigDir() + "/v4_storage";
+    QDir().mkpath(root);
+    return root;
+}
+
+QString Backend::deviceName() const
+{
+    QString host = QSysInfo::machineHostName().trimmed();
+    return host.isEmpty() ? QStringLiteral("Linux PC") : host;
 }

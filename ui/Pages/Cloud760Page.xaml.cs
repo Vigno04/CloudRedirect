@@ -47,9 +47,17 @@ public partial class Cloud760Page : Page
     private Steam760Cloud? _cloud;       // live connection (kept open like the reference tool)
     private uint _connectedAppId;
 
-    public Cloud760Page()
+    public Cloud760Page() : this(embedded: false) { }
+
+    public Cloud760Page(bool embedded)
     {
         InitializeComponent();
+        if (embedded)
+        {
+            RootScroll.Padding = new Thickness(0);
+            RootScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            PageTitleText.Visibility = Visibility.Collapsed;
+        }
         FileList.ItemsSource = _files;
         Unloaded += (_, _) => { _cloud?.Dispose(); _cloud = null; };
         UpdateListVisibility();
@@ -235,7 +243,7 @@ public partial class Cloud760Page : Page
         if (_cloud == null) return;
         if (confirmMessage != null)
         {
-            bool ok = await Dialog.ConfirmDangerAsync("Delete cloud files", confirmMessage);
+            bool ok = await Dialog.ConfirmDangerAsync(S.Get("Cloud760_DeleteCloudFiles"), confirmMessage);
             if (!ok) return;
         }
 

@@ -15,6 +15,8 @@ public partial class CloudProviderPage : Page
     private bool _isAuthenticating;
     private bool _loading;
     private readonly StringBuilder _logBuffer = new();
+    private string _gdriveClientId = "";
+    private string _gdriveClientSecret = "";
 
     // Upload in-flight cap (MB). Only shown/saved for Google Drive.
     private const int InFlightDefaultMb = 24;
@@ -321,6 +323,11 @@ public partial class CloudProviderPage : Page
 
     private async void SignIn_Click(object sender, RoutedEventArgs e)
     {
+        await RunSignInAsync();
+    }
+
+    private async Task RunSignInAsync()
+    {
         if (_isAuthenticating) return;
 
         var provider = GetSelectedProvider();
@@ -351,11 +358,8 @@ public partial class CloudProviderPage : Page
             string? customCsec = null;
             if (provider == "gdrive")
             {
-                SaveGDriveCustomOAuthToConfig();
-                customCid = GDriveClientIdBox.Text?.Trim();
-                customCsec = GDriveClientSecretBox.Text?.Trim();
-                if (string.IsNullOrWhiteSpace(customCid)) customCid = null;
-                if (string.IsNullOrWhiteSpace(customCsec)) customCsec = null;
+                customCid = string.IsNullOrWhiteSpace(_gdriveClientId) ? null : _gdriveClientId.Trim();
+                customCsec = string.IsNullOrWhiteSpace(_gdriveClientSecret) ? null : _gdriveClientSecret.Trim();
             }
 
             bool success = await _oauth.AuthorizeAsync(
@@ -405,30 +409,65 @@ public partial class CloudProviderPage : Page
 
     private void LoadGDriveCustomOAuthFields()
     {
+        _gdriveClientId = "";
+        _gdriveClientSecret = "";
         try
         {
-            string cfgPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "CloudRedirect", "config.json");
-            if (!File.Exists(cfgPath)) return;
-            using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
-            if (doc.RootElement.TryGetProperty("gdrive_client_id", out var cid))
-                GDriveClientIdBox.Text = cid.GetString() ?? "";
-            if (doc.RootElement.TryGetProperty("gdrive_client_secret", out var csec))
-                GDriveClientSecretBox.Text = csec.GetString() ?? "";
+            string cfgPath = Services.SteamDetector.GetConfigFilePath();
+            if (File.Exists(cfgPath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+                if (doc.RootElement.TryGetProperty("gdrive_client_id", out var cid))
+                    _gdriveClientId = cid.GetString()?.Trim() ?? "";
+                if (doc.RootElement.TryGetProperty("gdrive_client_secret", out var csec))
+                    _gdriveClientSecret = csec.GetString()?.Trim() ?? "";
+            }
         }
         catch { }
+
+        RefreshGDriveOAuthCard();
+    }
+
+    private void RefreshGDriveOAuthCard()
+    {
+        bool hasCustom = !string.IsNullOrEmpty(_gdriveClientId) && !string.IsNullOrEmpty(_gdriveClientSecret);
+        if (hasCustom)
+        {
+            GDriveOAuthStatusTitle.Text = "Personal OAuth Key";
+            GDriveOAuthBadgeText.Text = "Active";
+            GDriveOAuthBadge.Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
+            GDriveOAuthBadge.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
+            GDriveOAuthBadgeText.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0x9A, 0xDC, 0x6B));
+            GDriveOAuthStatusDetail.Text = $"Client ID: {Services.GDriveOAuthValidator.MaskClientId(_gdriveClientId)}";
+            GDriveOAuthStatusDetail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            ConfigureGDriveOAuthButton.Content = "Change Key...";
+        }
+        else
+        {
+            GDriveOAuthStatusTitle.Text = "Default Shared Key (clasp)";
+            GDriveOAuthBadgeText.Text = "Rate-Limited";
+            GDriveOAuthBadge.Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x26, 0xFF, 0xB9, 0x00));
+            GDriveOAuthBadge.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(0x88, 0xFF, 0xB9, 0x00));
+            GDriveOAuthBadgeText.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xFF, 0xD7, 0x6B));
+            GDriveOAuthStatusDetail.Text = "A free personal Google OAuth key is recommended to avoid HTTP 403 rate limits.";
+            GDriveOAuthStatusDetail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            ConfigureGDriveOAuthButton.Content = "Configure Personal Key...";
+        }
     }
 
     private void SaveGDriveCustomOAuthToConfig()
     {
         try
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "CloudRedirect");
+            string dir = Services.SteamDetector.GetConfigDir();
             Directory.CreateDirectory(dir);
-            string cfgPath = Path.Combine(dir, "config.json");
+            string cfgPath = Services.SteamDetector.GetConfigFilePath();
             System.Text.Json.Nodes.JsonObject obj;
             if (File.Exists(cfgPath))
                 obj = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(cfgPath)) as System.Text.Json.Nodes.JsonObject
@@ -436,35 +475,50 @@ public partial class CloudProviderPage : Page
             else
                 obj = new System.Text.Json.Nodes.JsonObject();
 
-            string cid = GDriveClientIdBox.Text?.Trim() ?? "";
-            string csec = GDriveClientSecretBox.Text?.Trim() ?? "";
-            if (string.IsNullOrEmpty(cid)) obj.Remove("gdrive_client_id");
-            else obj["gdrive_client_id"] = cid;
-            if (string.IsNullOrEmpty(csec)) obj.Remove("gdrive_client_secret");
-            else obj["gdrive_client_secret"] = csec;
+            if (string.IsNullOrEmpty(_gdriveClientId)) obj.Remove("gdrive_client_id");
+            else obj["gdrive_client_id"] = _gdriveClientId;
+            if (string.IsNullOrEmpty(_gdriveClientSecret)) obj.Remove("gdrive_client_secret");
+            else obj["gdrive_client_secret"] = _gdriveClientSecret;
 
             File.WriteAllText(cfgPath, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }
 
-    private void SaveGDriveOAuth_Click(object sender, RoutedEventArgs e)
+    private async void ConfigureGDriveOAuth_Click(object sender, RoutedEventArgs e)
     {
-        SaveGDriveCustomOAuthToConfig();
-        AuthStatus.Text = S.Get("CloudProvider_GDriveOAuthSaved");
-    }
-
-    private void OpenGoogleConsole_Click(object sender, RoutedEventArgs e)
-    {
-        try
+        var popup = new Windows.GDriveOAuthWindow(_gdriveClientId, _gdriveClientSecret)
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            Owner = Window.GetWindow(this)
+        };
+        popup.ShowDialog();
+
+        if (!popup.Saved) return;
+
+        _gdriveClientId = popup.ClientId;
+        _gdriveClientSecret = popup.ClientSecret;
+        SaveGDriveCustomOAuthToConfig();
+        RefreshGDriveOAuthCard();
+
+        if (popup.CredentialsChanged)
+        {
+            bool reloginNow = await Services.Dialog.ChoiceAsync(
+                "Sign in required",
+                "Your Google Drive OAuth credentials have changed. You must sign in again so your token uses the new key.\n\nSign in now?",
+                "Sign In Now",
+                "Later");
+
+            if (reloginNow)
             {
-                FileName = "https://console.cloud.google.com/apis/credentials",
-                UseShellExecute = true
-            });
+                await RunSignInAsync();
+            }
+            else
+            {
+                AuthStatus.Text = "OAuth key changed — click Sign In to re-authenticate with the new key.";
+                AuthStatus.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+            }
         }
-        catch { }
     }
 
     private async Task<bool> SaveConfigSilent()

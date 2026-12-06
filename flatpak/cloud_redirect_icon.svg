@@ -1,7 +1,74 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <!-- Cloud shape -->
-  <path d="M52 28c0-8.8-7.2-16-16-16-6.6 0-12.3 4-14.7 9.7C15.8 22.5 10 28.5 10 36c0 7.7 6.3 14 14 14h28c6.6 0 12-5.4 12-12 0-6.2-4.7-11.3-10.7-11.9C53.7 30.4 52 29 52 28z" fill="#4a90d9"/>
-  <!-- Redirect arrow -->
-  <path d="M24 32h16M36 26l6 6-6 6" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="roundedClip">
+      <rect x="0" y="0" width="512" height="512" rx="108" ry="108" />
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0F172A" />
+      <stop offset="1" stop-color="#1E1B4B" />
+    </linearGradient>
+    <radialGradient id="glowGrad" cx="256" cy="256" r="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#06B6D4" stop-opacity="0.20" />
+      <stop offset="0.6" stop-color="#7C3AED" stop-opacity="0.10" />
+      <stop offset="1" stop-color="#0F172A" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="floppyGrad" x1="104" y1="96" x2="376" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6D28D9" />
+      <stop offset="1" stop-color="#3B0764" />
+    </linearGradient>
+    <linearGradient id="shutterGrad" x1="164" y1="96" x2="296" y2="194" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F1F5F9" />
+      <stop offset="0.55" stop-color="#CBD5E1" />
+      <stop offset="1" stop-color="#94A3B8" />
+    </linearGradient>
+    <linearGradient id="stripeGrad" x1="144" y1="244" x2="336" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE" />
+      <stop offset="1" stop-color="#818CF8" />
+    </linearGradient>
+    <linearGradient id="cloudGrad" x1="230" y1="280" x2="415" y2="415" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE" />
+      <stop offset="0.55" stop-color="#3B82F6" />
+      <stop offset="1" stop-color="#7C3AED" />
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#roundedClip)">
+    <rect x="0" y="0" width="512" height="512" fill="url(#bgGrad)" />
+    <circle cx="256" cy="256" r="220" fill="url(#glowGrad)" />
+
+    <g transform="translate(256 256) scale(0.86) translate(-262 -254)">
+      <!-- Floppy body -->
+      <path d="M124,96 L332,96 L376,140 L376,348 Q376,368 356,368 L124,368 Q104,368 104,348 L104,116 Q104,96 124,96 Z"
+            fill="url(#floppyGrad)" stroke="#A78BFA" stroke-opacity="0.45" stroke-width="3" />
+      <!-- Shutter recess -->
+      <path d="M150,96 L306,96 L306,188 Q306,202 292,202 L164,202 Q150,202 150,188 Z"
+            fill="#1E1B4B" />
+      <!-- Metallic shutter -->
+      <path d="M164,96 L296,96 L296,184 Q296,194 286,194 L174,194 Q164,194 164,184 Z"
+            fill="url(#shutterGrad)" />
+      <!-- Shutter cutout -->
+      <path d="M252,114 L268,114 Q274,114 274,120 L274,170 Q274,176 268,176 L252,176 Q246,176 246,170 L246,120 Q246,114 252,114 Z"
+            fill="#1E1B4B" />
+      <!-- Label card -->
+      <path d="M144,244 Q144,230 158,230 L322,230 Q336,230 336,244 L336,368 L144,368 Z"
+            fill="#F8FAFC" />
+      <!-- Label top stripe -->
+      <path d="M144,244 Q144,230 158,230 L322,230 Q336,230 336,244 L336,258 L144,258 Z"
+            fill="url(#stripeGrad)" />
+      <!-- Label lines -->
+      <path d="M167,282 L313,282 A3,3 0 0,1 313,288 L167,288 A3,3 0 0,1 167,282 Z" fill="#CBD5E1" />
+      <path d="M167,306 L271,306 A3,3 0 0,1 271,312 L167,312 A3,3 0 0,1 167,306 Z" fill="#CBD5E1" />
+      <path d="M167,330 L245,330 A3,3 0 0,1 245,336 L167,336 A3,3 0 0,1 167,330 Z" fill="#E2E8F0" />
+      <!-- Write-protect notch -->
+      <path d="M121,338 L127,338 Q130,338 130,341 L130,347 Q130,350 127,350 L121,350 Q118,350 118,347 L118,341 Q118,338 121,338 Z"
+            fill="#0F172A" />
+      <!-- Cloud outline cutout -->
+      <path d="M258,412 A40,40 0 1,1 260.0,332.1 A56,56 0 0,1 371.4,325.9 A44,44 0 1,1 384,412 Z"
+            fill="#141736" stroke="#141736" stroke-width="22" stroke-linejoin="round" />
+      <!-- Cloud fill -->
+      <path d="M258,412 A40,40 0 1,1 260.0,332.1 A56,56 0 0,1 371.4,325.9 A44,44 0 1,1 384,412 Z"
+            fill="url(#cloudGrad)" />
+    </g>
+  </g>
 </svg>

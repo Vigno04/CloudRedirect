@@ -1,0 +1,37 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+      - wontfix
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+        - breaking
+    - title: Highlights
+      labels:
+        - highlight
+        - feature
+        - enhancement
+    - title: Improvements
+      labels:
+        - improvement
+        - performance
+        - refactor
+    - title: Bug Fixes
+      labels:
+        - bug
+        - bugfix
+        - fix
+        - security
+    - title: Technical Details
+      labels:
+        - chore
+        - ci
+        - build
+        - dependencies
+      exclude:
+        labels:
+          - ignore-for-release

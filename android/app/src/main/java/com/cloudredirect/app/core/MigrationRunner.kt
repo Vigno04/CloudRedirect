@@ -37,6 +37,7 @@ object MigrationRunner {
 
     @Volatile
     private var activePauseFile: File? = null
+    private var appContext: Context? = null
 
     fun pauseMigration() {
         val pf = activePauseFile ?: return
@@ -44,13 +45,14 @@ object MigrationRunner {
         runCatching { pf.writeText("1") }
         _state.value = _state.value.copy(
             pausing = true,
-            message = "Messa in pausa dopo il gioco corrente…"
+            message = appContext?.getString(com.cloudredirect.app.R.string.android_mig_pausing_after_game) ?: "Pausing…"
         )
     }
 
     fun startMigration(ctx: Context, provider: String, steamAccountId: String, onFinished: () -> Unit) {
         if (_state.value.running) return
         val appCtx = ctx.applicationContext
+        appContext = appCtx
         val client = V4CloudClient(appCtx)
         val progressFile = File(client.v4LocalRoot, "migration_progress.json").apply { delete() }
         val pauseFile = File(client.v4LocalRoot, "migration_pause.flag").apply { delete() }
@@ -59,11 +61,11 @@ object MigrationRunner {
         _state.value = MigrationUiState(
             running = true,
             percent = 0,
-            message = "Preparazione migrazione v3 → v4…"
+            message = appCtx.getString(com.cloudredirect.app.R.string.android_mig_preparing)
         )
 
         appScope.launch {
-            SyncKeepAliveService.acquire(appCtx, "Migrazione v3 → v4 in corso…", 0)
+            SyncKeepAliveService.acquire(appCtx, appCtx.getString(com.cloudredirect.app.R.string.android_mig_in_progress), 0)
             val poller = launch {
                 while (_state.value.running) {
                     if (progressFile.isFile) {
@@ -75,15 +77,16 @@ object MigrationRunner {
                             val cur = o.optString("current_app")
                             val pct = if (total > 0) ((done * 95) / total).coerceIn(0, 95) else rawPct
                             val detail = if (_state.value.pausing) {
-                                "Messa in pausa dopo App $cur…"
+                                appCtx.getString(com.cloudredirect.app.R.string.android_mig_pausing_after_app, cur)
                             } else if (total > 0 && done >= total) {
-                                "Finalizzazione migrazione v4 ($done/$total)…"
+                                appCtx.getString(com.cloudredirect.app.R.string.android_mig_finalizing, done.toString(), total.toString())
                             } else {
-                                buildString {
-                                    append("Migrazione v3 → v4: ")
-                                    if (total > 0) append("$done/$total giochi")
-                                    else append("scansione…")
-                                    if (cur.isNotBlank()) append(" (App $cur)")
+                                val countPart = if (total > 0) "$done/$total" else appCtx.getString(com.cloudredirect.app.R.string.android_mig_scanning)
+                                val appSuffix = if (cur.isNotBlank()) " (App $cur)" else ""
+                                if (total > 0) {
+                                    appCtx.getString(com.cloudredirect.app.R.string.android_mig_progress, done.toString(), total.toString(), appSuffix)
+                                } else {
+                                    "${appCtx.getString(com.cloudredirect.app.R.string.android_mig_in_progress)} ($countPart)$appSuffix"
                                 }
                             }
                             _state.value = _state.value.copy(
@@ -123,10 +126,10 @@ object MigrationRunner {
                     percent = finalPct,
                     finishedOk = if (wasPaused && !ok) null else ok,
                     message = when {
-                        ok -> "Migrazione a v4 completata! ($completedCount giochi)"
-                        wasPaused -> "Migrazione in pausa ($completedCount/$finalTotal). Tocca Riprendi quando vuoi."
-                        failedCount > 0 -> "Rate-limit Google Drive: $completedCount/$finalTotal migrati ($failedCount da riprovare). Tocca Riprendi."
-                        else -> "Migrazione interrotta ($completedCount/$finalTotal). I progressi sono salvati."
+                        ok -> appCtx.getString(com.cloudredirect.app.R.string.android_mig_completed, completedCount.toString())
+                        wasPaused -> appCtx.getString(com.cloudredirect.app.R.string.android_mig_paused, completedCount.toString(), finalTotal.toString())
+                        failedCount > 0 -> appCtx.getString(com.cloudredirect.app.R.string.android_mig_rate_limit, completedCount.toString(), finalTotal.toString(), failedCount.toString())
+                        else -> appCtx.getString(com.cloudredirect.app.R.string.android_mig_interrupted, completedCount.toString(), finalTotal.toString())
                     }
                 )
             } catch (e: Exception) {
@@ -134,7 +137,7 @@ object MigrationRunner {
                     running = false,
                     pausing = false,
                     finishedOk = false,
-                    message = "Errore migrazione: ${e.message}"
+                    message = appCtx.getString(com.cloudredirect.app.R.string.android_mig_error, e.message ?: "")
                 )
             } finally {
                 poller.cancel()

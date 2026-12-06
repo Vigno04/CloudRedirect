@@ -11,7 +11,25 @@
             <TextBlock Text="{res:Loc Cleanup_Title}"
                        FontSize="28" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Margin="0,0,0,4" />
+                       Margin="0,0,0,12" />
+
+            <!-- Mode switcher: Save Contamination vs 760 Cloud Clean Up -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                <ui:Button x:Name="TabContaminationBtn"
+                           Content="{res:Loc Cleanup_Title}"
+                           Icon="{ui:SymbolIcon Delete20}"
+                           Appearance="Primary"
+                           Margin="0,0,8,0"
+                           Click="TabContamination_Click" />
+                <ui:Button x:Name="Tab760Btn"
+                           Content="{res:Loc Cloud760_Title}"
+                           Icon="{ui:SymbolIcon CloudDismiss20}"
+                           Appearance="Secondary"
+                           Click="Tab760_Click" />
+            </StackPanel>
+
+            <StackPanel x:Name="ContaminationTabContent">
+
             <TextBlock Text="{res:Loc Cleanup_Description}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap"
@@ -185,6 +203,12 @@
                 <StackPanel x:Name="BackupListPanel" />
 
             </StackPanel>
+
+            </StackPanel>
+
+            <Frame x:Name="Cloud760TabHost"
+                   Visibility="Collapsed"
+                   NavigationUIVisibility="Hidden" />
 
         </StackPanel>
     </ScrollViewer>

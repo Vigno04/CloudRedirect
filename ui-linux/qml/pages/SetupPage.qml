@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Setup"
+    title: "Settings"
 
     Dialog {
         id: purgeDialog
@@ -103,7 +103,7 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Setup"
+                text: "Settings"
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
@@ -205,10 +205,14 @@ Page {
                 spacing: 8
 
                 Button {
-                    text: "Deploy"
-                    enabled: deployer && deployer.slssteamInstalled && !deployer.alreadyDeployed
+                    text: (deployer && deployer.alreadyDeployed) ? "Reinstall" : "Install"
+                    enabled: deployer && deployer.slssteamInstalled
                     highlighted: deployer && deployer.slssteamInstalled && !deployer.alreadyDeployed
-                    onClicked: { if (deployer) deployer.deploy() }
+                    onClicked: {
+                        if (!deployer) return
+                        if (deployer.alreadyDeployed) deployer.update()
+                        else deployer.deploy()
+                    }
                 }
 
                 Button {

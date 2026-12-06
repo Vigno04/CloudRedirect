@@ -29,6 +29,9 @@ class Backend : public QObject
     Q_PROPERTY(QString accountId READ accountId NOTIFY statusChanged)
     Q_PROPERTY(QString accountName READ accountName NOTIFY statusChanged)
     Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QVariantMap pendingUpdateInfo READ pendingUpdateInfo NOTIFY flatpakUpdateAvailable)
+    Q_PROPERTY(QString gdriveClientId READ gdriveClientId NOTIFY settingsChanged)
+    Q_PROPERTY(QString gdriveClientSecret READ gdriveClientSecret NOTIFY settingsChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -41,6 +44,9 @@ public:
     QString accountId() const;
     QString accountName() const;
     QString version() const;
+    QVariantMap pendingUpdateInfo() const { return m_pendingUpdateInfo; }
+    QString gdriveClientId() const { return m_gdriveClientId; }
+    QString gdriveClientSecret() const { return m_gdriveClientSecret; }
 
     QString providerName() const;
     void setProviderName(const QString &name);
@@ -104,6 +110,10 @@ public:
     Q_INVOKABLE void dismissAutoUpdatePrompt();
     Q_INVOKABLE void checkForFlatpakUpdate();
     Q_INVOKABLE void applyFlatpakUpdate();
+    Q_INVOKABLE void openUrl(const QString &url);
+    Q_INVOKABLE void verifyAndSaveGDriveOAuth(const QString &clientId,
+                                              const QString &clientSecret,
+                                              bool skipNetworkCheck = false);
 
     // The provider currently active in config.json (empty if none/local).
     Q_INVOKABLE QString activeProvider() const;
@@ -121,6 +131,11 @@ public:
     Q_INVOKABLE void cancelMigration();
     // Executes a CloudRedirect v4 CLI command (v4-detect-format, v4-list-games, v4-migrate-v3, etc.) and returns JSON.
     Q_INVOKABLE QString runV4Cli(const QString &command, const QStringList &args = QStringList());
+    Q_INVOKABLE QString loadV4Cache(const QString &provider) const;
+    Q_INVOKABLE void saveV4Cache(const QString &provider, const QString &json);
+    Q_INVOKABLE void invalidateV4Cache();
+    Q_INVOKABLE QString localV4Root() const;
+    Q_INVOKABLE QString deviceName() const;
 
 signals:
     void statusChanged();
@@ -131,6 +146,7 @@ signals:
     void packageAppsResolved();
     void flatpakUpdateAvailable();
     void flatpakUpdateCompleted(bool success);
+    void gdriveOAuthVerified(bool ok, bool changed, bool networkError, const QString &message);
 
     void migrationScanStarted();
     void migrationScanFinished(const QVariantList &apps, const QString &error);
@@ -200,6 +216,7 @@ private:
     QList<uint32_t> m_pendingPackages;  // package IDs to resolve
     QMap<uint32_t, QString> m_nameCache;
     QMap<uint32_t, QString> m_headerCache;
+    mutable QSet<uint32_t> m_inFlightImages;
 
     QProcess *m_scanProc = nullptr;       // in-flight `scan-all`
     QProcess *m_migrateProc = nullptr;    // in-flight `migrate`
@@ -218,4 +235,7 @@ private:
     bool m_migCompleted = false;
     QString m_migError;
     QString m_migLastError;
+    QVariantMap m_pendingUpdateInfo;
+    QString m_gdriveClientId;
+    QString m_gdriveClientSecret;
 };

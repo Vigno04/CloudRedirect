@@ -49,6 +49,11 @@ internal static class AppUpdater
     {
         public bool UpdateAvailable { get; init; }
         public string? TagName { get; init; }
+        /// <summary>Release title/name from GitHub (e.g. "CloudRedirect v4.1 — Faster Sync").</summary>
+        public string? ReleaseName { get; init; }
+        public DateTimeOffset? PublishedAt { get; init; }
+        public Version? LocalVersion { get; init; }
+        public Version? RemoteVersion { get; init; }
         public string? DownloadUrl { get; init; }
         public string? AssetName { get; init; }
         /// <summary>Release body (markdown changelog) from GitHub.</summary>
@@ -156,11 +161,25 @@ internal static class AppUpdater
             var htmlUrl = root.TryGetProperty("html_url", out var htmlProp)
                 ? htmlProp.GetString()
                 : null;
+            var releaseName = root.TryGetProperty("name", out var nameProp)
+                ? nameProp.GetString()
+                : null;
+            DateTimeOffset? publishedAt = null;
+            if (root.TryGetProperty("published_at", out var pubProp) &&
+                pubProp.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(pubProp.GetString(), out var parsedDate))
+            {
+                publishedAt = parsedDate;
+            }
 
             return new CheckResult
             {
                 UpdateAvailable = true,
                 TagName = tagName,
+                ReleaseName = releaseName,
+                PublishedAt = publishedAt,
+                LocalVersion = localVersion,
+                RemoteVersion = remoteVersion,
                 DownloadUrl = downloadUrl,
                 AssetName = assetName,
                 Body = body,

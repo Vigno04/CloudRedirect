@@ -26,13 +26,13 @@
                 BorderBrush="#FF6A9F42"
                 BorderThickness="1"
                 CornerRadius="8"
-                Padding="16"
+                Padding="14,12"
                 Margin="12,8,12,0">
             <StackPanel>
                 <DockPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                         <ui:Button x:Name="UpdateReleaseNotesButton"
-                                   Content="Release Notes"
+                                   Content="{res:Loc AppUpdate_WhatsNew}"
                                    Appearance="Secondary"
                                    Visibility="Collapsed"
                                    Margin="0,0,8,0"
@@ -48,26 +48,31 @@
                                    Click="UpdateNow_Click" />
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                        <TextBlock x:Name="UpdateBannerTitle"
-                                   Text=""
-                                   FontWeight="SemiBold" FontSize="14"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="UpdateKindBadge"
+                                    CornerRadius="4"
+                                    BorderThickness="1"
+                                    Padding="7,1"
+                                    Margin="0,0,8,0"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                                <TextBlock x:Name="UpdateKindText"
+                                           FontSize="11"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                            <TextBlock x:Name="UpdateBannerTitle"
+                                       Text=""
+                                       FontWeight="SemiBold" FontSize="14"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </WrapPanel>
                         <TextBlock x:Name="UpdateBannerStatus"
                                    Text=""
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,2,0,0"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </DockPanel>
-                <ScrollViewer x:Name="UpdateChangelogScroll"
-                              Visibility="Collapsed"
-                              MaxHeight="120"
-                              VerticalScrollBarVisibility="Auto"
-                              Margin="0,8,0,0">
-                    <TextBlock x:Name="UpdateChangelogText"
-                               Text=""
-                               TextWrapping="Wrap"
-                               FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                </ScrollViewer>
                 <ProgressBar x:Name="UpdateProgressBar"
                              Visibility="Collapsed"
                              Minimum="0" Maximum="100" Value="0"
@@ -92,9 +97,6 @@
                 <ui:NavigationViewItem Content="{res:Loc Nav_Dashboard}"
                                         Icon="{ui:SymbolIcon Home24}"
                                         TargetPageType="{x:Type pages:DashboardPage}" />
-                <ui:NavigationViewItem Content="{res:Loc Nav_Setup}"
-                                       Icon="{ui:SymbolIcon Wrench24}"
-                                       TargetPageType="{x:Type pages:SetupPage}" />
                 <ui:NavigationViewItem x:Name="NavChoiceMode"
                                        Content="{res:Loc Nav_ChoiceMode}"
                                        Icon="{ui:SymbolIcon Options24}"
@@ -111,15 +113,11 @@
                                          Icon="{ui:SymbolIcon Delete24}"
                                          Content="{res:Loc Nav_Cleanup}"
                                          TargetPageType="{x:Type pages:CleanupPage}" />
-                <ui:NavigationViewItem x:Name="NavCloud760"
-                                         Icon="{ui:SymbolIcon CloudDismiss24}"
-                                         Content="760 Clean Up"
-                                         TargetPageType="{x:Type pages:Cloud760Page}" />
                 <ui:NavigationViewItem Content="{res:Loc Nav_Stats}"
                                          Icon="{ui:SymbolIcon Trophy24}"
                                          TargetPageType="{x:Type pages:StatsPage}" />
                 <ui:NavigationViewItem x:Name="NavV4Cloud"
-                                         Content="Cloud v4"
+                                         Content="{res:Loc Nav_CloudV4}"
                                          Icon="{ui:SymbolIcon CloudSync24}"
                                          TargetPageType="{x:Type pages:V4CloudPage}" />
                 <ui:NavigationViewItem x:Name="NavMigration"

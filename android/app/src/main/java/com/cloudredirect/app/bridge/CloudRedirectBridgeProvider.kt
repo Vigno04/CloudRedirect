@@ -109,7 +109,7 @@ class CloudRedirectBridgeProvider : ContentProvider() {
         if (AppApprovalStore.isCallerBlocked(ctx, caller)) {
             res.putBoolean("ok", false)
             res.putBoolean("blocked", true)
-            res.putString("error", "App bloccata in CloudRedirect")
+            res.putString("error", ctx.getString(com.cloudredirect.app.R.string.android_bridge_blocked))
             Log.w(TAG, "Rejected blocked caller=$caller method=$method system=$system")
             return res
         }
@@ -131,14 +131,14 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                 if (AppApprovalStore.isCallerBlocked(ctx, caller)) {
                     res.putBoolean("ok", false)
                     res.putBoolean("blocked", true)
-                    res.putString("error", "App bloccata dall'utente")
+                    res.putString("error", ctx.getString(com.cloudredirect.app.R.string.android_bridge_blocked_by_user))
                     return res
                 }
             }
             if (!AppApprovalStore.isCallerApproved(ctx, caller, system)) {
                 res.putBoolean("ok", false)
                 res.putBoolean("approval_required", true)
-                res.putString("error", "App non ancora approvata in CloudRedirect")
+                res.putString("error", ctx.getString(com.cloudredirect.app.R.string.android_bridge_not_approved))
                 Log.w(TAG, "Timed out waiting for approval caller=$caller method=$method system=$system")
                 return res
             }

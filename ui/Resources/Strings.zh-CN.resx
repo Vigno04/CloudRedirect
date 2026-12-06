@@ -1,32 +1,32 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<root>
-  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
-    <xsd:element name="root" msdata:IsDataSet="true">
-      <xsd:complexType>
-        <xsd:choice maxOccurs="unbounded">
-          <xsd:element name="data">
-            <xsd:complexType>
-              <xsd:sequence>
-                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
-                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
-              </xsd:sequence>
-              <xsd:attribute name="name" type="xsd:string" msdata:Ordinal="0" />
-              <xsd:attribute name="type" type="xsd:string" />
-              <xsd:attribute name="mimetype" type="xsd:string" />
-            </xsd:complexType>
-          </xsd:element>
-          <xsd:element name="resheader">
-            <xsd:complexType>
-              <xsd:sequence>
-                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
-              </xsd:sequence>
-              <xsd:attribute name="name" type="xsd:string" use="required" />
-            </xsd:complexType>
-          </xsd:element>
-        </xsd:choice>
-      </xsd:complexType>
-    </xsd:element>
-  </xsd:schema>
+<?xml version='1.0' encoding='utf-8'?>
+<root xmlns:ns1="urn:schemas-microsoft-com:xml-msdata" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:schema id="root">
+    <xs:element name="root" ns1:IsDataSet="true">
+      <xs:complexType>
+        <xs:choice maxOccurs="unbounded">
+          <xs:element name="data">
+            <xs:complexType>
+              <xs:sequence>
+                <xs:element name="value" type="xsd:string" minOccurs="0" ns1:Ordinal="1" />
+                <xs:element name="comment" type="xsd:string" minOccurs="0" ns1:Ordinal="2" />
+              </xs:sequence>
+              <xs:attribute name="name" type="xsd:string" ns1:Ordinal="0" />
+              <xs:attribute name="type" type="xsd:string" />
+              <xs:attribute name="mimetype" type="xsd:string" />
+            </xs:complexType>
+          </xs:element>
+          <xs:element name="resheader">
+            <xs:complexType>
+              <xs:sequence>
+                <xs:element name="value" type="xsd:string" minOccurs="0" ns1:Ordinal="1" />
+              </xs:sequence>
+              <xs:attribute name="name" type="xsd:string" use="required" />
+            </xs:complexType>
+          </xs:element>
+        </xs:choice>
+      </xs:complexType>
+    </xs:element>
+  </xs:schema>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
   </resheader>
@@ -39,10 +39,6 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- MainWindow                                                         -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="MainWindow_Title" xml:space="preserve">
     <value>CloudRedirect</value>
   </data>
@@ -142,10 +138,6 @@
   <data name="Nav_ChoiceMode" xml:space="preserve">
     <value>模式</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- ChoiceModePage                                                      -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Choice_Title" xml:space="preserve">
     <value>选择您的模式</value>
   </data>
@@ -185,10 +177,6 @@
   <data name="Choice_FailedSaveMode" xml:space="preserve">
     <value>无法保存您的选择：{0}</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- SetupPage XAML                                                     -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Setup_Title" xml:space="preserve">
     <value>设置</value>
   </data>
@@ -249,8 +237,6 @@
   <data name="Setup_Ready" xml:space="preserve">
     <value>就绪。</value>
   </data>
-
-  <!-- SetupPage code-behind -->
   <data name="Setup_SteamNotFoundManual" xml:space="preserve">
     <value>未找到 - 点击"更改"手动设置</value>
   </data>
@@ -382,10 +368,6 @@
   <data name="Setup_NoUnlockSolution" xml:space="preserve">
     <value>No compatible Steam unlock solution detected. Install a supported tool (e.g. HubcapTools) to enable deployment.</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- DashboardPage XAML                                                 -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Dashboard_Title" xml:space="preserve">
     <value>仪表板</value>
   </data>
@@ -431,8 +413,6 @@
   <data name="Dashboard_RestartSteam" xml:space="preserve">
     <value>重启 Steam</value>
   </data>
-
-  <!-- DashboardPage code-behind -->
   <data name="Dashboard_NotFound" xml:space="preserve">
     <value>未找到</value>
   </data>
@@ -521,10 +501,6 @@
   <data name="Dashboard_CouldNotFindSteam" xml:space="preserve">
     <value>无法找到 Steam 安装。</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- CloudProviderPage XAML                                             -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="CloudProvider_Title" xml:space="preserve">
     <value>云存储提供商</value>
   </data>
@@ -559,7 +535,7 @@
     <value>R2 凭据</value>
   </data>
   <data name="CloudProvider_R2CredDescription" xml:space="preserve">
-    <value>输入您的 Cloudflare R2 API 凭据。您可以在 Cloudflare 控制面板的 R2 > 管理 R2 API 令牌 中生成这些凭据。</value>
+    <value>输入您的 Cloudflare R2 API 凭据。您可以在 Cloudflare 控制面板的 R2 &gt; 管理 R2 API 令牌 中生成这些凭据。</value>
   </data>
   <data name="CloudProvider_R2AccountId" xml:space="preserve">
     <value>账户 ID</value>
@@ -681,8 +657,6 @@
   <data name="CloudProvider_Cancel" xml:space="preserve">
     <value>取消</value>
   </data>
-
-  <!-- CloudProviderPage code-behind -->
   <data name="CloudProvider_NoConfigFound" xml:space="preserve">
     <value>未找到 config.json - 使用默认值</value>
   </data>
@@ -755,10 +729,6 @@
   <data name="CloudProvider_UploadInFlightAggressive" xml:space="preserve">
     <value>激进 (64)</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- AppsPage XAML                                                      -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Apps_Title" xml:space="preserve">
     <value>应用</value>
   </data>
@@ -1029,7 +999,7 @@
 应用：{3}
 
 重要提示：在恢复之前，您必须为此游戏禁用 Steam 云：
-  Steam > 右键点击游戏 > 属性 > 常规 >
+  Steam &gt; 右键点击游戏 &gt; 属性 &gt; 常规 &gt;
   取消勾选"将游戏存档保存在 Steam 云中"
 
 如果启用了 Steam 云，Steam 可能会覆盖恢复的文件。
@@ -1068,10 +1038,6 @@
   <data name="Apps_AppFallbackName" xml:space="preserve">
     <value>应用 {0}</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- CleanupPage XAML                                                   -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Cleanup_Title" xml:space="preserve">
     <value>清理</value>
   </data>
@@ -1294,10 +1260,6 @@
 
 可以从"恢复"选项卡恢复文件。继续？</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- SettingsPage XAML                                                  -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Settings_Title" xml:space="preserve">
     <value>设置</value>
   </data>
@@ -1510,10 +1472,6 @@
   <data name="Settings_ParentalBypassPlaytimeHint" xml:space="preserve">
     <value>不再强制生效客户端家庭管控限制</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- DisclaimerWindow XAML                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Disclaimer_WindowTitle" xml:space="preserve">
     <value>更改模式？</value>
   </data>
@@ -1550,10 +1508,6 @@
   <data name="Disclaimer_AcceptButton" xml:space="preserve">
     <value>启用 Cloud Redirect 模式？</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Dialog.cs                                                          -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Dialog_OK" xml:space="preserve">
     <value>确定</value>
   </data>
@@ -1569,18 +1523,12 @@
   <data name="Dialog_YesDeleteEverything" xml:space="preserve">
     <value>是 - 删除所有内容</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- SteamDetector.cs                                                   -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Steam_IsRunningTitle" xml:space="preserve">
     <value>Steam 正在运行</value>
   </data>
   <data name="Steam_IsRunningMessage" xml:space="preserve">
     <value>继续之前必须关闭 Steam。请关闭 Steam 并重试。</value>
   </data>
-
-  <!-- CloudConfig.DisplayName -->
   <data name="Provider_GoogleDrive" xml:space="preserve">
     <value>Google Drive</value>
   </data>
@@ -1599,10 +1547,6 @@
   <data name="Provider_LocalOnly" xml:space="preserve">
     <value>仅本地</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- BackupListBuilder.cs                                               -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Backup_UnknownApp" xml:space="preserve">
     <value>未知应用</value>
   </data>
@@ -1636,8 +1580,6 @@
   <data name="Backup_NoFilesOnDisk" xml:space="preserve">
     <value>磁盘上未找到备份文件</value>
   </data>
-
-  <!-- Shared preview/restore text -->
   <data name="Preview_SummaryFormat" xml:space="preserve">
     <value>预览：将恢复 {0} 个文件，跳过 {1} 个（已存在），{2} 个远程缓存</value>
   </data>
@@ -1651,20 +1593,12 @@
   <data name="Preview_FailedTitle" xml:space="preserve">
     <value>预览失败</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- EmbeddedDll.cs                                                     -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="EmbeddedDll_NotEmbedded" xml:space="preserve">
     <value>cloud_redirect.dll 未嵌入此构建</value>
   </data>
   <data name="EmbeddedDll_InUse" xml:space="preserve">
     <value>cloud_redirect.dll 正在使用中（请先关闭 Steam）</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Common / Shared                                                    -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Common_Info" xml:space="preserve">
     <value>信息</value>
   </data>
@@ -1674,8 +1608,6 @@
   <data name="Common_UpdateFailed" xml:space="preserve">
     <value>更新失败</value>
   </data>
-
-  <!-- OAuthService browser pages (user-facing HTML) -->
   <data name="OAuth_AuthSuccessTitle" xml:space="preserve">
     <value>授权成功</value>
   </data>
@@ -1688,10 +1620,6 @@
   <data name="OAuth_AuthFailedBody" xml:space="preserve">
     <value>请关闭此选项卡并重试。</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Per-app Manifest Pins                                               -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Pin_PerAppTitle" xml:space="preserve">
     <value>Lua 应用</value>
   </data>
@@ -1722,25 +1650,15 @@
   <data name="Pin_FailedSavePinConfig" xml:space="preserve">
     <value>无法保存固定配置：{0}</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Search                                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Search_Placeholder" xml:space="preserve">
     <value>按名称或应用ID搜索...</value>
   </data>
-
-  <!-- ═══════════════════════ App Update Banner ═════════════════════════ -->
   <data name="AppUpdate_Skip" xml:space="preserve">
     <value>跳过</value>
   </data>
   <data name="AppUpdate_UpdateNow" xml:space="preserve">
     <value>立即更新</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- News Page                                                           -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="News_WhatsNew" xml:space="preserve">
     <value>有什么新内容？</value>
   </data>
@@ -1768,34 +1686,18 @@
   <data name="News_AndMore_Description" xml:space="preserve">
     <value>错误修复、Google Drive 性能改进、未来更新的准备工作、CR UI 中散布的未公开功能。应有尽有！</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Setup Page                                                          -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Cloud Provider & Stats                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="CloudProvider_Authenticated" xml:space="preserve">
     <value>已认证</value>
   </data>
   <data name="Stats_LoadingFromCloud" xml:space="preserve">
     <value>正在从云端加载数据...</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Settings - Quality of Life                                          -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Settings_AutoUpdate" xml:space="preserve">
     <value>自动更新</value>
   </data>
   <data name="Settings_AutoUpdate_Description" xml:space="preserve">
     <value>在 Steam 启动时自动下载最新版本的 Cloud Redirect DLL</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- 760 Clean Up Page                                                   -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Cloud760_Title" xml:space="preserve">
     <value>760 清理</value>
   </data>
@@ -1880,17 +1782,9 @@
   <data name="Cloud760_Error" xml:space="preserve">
     <value>错误：{0}</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- OAuth / Authentication                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="OAuth_Authenticated" xml:space="preserve">
     <value>已认证。</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Migration                                                           -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Nav_Migration" xml:space="preserve">
     <value>迁移</value>
   </data>
@@ -1919,10 +1813,10 @@
     <value>开始迁移</value>
   </data>
   <data name="Migration_Migrating" xml:space="preserve">
-    <value>迁移中...</value>
+    <value>正在迁移...</value>
   </data>
   <data name="Migration_Starting" xml:space="preserve">
-    <value>启动中...</value>
+    <value>正在启动...</value>
   </data>
   <data name="Migration_Cancelling" xml:space="preserve">
     <value>取消中...</value>
@@ -1975,7 +1869,6 @@
   <data name="Migration_ScanningSource" xml:space="preserve">
     <value>正在扫描来源提供商...</value>
   </data>
-
   <data name="CloudProvider_GDriveCustomTitle" xml:space="preserve">
     <value>Google Drive — 个人 OAuth 密钥（推荐）</value>
   </data>
@@ -2098,5 +1991,851 @@
   <data name="V4_StatusBlocked" xml:space="preserve">
     <value>已屏蔽</value>
   </data>
+  <data name="GameDetails_Pinned" xml:space="preserve">
+    <value>已固定</value>
+  </data>
+  <data name="V4_UnifiedSyncDesc" xml:space="preserve">
+    <value>每个游戏的 Cloud v4 快照、固定和回滚功能现在可直接在'应用'中打开游戏时使用。</value>
+  </data>
+  <data name="Settings_SteamAndDll" xml:space="preserve">
+    <value>Steam 与 DLL</value>
+  </data>
+  <data name="V4_CrossPlatformPlaytime" xml:space="preserve">
+    <value>跨平台游玩时间</value>
+  </data>
+  <data name="ReleaseNotes_ViewOnGitHub" xml:space="preserve">
+    <value>在 GitHub 上查看</value>
+  </data>
+  <data name="GameDetails_LocalFilesSingular" xml:space="preserve">
+    <value>{0} 个本地文件</value>
+  </data>
+  <data name="GameDetails_TabSnapshots" xml:space="preserve">
+    <value>快照</value>
+  </data>
+  <data name="GameDetails_CliError" xml:space="preserve">
+    <value>无法联系 Cloud v4 CLI。</value>
+  </data>
+  <data name="GameDetails_NoAchievements" xml:space="preserve">
+    <value>此游戏尚未同步成就数据。</value>
+  </data>
+  <data name="GameDetails_SnapshotsRequireCloud" xml:space="preserve">
+    <value>Cloud v4 快照需要云存储提供商（Google Drive、OneDrive、R2 或 S3）。</value>
+  </data>
+  <data name="AppUpdate_WhatsNew" xml:space="preserve">
+    <value>更新内容</value>
+  </data>
+  <data name="Apps_CardTooltip" xml:space="preserve">
+    <value>点击查看游玩时间、成就和快照</value>
+  </data>
+  <data name="GameDetails_LoadSnapshotsFailed" xml:space="preserve">
+    <value>加载快照失败：{0}</value>
+  </data>
+  <data name="GameDetails_PlatformAndroid" xml:space="preserve">
+    <value>Android: {0}</value>
+  </data>
+  <data name="GameDetails_Loading" xml:space="preserve">
+    <value>正在加载游戏数据...</value>
+  </data>
+  <data name="GameDetails_Locked" xml:space="preserve">
+    <value>未解锁</value>
+  </data>
+  <data name="GameDetails_SnapshotHeaderSingular" xml:space="preserve">
+    <value>CN #{0}  •  {1} 个文件</value>
+  </data>
+  <data name="GameDetails_TabAchievementsCount" xml:space="preserve">
+    <value>成就 ({0}/{1})</value>
+  </data>
+  <data name="V4_PageHeader" xml:space="preserve">
+    <value>CloudRedirect v4</value>
+  </data>
+  <data name="GameDetails_Never" xml:space="preserve">
+    <value>从未</value>
+  </data>
+  <data name="GameDetails_TabPlaytime" xml:space="preserve">
+    <value>游玩时间</value>
+  </data>
+  <data name="GameDetails_LocalCnPart" xml:space="preserve">
+    <value>  •  本地 CN #{0}</value>
+  </data>
+  <data name="GameDetails_PlatformWindows" xml:space="preserve">
+    <value>Windows: {0}</value>
+  </data>
+  <data name="GameDetails_V4Error" xml:space="preserve">
+    <value>Cloud v4 错误：{0}</value>
+  </data>
+  <data name="GameDetails_AchievementsSummary" xml:space="preserve">
+    <value>已解锁 {0} / {1}</value>
+  </data>
+  <data name="Settings_ReinstallDll" xml:space="preserve">
+    <value>重新安装 DLL</value>
+  </data>
+  <data name="GameDetails_TabSnapshotsCount" xml:space="preserve">
+    <value>快照 ({0})</value>
+  </data>
+  <data name="GameDetails_LocalSaveStorage" xml:space="preserve">
+    <value>本地存档存储</value>
+  </data>
+  <data name="GameDetails_Unlocked" xml:space="preserve">
+    <value>已解锁</value>
+  </data>
+  <data name="GameDetails_PlatformLinux" xml:space="preserve">
+    <value>Linux: {0}</value>
+  </data>
+  <data name="GameDetails_UnknownDevice" xml:space="preserve">
+    <value>未知设备</value>
+  </data>
+  <data name="V4_NoBridgeApps" xml:space="preserve">
+    <value>尚无外部启动器或模拟器请求访问。</value>
+  </data>
+  <data name="ReleaseNotes_Later" xml:space="preserve">
+    <value>稍后</value>
+  </data>
+  <data name="Nav_CloudV4" xml:space="preserve">
+    <value>Cloud v4</value>
+  </data>
+  <data name="GameDetails_NoSnapshots" xml:space="preserve">
+    <value>尚未找到此游戏的 Cloud v4 快照。
+在 Cloud v4 上同步后，快照将自动显示。</value>
+  </data>
+  <data name="Settings_LanguageItalian" xml:space="preserve">
+    <value>Italiano</value>
+  </data>
+  <data name="GameDetails_SnapshotHeaderPlural" xml:space="preserve">
+    <value>CN #{0}  •  {1} 个文件</value>
+  </data>
+  <data name="GameDetails_Title" xml:space="preserve">
+    <value>游戏详情</value>
+  </data>
+  <data name="V4_OpenAppsAndSnapshots" xml:space="preserve">
+    <value>打开应用与快照</value>
+  </data>
+  <data name="Cleanup_CleaningButton" xml:space="preserve">
+    <value>正在清理...</value>
+  </data>
+  <data name="ReleaseNotes_Title" xml:space="preserve">
+    <value>发行说明</value>
+  </data>
+  <data name="GameDetails_TabAchievements" xml:space="preserve">
+    <value>成就</value>
+  </data>
+  <data name="GameDetails_TotalPlaytime" xml:space="preserve">
+    <value>总游玩时间</value>
+  </data>
+  <data name="GameDetails_PlaytimeByPlatform" xml:space="preserve">
+    <value>各平台游玩时间</value>
+  </data>
+  <data name="GameDetails_NoPlaytime" xml:space="preserve">
+    <value>暂无游玩时间记录</value>
+  </data>
+  <data name="Common_Close" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="V4_UnifiedSyncTitle" xml:space="preserve">
+    <value>统一多系统同步</value>
+  </data>
+  <data name="Settings_InstallDll" xml:space="preserve">
+    <value>安装 DLL</value>
+  </data>
+  <data name="GameDetails_LocalFilesPlural" xml:space="preserve">
+    <value>{0} 个本地文件</value>
+  </data>
+  <data name="GameDetails_LastPlayed" xml:space="preserve">
+    <value>最后游玩</value>
+  </data>
+  <data name="Android_TabGames" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="Android_TabStats" xml:space="preserve">
+    <value>统计</value>
+  </data>
+  <data name="Android_TabSettings" xml:space="preserve">
+    <value>设置</value>
+  </data>
+  <data name="Android_Never" xml:space="preserve">
+    <value>从未</value>
+  </data>
+  <data name="Android_SteamAppTitle" xml:space="preserve">
+    <value>Steam 应用 {0}</value>
+  </data>
+  <data name="Android_CloudV3Label" xml:space="preserve">
+    <value>Cloud v3</value>
+  </data>
+  <data name="Android_PermissionsRequiredTitle" xml:space="preserve">
+    <value>需要权限</value>
+  </data>
+  <data name="Android_PermissionsRequiredDesc" xml:space="preserve">
+    <value>为了在后台与 GameNative 和 Eden 稳定运行，CloudRedirect 需要以下权限：</value>
+  </data>
+  <data name="Android_PermNotificationsDesc" xml:space="preserve">
+    <value>通知（应用审批与 Switch 配置文件）</value>
+  </data>
+  <data name="Android_PermBatteryDesc" xml:space="preserve">
+    <value>电池优化豁免（避免网络/OAuth 被拦截）</value>
+  </data>
+  <data name="Android_EnableNotifications" xml:space="preserve">
+    <value>启用通知</value>
+  </data>
+  <data name="Android_DisableBatteryOpt" xml:space="preserve">
+    <value>关闭省电限制</value>
+  </data>
+  <data name="Android_PermMustGrantHint" xml:space="preserve">
+    <value>必须授予通知和电池豁免权限才能使用后台同步。</value>
+  </data>
+  <data name="Android_Verify" xml:space="preserve">
+    <value>验证</value>
+  </data>
+  <data name="Android_ResumeV4Title" xml:space="preserve">
+    <value>继续升级到 v4</value>
+  </data>
+  <data name="Android_V3DetectedTitle" xml:space="preserve">
+    <value>检测到 v3 存档格式</value>
+  </data>
+  <data name="Android_ResumeV4Desc" xml:space="preserve">
+    <value>发现中断的 v3 → v4 迁移（可能是由于 Google Drive 速率限制）。是否从上次中断处继续？</value>
+  </data>
+  <data name="Android_V3DetectedDesc" xml:space="preserve">
+    <value>您的云存档为旧版 v3 格式。是否升级到 v4 以启用多系统支持（Steam、Switch/Eden）和 Git 风格历史记录？
 
+旧版 v3 文件将保留作为备份。</value>
+  </data>
+  <data name="Android_ResumeV4Btn" xml:space="preserve">
+    <value>继续 v4</value>
+  </data>
+  <data name="Android_UpgradeToV4Btn" xml:space="preserve">
+    <value>升级到 v4</value>
+  </data>
+  <data name="Android_V4RequiredToast" xml:space="preserve">
+    <value>Switch/Eden 和 Git 历史需要 v4 模式。下拉刷新或前往设置进行迁移。</value>
+  </data>
+  <data name="Android_NotNow" xml:space="preserve">
+    <value>暂不</value>
+  </data>
+  <data name="Android_CloudStatusTitle" xml:space="preserve">
+    <value>云连接状态</value>
+  </data>
+  <data name="Android_ProviderLabel" xml:space="preserve">
+    <value>提供商：{0}</value>
+  </data>
+  <data name="Android_StatusConnected" xml:space="preserve">
+    <value>已连接</value>
+  </data>
+  <data name="Android_StatusDisconnected" xml:space="preserve">
+    <value>未连接</value>
+  </data>
+  <data name="Android_StatusLine" xml:space="preserve">
+    <value>状态：{0}</value>
+  </data>
+  <data name="Android_FormatLine" xml:space="preserve">
+    <value>存档格式：{0}</value>
+  </data>
+  <data name="Android_DeviceLine" xml:space="preserve">
+    <value>设备：{0}</value>
+  </data>
+  <data name="Android_ChangeProviderHint" xml:space="preserve">
+    <value>要更改或配置提供商，请前往设置 → 云与提供商。</value>
+  </data>
+  <data name="Android_Close" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="Android_Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Android_Back" xml:space="preserve">
+    <value>返回</value>
+  </data>
+  <data name="Android_Save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Android_Create" xml:space="preserve">
+    <value>创建</value>
+  </data>
+  <data name="Android_OpeningGDriveLogin" xml:space="preserve">
+    <value>正在打开浏览器登录 Google Drive…</value>
+  </data>
+  <data name="Android_OpeningProviderLogin" xml:space="preserve">
+    <value>正在打开浏览器登录 {0}…</value>
+  </data>
+  <data name="Android_LoginError" xml:space="preserve">
+    <value>登录错误：{0}</value>
+  </data>
+  <data name="Android_R2Saved" xml:space="preserve">
+    <value>Cloudflare R2 凭据已保存</value>
+  </data>
+  <data name="Android_S3Saved" xml:space="preserve">
+    <value>S3 凭据已保存</value>
+  </data>
+  <data name="Android_WebDavSaved" xml:space="preserve">
+    <value>WebDAV 凭据已保存</value>
+  </data>
+  <data name="Android_CloudStatusDesc" xml:space="preserve">
+    <value>云状态</value>
+  </data>
+  <data name="Android_MigratingTitle" xml:space="preserve">
+    <value>正在迁移 v3 → v4…</value>
+  </data>
+  <data name="Android_Pausing" xml:space="preserve">
+    <value>正在暂停…</value>
+  </data>
+  <data name="Android_Pause" xml:space="preserve">
+    <value>暂停</value>
+  </data>
+  <data name="Android_TransferPendingTitle" xml:space="preserve">
+    <value>v3 → v4 迁移待继续</value>
+  </data>
+  <data name="Android_CloudV3FormatTitle" xml:space="preserve">
+    <value>云端为 v3 格式</value>
+  </data>
+  <data name="Android_SafeCopyV4Desc" xml:space="preserve">
+    <value>安全复制存档到 v4（v3 文件将保持完整）。</value>
+  </data>
+  <data name="Android_MigrateToV4" xml:space="preserve">
+    <value>迁移到 v4</value>
+  </data>
+  <data name="Android_CloudV4Initialized" xml:space="preserve">
+    <value>Cloud v4 已初始化！</value>
+  </data>
+  <data name="Android_ErrorPrefix" xml:space="preserve">
+    <value>错误：{0}</value>
+  </data>
+  <data name="Android_ProfileLinked" xml:space="preserve">
+    <value>配置文件已关联！已加载游戏：{0}</value>
+  </data>
+  <data name="Android_ProfileRenamed" xml:space="preserve">
+    <value>配置文件已重命名为“{0}”</value>
+  </data>
+  <data name="Android_RenameError" xml:space="preserve">
+    <value>重命名错误：{0}</value>
+  </data>
+  <data name="Android_RecommendedPermsTitle" xml:space="preserve">
+    <value>建议授予权限以确保稳定同步</value>
+  </data>
+  <data name="Android_RecommendedPermsDesc" xml:space="preserve">
+    <value>允许通知并将 CloudRedirect 排除出电池优化，防止 Android 拦截同步或登录。</value>
+  </data>
+  <data name="Android_ExemptBattery" xml:space="preserve">
+    <value>豁免电池</value>
+  </data>
+  <data name="Android_Notifications" xml:space="preserve">
+    <value>通知</value>
+  </data>
+  <data name="Android_ActionsRequired" xml:space="preserve">
+    <value>需要操作</value>
+  </data>
+  <data name="Android_PendingAppsCount" xml:space="preserve">
+    <value>{0} 个应用等待审批</value>
+  </data>
+  <data name="Android_LimboProfilesCount" xml:space="preserve">
+    <value>{0} 个模拟器配置文件待处理</value>
+  </data>
+  <data name="Android_V3BannerDesc" xml:space="preserve">
+    <value>升级到 v4 以获得多系统支持（Steam + Switch/Eden）、Git 风格历史和更快的同步。旧版 v3 文件将保留。</value>
+  </data>
+  <data name="Android_Later" xml:space="preserve">
+    <value>稍后</value>
+  </data>
+  <data name="Android_WelcomeTitle" xml:space="preserve">
+    <value>欢迎使用 CloudRedirect v4</value>
+  </data>
+  <data name="Android_WelcomeDesc" xml:space="preserve">
+    <value>连接 Google Drive、OneDrive、Cloudflare R2 或 WebDAV，使用 Git 风格历史同步您的 Steam 和 Switch (Eden) 存档。</value>
+  </data>
+  <data name="Android_ConnectCloudProvider" xml:space="preserve">
+    <value>连接云提供商</value>
+  </data>
+  <data name="Android_CloudReadyForV4" xml:space="preserve">
+    <value>云端已就绪，可初始化 v4</value>
+  </data>
+  <data name="Android_InitV4Structure" xml:space="preserve">
+    <value>初始化 v4 结构</value>
+  </data>
+  <data name="Android_SearchGameOrId" xml:space="preserve">
+    <value>搜索游戏或 ID…</value>
+  </data>
+  <data name="Android_FilterAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="Android_NoGamesYetTitle" xml:space="preserve">
+    <value>尚无已同步的游戏</value>
+  </data>
+  <data name="Android_NoGamesYetDesc" xml:space="preserve">
+    <value>从 GameNative 或 Eden 启动游戏（在设置 → 安全中批准后），即可在此处显示。</value>
+  </data>
+  <data name="Android_FormatV3" xml:space="preserve">
+    <value>v3 格式</value>
+  </data>
+  <data name="Android_GameCnFiles" xml:space="preserve">
+    <value>CN #{0} • {1} 个文件</value>
+  </data>
+  <data name="Android_PullCompleted" xml:space="preserve">
+    <value>拉取完成（CN #{0}，已下载 {1}，未变化 {2}）</value>
+  </data>
+  <data name="Android_PullError" xml:space="preserve">
+    <value>拉取错误：{0}</value>
+  </data>
+  <data name="Android_PushManualConflict" xml:space="preserve">
+    <value>手动推送（冲突已解决：本地）</value>
+  </data>
+  <data name="Android_PushManualAndroid" xml:space="preserve">
+    <value>来自 Android 的手动推送</value>
+  </data>
+  <data name="Android_PushCompleted" xml:space="preserve">
+    <value>推送完成：新 CN #{0}</value>
+  </data>
+  <data name="Android_DiffDetected" xml:space="preserve">
+    <value>检测到本地与云端存档存在差异</value>
+  </data>
+  <data name="Android_PushError" xml:space="preserve">
+    <value>推送错误：{0}</value>
+  </data>
+  <data name="Android_ExportError" xml:space="preserve">
+    <value>导出错误：{0}</value>
+  </data>
+  <data name="Android_ExportZipDone" xml:space="preserve">
+    <value>ZIP 导出完成！</value>
+  </data>
+  <data name="Android_ExportZipError" xml:space="preserve">
+    <value>创建 ZIP 时出错</value>
+  </data>
+  <data name="Android_ImportZipEmpty" xml:space="preserve">
+    <value>ZIP 压缩包为空或无效</value>
+  </data>
+  <data name="Android_ConflictTitle" xml:space="preserve">
+    <value>本地与云端冲突</value>
+  </data>
+  <data name="Android_ConflictDesc" xml:space="preserve">
+    <value>防损坏保护在上传前检测到较大差异：</value>
+  </data>
+  <data name="Android_ConflictChoose" xml:space="preserve">
+    <value>您想保留哪个版本？</value>
+  </data>
+  <data name="Android_UseLocal" xml:space="preserve">
+    <value>使用本地</value>
+  </data>
+  <data name="Android_UseCloud" xml:space="preserve">
+    <value>使用云端</value>
+  </data>
+  <data name="Android_TabSaves" xml:space="preserve">
+    <value>存档</value>
+  </data>
+  <data name="Android_TabAchievements" xml:space="preserve">
+    <value>成就</value>
+  </data>
+  <data name="Android_TabPlaytime" xml:space="preserve">
+    <value>游玩时间</value>
+  </data>
+  <data name="Android_Pull" xml:space="preserve">
+    <value>拉取</value>
+  </data>
+  <data name="Android_Push" xml:space="preserve">
+    <value>推送</value>
+  </data>
+  <data name="Android_Export" xml:space="preserve">
+    <value>导出</value>
+  </data>
+  <data name="Android_Import" xml:space="preserve">
+    <value>导入</value>
+  </data>
+  <data name="Android_MigrateForSnapshots" xml:space="preserve">
+    <value>迁移到 v4 以查看和恢复此游戏的 Git 风格快照。</value>
+  </data>
+  <data name="Android_NoSnapshots" xml:space="preserve">
+    <value>暂无可用快照。</value>
+  </data>
+  <data name="Android_SnapshotDetail" xml:space="preserve">
+    <value>{0} ({1}) • {2} 个文件 • {3} KB</value>
+  </data>
+  <data name="Android_Unpin" xml:space="preserve">
+    <value>取消固定</value>
+  </data>
+  <data name="Android_Pin" xml:space="preserve">
+    <value>固定</value>
+  </data>
+  <data name="Android_RestoredCn" xml:space="preserve">
+    <value>已恢复 CN #{0} → 新 CN #{1}</value>
+  </data>
+  <data name="Android_RollbackError" xml:space="preserve">
+    <value>回滚错误：{0}</value>
+  </data>
+  <data name="Android_Restore" xml:space="preserve">
+    <value>恢复</value>
+  </data>
+  <data name="Android_NoAchievementsGame" xml:space="preserve">
+    <value>StatsStore 中暂无此游戏的成就记录。如果您在 PC 上游玩过，请在设置 → 迁移中使用“重新扫描”从 v3 导入。</value>
+  </data>
+  <data name="Android_UnlockedAchievements" xml:space="preserve">
+    <value>已解锁成就</value>
+  </data>
+  <data name="Android_UnlockedAt" xml:space="preserve">
+    <value>解锁于 {0}</value>
+  </data>
+  <data name="Android_Unlocked" xml:space="preserve">
+    <value>已解锁</value>
+  </data>
+  <data name="Android_TotalPlaytime" xml:space="preserve">
+    <value>总游玩时间</value>
+  </data>
+  <data name="Android_PlatformBreakdown" xml:space="preserve">
+    <value>PC: {0}小时{1}分 • Android: {2}小时{3}分</value>
+  </data>
+  <data name="Android_LastTwoWeeks" xml:space="preserve">
+    <value>最近两周：{0}小时{1}分</value>
+  </data>
+  <data name="Android_LastPlayed" xml:space="preserve">
+    <value>最后游玩：{0}</value>
+  </data>
+  <data name="Android_SessionMin" xml:space="preserve">
+    <value>{0} 分钟</value>
+  </data>
+  <data name="Android_HoursMinutes" xml:space="preserve">
+    <value>{0}小时{1}分</value>
+  </data>
+  <data name="Android_TotalHours" xml:space="preserve">
+    <value>总小时数</value>
+  </data>
+  <data name="Android_ActivityLast12Weeks" xml:space="preserve">
+    <value>最近 12 周活动</value>
+  </data>
+  <data name="Android_StatsDeviceFooter" xml:space="preserve">
+    <value>PC: {0}小时{1}分 • Android: {2}小时{3}分 • 设备：{4}</value>
+  </data>
+  <data name="Android_RenameProfile" xml:space="preserve">
+    <value>重命名配置文件</value>
+  </data>
+  <data name="Android_NewName" xml:space="preserve">
+    <value>新名称</value>
+  </data>
+  <data name="Android_ProfilesTitle" xml:space="preserve">
+    <value>配置文件 — {0}</value>
+  </data>
+  <data name="Android_NoMappedProfiles" xml:space="preserve">
+    <value>暂无已映射的配置文件。</value>
+  </data>
+  <data name="Android_NewSystemProfile" xml:space="preserve">
+    <value>新建 {0} 配置文件</value>
+  </data>
+  <data name="Android_ProfileName" xml:space="preserve">
+    <value>配置文件名称</value>
+  </data>
+  <data name="Android_CloudAndProvider" xml:space="preserve">
+    <value>云与提供商</value>
+  </data>
+  <data name="Android_ConnectedWithFormat" xml:space="preserve">
+    <value>已连接 ({0})</value>
+  </data>
+  <data name="Android_Configure" xml:space="preserve">
+    <value>配置</value>
+  </data>
+  <data name="Android_MigrateV3ToV4" xml:space="preserve">
+    <value>迁移 v3 → v4</value>
+  </data>
+  <data name="Android_TransferSection" xml:space="preserve">
+    <value>迁移</value>
+  </data>
+  <data name="Android_SwitchCloudProvider" xml:space="preserve">
+    <value>切换云提供商</value>
+  </data>
+  <data name="Android_SwitchCloudProviderDesc" xml:space="preserve">
+    <value>切换到其他提供商（Google Drive、OneDrive、Cloudflare R2、S3 或 WebDAV）或导入缺失的 v3 游戏。</value>
+  </data>
+  <data name="Android_Change" xml:space="preserve">
+    <value>更改</value>
+  </data>
+  <data name="Android_Rescan" xml:space="preserve">
+    <value>重新扫描</value>
+  </data>
+  <data name="Android_NetworkAndPolicy" xml:space="preserve">
+    <value>网络与策略</value>
+  </data>
+  <data name="Android_LargeFilesWifiOnly" xml:space="preserve">
+    <value>大文件仅限 Wi-Fi</value>
+  </data>
+  <data name="Android_LargeFilesWifiDesc" xml:space="preserve">
+    <value>使用移动数据时推迟超过 10 MB 的上传。</value>
+  </data>
+  <data name="Android_SystemPermissions" xml:space="preserve">
+    <value>系统权限</value>
+  </data>
+  <data name="Android_BatteryExemption" xml:space="preserve">
+    <value>电池优化豁免</value>
+  </data>
+  <data name="Android_BatteryExemptionOn" xml:space="preserve">
+    <value>已启用 — Android 不会中断同步</value>
+  </data>
+  <data name="Android_BatteryExemptionOff" xml:space="preserve">
+    <value>建议启用以防止 OAuth 和同步中断</value>
+  </data>
+  <data name="Android_Allow" xml:space="preserve">
+    <value>允许</value>
+  </data>
+  <data name="Android_NotificationsOn" xml:space="preserve">
+    <value>已启用 — 接收新应用和 Switch 配置文件提醒</value>
+  </data>
+  <data name="Android_NotificationsOff" xml:space="preserve">
+    <value>安全提醒和待处理配置文件所需</value>
+  </data>
+  <data name="Android_ProfilesAndEmulators" xml:space="preserve">
+    <value>配置文件与模拟器</value>
+  </data>
+  <data name="Android_LimboHeader" xml:space="preserve">
+    <value>待处理：{0} • {1}…</value>
+  </data>
+  <data name="Android_LimboGames" xml:space="preserve">
+    <value>游戏：{0}</value>
+  </data>
+  <data name="Android_MainProfile" xml:space="preserve">
+    <value>主配置</value>
+  </data>
+  <data name="Android_Linking" xml:space="preserve">
+    <value>正在关联…</value>
+  </data>
+  <data name="Android_LinkToMain" xml:space="preserve">
+    <value>关联到主配置</value>
+  </data>
+  <data name="Android_NewProfileDots" xml:space="preserve">
+    <value>新建配置文件…</value>
+  </data>
+  <data name="Android_NoMappedProfilesYet" xml:space="preserve">
+    <value>尚无已映射的配置文件。</value>
+  </data>
+  <data name="Android_OneProfile" xml:space="preserve">
+    <value>1 个配置文件</value>
+  </data>
+  <data name="Android_NProfiles" xml:space="preserve">
+    <value>{0} 个配置文件</value>
+  </data>
+  <data name="Android_TapToManageProfiles" xml:space="preserve">
+    <value>{0} • 点击管理和重命名</value>
+  </data>
+  <data name="Android_SecurityAndApprovedApps" xml:space="preserve">
+    <value>安全与已批准应用</value>
+  </data>
+  <data name="Android_RequestLabel" xml:space="preserve">
+    <value>请求：{0} ({1})</value>
+  </data>
+  <data name="Android_Approve" xml:space="preserve">
+    <value>批准</value>
+  </data>
+  <data name="Android_Reject" xml:space="preserve">
+    <value>拒绝</value>
+  </data>
+  <data name="Android_ApprovedAppsCount" xml:space="preserve">
+    <value>已批准应用 ({0})</value>
+  </data>
+  <data name="Android_NoApprovedApps" xml:space="preserve">
+    <value>暂无已批准的应用。在您批准之前，所有对 com.cloudredirect.bridge 的外部调用都将被阻止。</value>
+  </data>
+  <data name="Android_Block" xml:space="preserve">
+    <value>屏蔽</value>
+  </data>
+  <data name="Android_Revoke" xml:space="preserve">
+    <value>撤销</value>
+  </data>
+  <data name="Android_BlockedAppsCount" xml:space="preserve">
+    <value>已屏蔽应用 ({0})</value>
+  </data>
+  <data name="Android_NoBlockedApps" xml:space="preserve">
+    <value>暂无已屏蔽的应用。</value>
+  </data>
+  <data name="Android_Unblock" xml:space="preserve">
+    <value>取消屏蔽</value>
+  </data>
+  <data name="Android_SettingsGDrive" xml:space="preserve">
+    <value>Google Drive 设置</value>
+  </data>
+  <data name="Android_SettingsOneDrive" xml:space="preserve">
+    <value>OneDrive 设置</value>
+  </data>
+  <data name="Android_SettingsR2" xml:space="preserve">
+    <value>Cloudflare R2 设置</value>
+  </data>
+  <data name="Android_SettingsS3" xml:space="preserve">
+    <value>S3 设置</value>
+  </data>
+  <data name="Android_SettingsWebDav" xml:space="preserve">
+    <value>WebDAV 设置</value>
+  </data>
+  <data name="Android_TransferChangeProvider" xml:space="preserve">
+    <value>迁移 / 切换提供商</value>
+  </data>
+  <data name="Android_ActiveProvider" xml:space="preserve">
+    <value>当前：{0}</value>
+  </data>
+  <data name="Android_ProviderGDrive" xml:space="preserve">
+    <value>Google Drive (OAuth)</value>
+  </data>
+  <data name="Android_ProviderOneDrive" xml:space="preserve">
+    <value>OneDrive (OAuth)</value>
+  </data>
+  <data name="Android_ProviderR2" xml:space="preserve">
+    <value>Cloudflare R2（推荐）</value>
+  </data>
+  <data name="Android_ProviderS3" xml:space="preserve">
+    <value>通用 S3 (AWS / MinIO / B2)</value>
+  </data>
+  <data name="Android_ProviderWebDav" xml:space="preserve">
+    <value>WebDAV</value>
+  </data>
+  <data name="Android_GDriveClaspNote" xml:space="preserve">
+    <value>注意：不建议在 v3 → v4 迁移或大量传输时使用默认共享密钥 (clasp)，因为它受 Google HTTP 403 速率限制。</value>
+  </data>
+  <data name="Android_GDriveCreateClientIdTitle" xml:space="preserve">
+    <value>如何创建免费 Client ID（消除 403 限制）：</value>
+  </data>
+  <data name="Android_GDriveStep1" xml:space="preserve">
+    <value>1. 打开 Google Cloud Console 并创建项目
+</value>
+  </data>
+  <data name="Android_GDriveStep2" xml:space="preserve">
+    <value>2. 在 API 库中启用“Google Drive API”
+</value>
+  </data>
+  <data name="Android_GDriveStep3" xml:space="preserve">
+    <value>3. OAuth 同意屏幕 → 外部 → 在测试用户中添加您的邮箱
+</value>
+  </data>
+  <data name="Android_GDriveStep4" xml:space="preserve">
+    <value>4. 凭据 → 创建凭据 → OAuth 客户端 ID → 桌面应用
+</value>
+  </data>
+  <data name="Android_GDriveStep5" xml:space="preserve">
+    <value>5. 在下方粘贴 Client ID 和 Client Secret</value>
+  </data>
+  <data name="Android_OpenGoogleCloudConsole" xml:space="preserve">
+    <value>打开 Google Cloud Console</value>
+  </data>
+  <data name="Android_CustomClientIdOpt" xml:space="preserve">
+    <value>自定义 Client ID（可选）</value>
+  </data>
+  <data name="Android_CustomClientSecretOpt" xml:space="preserve">
+    <value>自定义 Client Secret（可选）</value>
+  </data>
+  <data name="Android_OneDriveReauthDesc" xml:space="preserve">
+    <value>通过 OAuth 重新验证您的 Microsoft OneDrive 账户。</value>
+  </data>
+  <data name="Android_R2AccountId" xml:space="preserve">
+    <value>Account ID（32位十六进制）</value>
+  </data>
+  <data name="Android_AccessKeyId" xml:space="preserve">
+    <value>Access Key ID</value>
+  </data>
+  <data name="Android_SecretAccessKey" xml:space="preserve">
+    <value>Secret Access Key</value>
+  </data>
+  <data name="Android_Bucket" xml:space="preserve">
+    <value>Bucket</value>
+  </data>
+  <data name="Android_CustomEndpointOpt" xml:space="preserve">
+    <value>自定义端点（可选）</value>
+  </data>
+  <data name="Android_S3EndpointHint" xml:space="preserve">
+    <value>端点（如 https://s3.eu-central-1.amazonaws.com）</value>
+  </data>
+  <data name="Android_S3RegionHint" xml:space="preserve">
+    <value>区域（如 us-east-1）</value>
+  </data>
+  <data name="Android_KeyPrefixOpt" xml:space="preserve">
+    <value>键前缀（可选）</value>
+  </data>
+  <data name="Android_WebDavUrl" xml:space="preserve">
+    <value>WebDAV URL</value>
+  </data>
+  <data name="Android_Username" xml:space="preserve">
+    <value>用户名</value>
+  </data>
+  <data name="Android_Password" xml:space="preserve">
+    <value>密码</value>
+  </data>
+  <data name="Android_SignInGoogle" xml:space="preserve">
+    <value>使用 Google 登录</value>
+  </data>
+  <data name="Android_SignInOneDrive" xml:space="preserve">
+    <value>使用 OneDrive 登录</value>
+  </data>
+  <data name="Android_SaveR2" xml:space="preserve">
+    <value>保存 R2</value>
+  </data>
+  <data name="Android_SaveS3" xml:space="preserve">
+    <value>保存 S3</value>
+  </data>
+  <data name="Android_SaveWebDav" xml:space="preserve">
+    <value>保存 WebDAV</value>
+  </data>
+  <data name="Android_MigPausingAfterGame" xml:space="preserve">
+    <value>将在当前游戏后暂停…</value>
+  </data>
+  <data name="Android_MigPreparing" xml:space="preserve">
+    <value>正在准备 v3 → v4 迁移…</value>
+  </data>
+  <data name="Android_MigInProgress" xml:space="preserve">
+    <value>正在进行 v3 → v4 迁移…</value>
+  </data>
+  <data name="Android_MigPausingAfterApp" xml:space="preserve">
+    <value>将在应用 {0} 后暂停…</value>
+  </data>
+  <data name="Android_MigFinalizing" xml:space="preserve">
+    <value>正在完成 v4 迁移 ({0}/{1})…</value>
+  </data>
+  <data name="Android_MigProgress" xml:space="preserve">
+    <value>v3 → v4 迁移：{0}/{1} 个游戏{2}</value>
+  </data>
+  <data name="Android_MigScanning" xml:space="preserve">
+    <value>正在扫描…</value>
+  </data>
+  <data name="Android_MigCompleted" xml:space="preserve">
+    <value>迁移到 v4 完成！（{0} 个游戏）</value>
+  </data>
+  <data name="Android_MigPaused" xml:space="preserve">
+    <value>迁移已暂停 ({0}/{1})。随时点击继续。</value>
+  </data>
+  <data name="Android_MigRateLimit" xml:space="preserve">
+    <value>Google Drive 速率限制：已迁移 {0}/{1}（{2} 个待重试）。请点击继续。</value>
+  </data>
+  <data name="Android_MigInterrupted" xml:space="preserve">
+    <value>迁移中断 ({0}/{1})。进度已保存。</value>
+  </data>
+  <data name="Android_MigError" xml:space="preserve">
+    <value>迁移错误：{0}</value>
+  </data>
+  <data name="Android_OAuthSigningIn" xml:space="preserve">
+    <value>正在登录 {0}…</value>
+  </data>
+  <data name="Android_OAuthUnsupported" xml:space="preserve">
+    <value>OAuth 仅支持 gdrive 或 onedrive</value>
+  </data>
+  <data name="Android_SyncInProgress" xml:space="preserve">
+    <value>正在同步…</value>
+  </data>
+  <data name="Android_SyncNotifChannel" xml:space="preserve">
+    <value>CloudRedirect 活动</value>
+  </data>
+  <data name="Android_ApprovalApprovedToast" xml:space="preserve">
+    <value>已批准 {0} 访问 CloudRedirect</value>
+  </data>
+  <data name="Android_ApprovalBlockedToast" xml:space="preserve">
+    <value>已屏蔽 {0}</value>
+  </data>
+  <data name="Android_LimboNotifTitle" xml:space="preserve">
+    <value>检测到新 {0} 配置文件</value>
+  </data>
+  <data name="Android_LimboNotifBody" xml:space="preserve">
+    <value>配置文件 {0}…（游戏 {1}）待处理：打开 CloudRedirect 将其关联到主配置或创建新配置。</value>
+  </data>
+  <data name="Android_AccessReqBody" xml:space="preserve">
+    <value>{0} ({1}) 请求同步存档 ({2})。</value>
+  </data>
+  <data name="Android_AccessReqTitle" xml:space="preserve">
+    <value>CloudRedirect 访问请求</value>
+  </data>
+  <data name="Android_SecurityChannel" xml:space="preserve">
+    <value>CloudRedirect 安全与配置文件</value>
+  </data>
+  <data name="Android_BridgeBlocked" xml:space="preserve">
+    <value>应用已在 CloudRedirect 中被屏蔽</value>
+  </data>
+  <data name="Android_BridgeBlockedByUser" xml:space="preserve">
+    <value>应用已被用户屏蔽</value>
+  </data>
+  <data name="Android_BridgeNotApproved" xml:space="preserve">
+    <value>应用尚未在 CloudRedirect 中获得批准</value>
+  </data>
 </root>

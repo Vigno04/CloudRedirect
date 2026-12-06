@@ -39,10 +39,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.cloudredirect.app.R
 import com.cloudredirect.app.core.MigrationRunner
 import com.cloudredirect.app.core.OAuthProviderService
 import com.cloudredirect.app.core.SteamMetadataStore
@@ -109,10 +111,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class MainTab(val label: String) {
-    Games("Giochi"),
-    Stats("Statistiche"),
-    Settings("Impostazioni")
+private enum class MainTab(@androidx.annotation.StringRes val labelRes: Int) {
+    Games(R.string.android_tab_games),
+    Stats(R.string.android_tab_stats),
+    Settings(R.string.android_tab_settings)
 }
 
 private data class GameSummary(
@@ -273,8 +275,8 @@ private fun parseProfileStatsMap(root: org.json.JSONObject?): Map<String, AppSta
     return result
 }
 
-private fun formatTs(ts: Long): String {
-    if (ts <= 0L) return "Mai"
+private fun formatTs(ts: Long, neverLabel: String = "Never"): String {
+    if (ts <= 0L) return neverLabel
     return SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()).format(Date(ts * 1000L))
 }
 
@@ -495,10 +497,10 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 system = "steam",
                                 profile = acct,
                                 gameId = appId,
-                                title = "Steam App $appId",
+                                title = ctx.getString(R.string.android_steam_app_title, appId),
                                 cn = 0L,
                                 updatedAt = 0L,
-                                deviceName = "Cloud v3",
+                                deviceName = ctx.getString(R.string.android_cloud_v3_label),
                                 platform = "windows",
                                 fileCount = 0,
                                 isV3 = true
@@ -519,7 +521,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                         val gid = o.optString("game_id")
                         val sys = o.optString("system")
                         val title = o.optString("title").ifBlank {
-                            if (sys == "steam") "Steam App $gid"
+                            if (sys == "steam") ctx.getString(R.string.android_steam_app_title, gid)
                             else "${sys.replaceFirstChar { it.uppercase() }} $gid"
                         }
                         v4List.add(
@@ -631,11 +633,11 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
         AlertDialog(
             onDismissRequest = { /* Require explicit choice */ },
             icon = { Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            title = { Text("Permessi necessari") },
+            title = { Text(stringResource(R.string.android_permissions_required_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Per funzionare correttamente in background con GameNative ed Eden, CloudRedirect ha bisogno di questi permessi:",
+                        stringResource(R.string.android_permissions_required_desc),
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -644,7 +646,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                             contentDescription = null,
                             tint = if (notifGranted) Color(0xFF22C55E) else Color(0xFFF59E0B)
                         )
-                        Text("Notifiche (approvazione app e profili Switch)", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.android_perm_notifications_desc), style = MaterialTheme.typography.bodySmall)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
@@ -652,21 +654,21 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                             contentDescription = null,
                             tint = if (batteryOk) Color(0xFF22C55E) else Color(0xFFF59E0B)
                         )
-                        Text("Esclusione risparmio energetico (evita blocchi di rete/OAuth)", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.android_perm_battery_desc), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
                 if (!notifGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Button(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                        Text("Attiva Notifiche")
+                        Text(stringResource(R.string.android_enable_notifications))
                     }
                 } else if (!batteryOk) {
                     Button(onClick = {
                         requestIgnoreBatteryOptimizations(ctx)
                         batteryOk = isIgnoringBatteryOptimizations(ctx)
                     }) {
-                        Text("Disattiva Risparmio")
+                        Text(stringResource(R.string.android_disable_battery_opt))
                     }
                 }
             },
@@ -675,8 +677,8 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                     notifGranted = hasNotificationPermission(ctx)
                     batteryOk = isIgnoringBatteryOptimizations(ctx)
                     if (notifGranted && batteryOk) permissionStepDismissed = true
-                    else setStatus("Devi concedere Notifiche ed Esclusione batteria per usare il sync in background.", error = true)
-                }) { Text("Verifica") }
+                    else setStatus(ctx.getString(R.string.android_perm_must_grant_hint), error = true)
+                }) { Text(stringResource(R.string.android_verify)) }
             }
         )
     }
@@ -687,13 +689,13 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
         AlertDialog(
             onDismissRequest = { /* Encourage completing migration */ },
             icon = { Icon(Icons.Default.CloudSync, contentDescription = null, tint = Color(0xFFF59E0B)) },
-            title = { Text(if (isResume) "Riprendi passaggio a v4" else "Formato salvataggi v3 rilevato") },
+            title = { Text(if (isResume) stringResource(R.string.android_resume_v4_title) else stringResource(R.string.android_v3_detected_title)) },
             text = {
                 Text(
                     if (isResume) {
-                        "È presente una migrazione v3 → v4 interrotta (probabilmente per rate-limit di Google Drive). Vuoi riprendere da dove eri rimasto?"
+                        stringResource(R.string.android_resume_v4_desc)
                     } else {
-                        "I tuoi salvataggi sul cloud sono nel vecchio formato v3. Vuoi passare a v4 per abilitare il supporto multi-sistema (Steam, Switch/Eden) e lo storico stile Git?\n\nI vecchi file v3 resteranno intatti come backup."
+                        stringResource(R.string.android_v3_detected_desc)
                     }
                 )
             },
@@ -704,13 +706,13 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                     MigrationRunner.startMigration(ctx, activeProvider, acct) {
                         refreshAll()
                     }
-                }) { Text(if (isResume) "Riprendi v4" else "Passa a v4") }
+                }) { Text(if (isResume) stringResource(R.string.android_resume_v4_btn) else stringResource(R.string.android_upgrade_to_v4_btn)) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showV3Dialog = false
-                    setStatus("Modalità v4 richiesta per abilitare Switch/Eden e lo storico Git. Trascina dall'alto o vai in Impostazioni per migrare.", error = true)
-                }) { Text("Non ora") }
+                    setStatus(ctx.getString(R.string.android_v4_required_toast), error = true)
+                }) { Text(stringResource(R.string.android_not_now)) }
             }
         )
     }
@@ -733,22 +735,22 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                     }
                 )
             },
-            title = { Text("Stato Connessione Cloud") },
+            title = { Text(stringResource(R.string.android_cloud_status_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Provider: ${activeProvider.uppercase()}", fontWeight = FontWeight.SemiBold)
-                    Text("Stato: " + if (isAuthenticated) "Connesso" else "Non connesso")
-                    Text("Formato salvataggi: ${formatKind.uppercase()}")
-                    Text("Dispositivo: ${client.deviceName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.android_provider_label, activeProvider.uppercase()), fontWeight = FontWeight.SemiBold)
+                    Text("Stato: " + if (isAuthenticated) "Connesso" else stringResource(R.string.android_status_disconnected))
+                    Text(stringResource(R.string.android_format_line, formatKind.uppercase()))
+                    Text(stringResource(R.string.android_device_line, client.deviceName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "Per cambiare o configurare il provider, vai in Impostazioni → Cloud & Provider.",
+                        stringResource(R.string.android_change_provider_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showConnectionStatusDialog = false }) { Text("Chiudi") }
+                TextButton(onClick = { showConnectionStatusDialog = false }) { Text(stringResource(R.string.android_close)) }
             }
         )
     }
@@ -768,11 +770,11 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 activeProvider = "gdrive"
                 scope.launch {
                     isBusy = true
-                    setStatus("Apertura browser per accesso Google Drive…")
+                    setStatus(ctx.getString(R.string.android_opening_gdrive_login))
                     val r = oauth.authorizeOAuth("gdrive")
                     r.fold(
                         onSuccess = { setStatus(it, error = false) },
-                        onFailure = { setStatus("Errore login: ${it.message}", error = true) }
+                        onFailure = { setStatus(ctx.getString(R.string.android_login_error, it.message ?: ""), error = true) }
                     )
                     refreshAll()
                 }
@@ -783,11 +785,11 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 activeProvider = prov
                 scope.launch {
                     isBusy = true
-                    setStatus("Apertura browser per accesso ${prov.uppercase()}…")
+                    setStatus(ctx.getString(R.string.android_opening_provider_login, prov.uppercase()))
                     val r = oauth.authorizeOAuth(prov)
                     r.fold(
                         onSuccess = { setStatus(it, error = false) },
-                        onFailure = { setStatus("Errore login: ${it.message}", error = true) }
+                        onFailure = { setStatus(ctx.getString(R.string.android_login_error, it.message ?: ""), error = true) }
                     )
                     refreshAll()
                 }
@@ -797,7 +799,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 oauth.saveR2Credentials(acct, key, secret, bucket, endpoint)
                 client.setActiveProvider("r2")
                 activeProvider = "r2"
-                setStatus("Credenziali Cloudflare R2 salvate")
+                setStatus(ctx.getString(R.string.android_r2_saved))
                 refreshAll()
             },
             onSaveS3 = { endpoint, region, bucket, key, secret, prefix ->
@@ -805,7 +807,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 oauth.saveS3Credentials(endpoint, region, bucket, key, secret, prefix)
                 client.setActiveProvider("s3")
                 activeProvider = "s3"
-                setStatus("Credenziali S3 salvate")
+                setStatus(ctx.getString(R.string.android_s3_saved))
                 refreshAll()
             },
             onSaveWebDav = { url, user, pass ->
@@ -813,7 +815,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 oauth.saveWebDavCredentials(url, user, pass)
                 client.setActiveProvider("webdav")
                 activeProvider = "webdav"
-                setStatus("Credenziali WebDAV salvate")
+                setStatus(ctx.getString(R.string.android_web_dav_saved))
                 refreshAll()
             }
         )
@@ -847,7 +849,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                         Text("CloudRedirect", fontWeight = FontWeight.Bold)
                         Text(
                             text = if (isAuthenticated) "${activeProvider.uppercase()} • ${formatKind.uppercase()}"
-                            else "Non connesso",
+                            else stringResource(R.string.android_status_disconnected),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -867,7 +869,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                     IconButton(onClick = { showConnectionStatusDialog = true }) {
                         Icon(
                             imageVector = cloudIcon,
-                            contentDescription = "Stato Cloud",
+                            contentDescription = stringResource(R.string.android_cloud_status_desc),
                             tint = cloudColor
                         )
                     }
@@ -894,11 +896,11 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                         MainTab.Stats -> Icons.Default.BarChart
                                         MainTab.Settings -> Icons.Default.Settings
                                     },
-                                    contentDescription = tab.label
+                                    contentDescription = stringResource(tab.labelRes)
                                 )
                             }
                         },
-                        label = { Text(tab.label) }
+                        label = { Text(stringResource(tab.labelRes)) }
                     )
                 }
             }
@@ -937,7 +939,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = migrationState.message.ifBlank { "Migrazione v3 → v4…" },
+                                    text = migrationState.message.ifBlank { stringResource(R.string.android_migrating_title) },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
@@ -946,7 +948,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                     Text("${migrationState.percent}%", fontWeight = FontWeight.Bold)
                                 } else {
                                     IconButton(onClick = { MigrationRunner.clearResult() }, modifier = Modifier.size(24.dp)) {
-                                        Icon(Icons.Default.Close, contentDescription = "Chiudi", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.android_close), modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -966,7 +968,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                     ) {
                                         Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(if (migrationState.pausing) "Pausa…" else "Pausa")
+                                        Text(if (migrationState.pausing) stringResource(R.string.android_pausing) else stringResource(R.string.android_pause))
                                     }
                                 }
                             } else if (migrationState.paused && isStillV3) {
@@ -977,7 +979,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                     }) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Riprendi v4")
+                                        Text(stringResource(R.string.android_resume_v4_btn))
                                     }
                                 }
                             }
@@ -998,13 +1000,13 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                             Icon(Icons.Default.CloudSync, contentDescription = null, tint = Color(0xFFF59E0B))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (formatKind == "migration_in_progress") "Trasferimento v3 → v4 in sospeso"
-                                    else "Cloud in formato v3",
+                                    text = if (formatKind == "migration_in_progress") stringResource(R.string.android_transfer_pending_title)
+                                    else stringResource(R.string.android_cloud_v3_format_title),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Copia sicura dei salvataggi in v4 (i file v3 restano intatti).",
+                                    text = stringResource(R.string.android_safe_copy_v4_desc),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1013,7 +1015,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 val acct = v3Accounts.firstOrNull() ?: ""
                                 MigrationRunner.startMigration(ctx, activeProvider, acct) { refreshAll() }
                             }) {
-                                Text(if (formatKind == "migration_in_progress") "Riprendi v4" else "Migra a v4")
+                                Text(if (formatKind == "migration_in_progress") stringResource(R.string.android_resume_v4_btn) else stringResource(R.string.android_migrate_to_v4))
                             }
                         }
                     }
@@ -1032,7 +1034,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                         ) {
                             Text(statusMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                             IconButton(onClick = { statusMessage = "" }, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Chiudi", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.android_close), modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -1070,7 +1072,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 isBusy = true
                                 val r = client.initV4(activeProvider)
                                 setStatus(
-                                    if (r.optBoolean("success")) "Cloud v4 inizializzato!" else "Errore: ${r.optString("error")}",
+                                    if (r.optBoolean("success")) ctx.getString(R.string.android_cloud_v4_initialized) else ctx.getString(R.string.android_error_prefix, r.optString("error")),
                                     error = !r.optBoolean("success")
                                 )
                                 refreshAll()
@@ -1152,7 +1154,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 )
                                 setStatus(
                                     if (res.optBoolean("success")) "Profilo collegato! Giochi caricati: ${res.optInt("flushed_games")}"
-                                    else "Errore: ${res.optString("error")}",
+                                    else ctx.getString(R.string.android_error_prefix, res.optString("error")),
                                     error = !res.optBoolean("success")
                                 )
                                 refreshAll()
@@ -1163,8 +1165,8 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                 isBusy = true
                                 val res = client.renameProfile(prof.system, prof.profileId, newName, activeProvider)
                                 setStatus(
-                                    if (res.optBoolean("success")) "Profilo rinominato in \"$newName\""
-                                    else "Errore rinomina: ${res.optString("error")}",
+                                    if (res.optBoolean("success")) ctx.getString(R.string.android_profile_renamed, newName)
+                                    else ctx.getString(R.string.android_rename_error, res.optString("error")),
                                     error = !res.optBoolean("success")
                                 )
                                 refreshAll()
@@ -1247,18 +1249,18 @@ private fun GamesTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Permessi consigliati per sync affidabile", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.android_recommended_perms_title), fontWeight = FontWeight.Bold)
                         Text(
-                            "Consenti notifiche ed escludi CloudRedirect dal risparmio energetico così Android non blocca il sync o il login.",
+                            stringResource(R.string.android_recommended_perms_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!batteryOk) {
-                                Button(onClick = onRequestBattery) { Text("Escludi batteria") }
+                                Button(onClick = onRequestBattery) { Text(stringResource(R.string.android_exempt_battery)) }
                             }
                             if (!notifGranted) {
-                                OutlinedButton(onClick = onRequestNotif) { Text("Notifiche") }
+                                OutlinedButton(onClick = onRequestNotif) { Text(stringResource(R.string.android_notifications)) }
                             }
                         }
                     }
@@ -1280,10 +1282,10 @@ private fun GamesTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Azioni richieste", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.android_actions_required), fontWeight = FontWeight.Bold)
                             val parts = buildList {
-                                if (pendingAppsCount > 0) add("$pendingAppsCount app in attesa di approvazione")
-                                if (limboCount > 0) add("$limboCount profili emulatore nel Limbo")
+                                if (pendingAppsCount > 0) add(stringResource(R.string.android_pending_apps_count, pendingAppsCount.toString()))
+                                if (limboCount > 0) add(stringResource(R.string.android_limbo_profiles_count, limboCount.toString()))
                             }
                             Text(parts.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
                         }
@@ -1302,14 +1304,14 @@ private fun GamesTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Formato salvataggi v3 rilevato", fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24))
+                        Text(stringResource(R.string.android_v3_detected_title), fontWeight = FontWeight.Bold, color = Color(0xFFFBBF24))
                         Text(
-                            "Passa a v4 per supporto multi-sistema (Steam + Switch/Eden), storico stile Git e sync più veloce. I vecchi file v3 restano intatti.",
+                            stringResource(R.string.android_v3_banner_desc),
                             style = MaterialTheme.typography.bodySmall
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onMigrateV3) { Text("Passa a v4") }
-                            TextButton(onClick = onDismissV3Banner) { Text("Più tardi") }
+                            Button(onClick = onMigrateV3) { Text(stringResource(R.string.android_upgrade_to_v4_btn)) }
+                            TextButton(onClick = onDismissV3Banner) { Text(stringResource(R.string.android_later)) }
                         }
                     }
                 }
@@ -1324,13 +1326,13 @@ private fun GamesTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Benvenuto in CloudRedirect v4", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.android_welcome_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(
-                            "Collega Google Drive, OneDrive, Cloudflare R2 o WebDAV per sincronizzare i tuoi salvataggi Steam e Switch (Eden) con storico stile Git.",
+                            stringResource(R.string.android_welcome_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(onClick = onOpenProvider) { Text("Collega Provider Cloud") }
+                        Button(onClick = onOpenProvider) { Text(stringResource(R.string.android_connect_cloud_provider)) }
                     }
                 }
             }
@@ -1342,8 +1344,8 @@ private fun GamesTab(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Cloud pronto per v4", fontWeight = FontWeight.Bold)
-                        Button(onClick = onInitV4) { Text("Inizializza struttura v4") }
+                        Text(stringResource(R.string.android_cloud_ready_for_v4), fontWeight = FontWeight.Bold)
+                        Button(onClick = onInitV4) { Text(stringResource(R.string.android_init_v4_structure)) }
                     }
                 }
             }
@@ -1352,7 +1354,7 @@ private fun GamesTab(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Cerca gioco o ID…") },
+                    placeholder = { Text(stringResource(R.string.android_search_game_or_id)) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -1360,8 +1362,9 @@ private fun GamesTab(
                 )
             }
             item {
-                val systemChips = remember(games) {
-                    val base = linkedMapOf("all" to "Tutti")
+                val allLabel = stringResource(R.string.android_filter_all)
+                val systemChips = remember(games, allLabel) {
+                    val base = linkedMapOf("all" to allLabel)
                     val known = games.map { it.system.lowercase() }.filter { it.isNotBlank() }.distinct().sorted()
                     if (known.isEmpty()) {
                         base["steam"] = "Steam"
@@ -1399,9 +1402,9 @@ private fun GamesTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Nessun gioco sincronizzato ancora", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.android_no_games_yet_title), fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Avvia un gioco da GameNative o Eden (dopo averli approvati in Impostazioni → Sicurezza) per vederlo apparire qui.",
+                                stringResource(R.string.android_no_games_yet_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1482,9 +1485,9 @@ private fun GamesTab(
                                     text = buildString {
                                         append(game.system.uppercase())
                                         append(" • ")
-                                        if (game.isV3) append("Formato v3")
+                                        if (game.isV3) append(stringResource(R.string.android_format_v3))
                                         else {
-                                            append("CN #${game.cn} • ${game.fileCount} file")
+                                            append(stringResource(R.string.android_game_cn_files, game.cn.toString(), game.fileCount.toString()))
                                             if (game.deviceName.isNotBlank()) append(" • ${game.deviceName}")
                                         }
                                     },
@@ -1568,7 +1571,7 @@ private fun GameDetailScreen(
             msg = if (r.optBoolean("success")) {
                 "Pull completato (CN #${r.optLong("cloud_cn")}, ${r.optInt("downloaded_blobs")} scaricati, ${r.optInt("skipped_unchanged")} invariati)"
             } else {
-                "Errore pull: ${r.optString("error")}"
+                ctx.getString(R.string.android_pull_error, r.optString("error"))
             }
             loadTimeline()
             busy = false
@@ -1584,7 +1587,7 @@ private fun GameDetailScreen(
                 gameId = game.gameId,
                 localSaveDir = localManualDir,
                 source = "manual",
-                note = if (force) "Push manuale (conflitto risolto: Locale)" else "Push manuale da Android",
+                note = if (force) ctx.getString(R.string.android_push_manual_conflict) else ctx.getString(R.string.android_push_manual_android),
                 force = force,
                 provider = activeProvider
             )
@@ -1593,9 +1596,9 @@ private fun GameDetailScreen(
                 msg = "Push completato: nuovo CN #${r.optLong("new_cn")}"
                 loadTimeline()
             } else if (r.optBoolean("guardrail_triggered", false)) {
-                conflictReason = r.optString("error", "Differenza rilevata tra salvataggio locale e cloud")
+                conflictReason = r.optString("error", ctx.getString(R.string.android_diff_detected))
             } else {
-                msg = "Errore push: ${r.optString("error")}"
+                msg = ctx.getString(R.string.android_push_error, r.optString("error"))
             }
             busy = false
         }
@@ -1609,7 +1612,7 @@ private fun GameDetailScreen(
                 busy = true
                 val pullR = client.pullGame(game.system, game.profile, game.gameId, localManualDir, activeProvider)
                 if (!pullR.optBoolean("success")) {
-                    msg = "Errore export: ${pullR.optString("error")}"
+                    msg = ctx.getString(R.string.android_export_error, pullR.optString("error"))
                     busy = false
                     return@launch
                 }
@@ -1627,7 +1630,7 @@ private fun GameDetailScreen(
                     }
                     true
                 }.getOrDefault(false)
-                msg = if (ok) "Export ZIP completato!" else "Errore durante la creazione dello ZIP"
+                msg = if (ok) ctx.getString(R.string.android_export_zip_done) else ctx.getString(R.string.android_export_zip_error)
                 busy = false
             }
         }
@@ -1663,7 +1666,7 @@ private fun GameDetailScreen(
                 if (extracted > 0) {
                     performPush(force = false)
                 } else {
-                    msg = "Archivio ZIP vuoto o non valido"
+                    msg = ctx.getString(R.string.android_import_zip_empty)
                     busy = false
                 }
             }
@@ -1673,11 +1676,11 @@ private fun GameDetailScreen(
     if (conflictReason != null) {
         AlertDialog(
             onDismissRequest = { conflictReason = null },
-            title = { Text("Conflitto Locale vs Cloud") },
+            title = { Text(stringResource(R.string.android_conflict_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Il guardrail anti-corruzione ha rilevato una differenza importante prima del caricamento:",
+                        stringResource(R.string.android_conflict_desc),
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
@@ -1687,19 +1690,19 @@ private fun GameDetailScreen(
                         color = Color(0xFFF59E0B)
                     )
                     Text(
-                        "Quale versione vuoi mantenere?",
+                        stringResource(R.string.android_conflict_choose),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = { performPush(force = true) }) { Text("Usa Locale") }
+                Button(onClick = { performPush(force = true) }) { Text(stringResource(R.string.android_use_local)) }
             },
             dismissButton = {
                 OutlinedButton(onClick = {
                     conflictReason = null
                     performPull()
-                }) { Text("Usa Cloud") }
+                }) { Text(stringResource(R.string.android_use_cloud)) }
             }
         )
     }
@@ -1712,7 +1715,7 @@ private fun GameDetailScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.android_back))
                     }
                 },
                 title = {
@@ -1739,7 +1742,7 @@ private fun GameDetailScreen(
                 )
             }
             TabRow(selectedTabIndex = subTab, containerColor = MaterialTheme.colorScheme.surface) {
-                Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("Salvataggi") })
+                Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text(stringResource(R.string.android_tab_saves)) })
                 Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Achievement") })
                 Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Playtime") })
             }
@@ -1764,34 +1767,34 @@ private fun GameDetailScreen(
                                     onClick = { performPull() },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                                ) { Text("Pull", maxLines = 1, softWrap = false) }
+                                ) { Text(stringResource(R.string.android_pull), maxLines = 1, softWrap = false) }
                                 OutlinedButton(
                                     enabled = !busy,
                                     onClick = { performPush(force = false) },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                                ) { Text("Push", maxLines = 1, softWrap = false) }
+                                ) { Text(stringResource(R.string.android_push), maxLines = 1, softWrap = false) }
                                 OutlinedButton(
                                     enabled = !busy,
                                     onClick = { exportZipLauncher.launch("${game.system}_${game.gameId}_saves.zip") },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                                ) { Text("Export", maxLines = 1, softWrap = false) }
+                                ) { Text(stringResource(R.string.android_export), maxLines = 1, softWrap = false) }
                                 OutlinedButton(
                                     enabled = !busy,
                                     onClick = { importZipLauncher.launch(arrayOf("application/zip")) },
                                     modifier = Modifier.weight(1f),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                                ) { Text("Import", maxLines = 1, softWrap = false) }
+                                ) { Text(stringResource(R.string.android_import), maxLines = 1, softWrap = false) }
                             }
                         }
                     }
                     if (game.isV3) {
                         item {
-                            Text("Migra a v4 per visualizzare e ripristinare gli snapshot stile Git di questo gioco.")
+                            Text(stringResource(R.string.android_migrate_for_snapshots))
                         }
                     } else if (snapshots.isEmpty()) {
-                        item { Text("Nessuno snapshot disponibile.") }
+                        item { Text(stringResource(R.string.android_no_snapshots)) }
                     } else {
                         items(snapshots) { snap ->
                             Card(
@@ -1808,7 +1811,7 @@ private fun GameDetailScreen(
                                         Text(formatTs(snap.ts), style = MaterialTheme.typography.labelSmall)
                                     }
                                     Text(
-                                        "${snap.deviceName} (${snap.platform}) • ${snap.fileCount} file • ${snap.totalBytes / 1024} KB",
+                                        stringResource(R.string.android_snapshot_detail, snap.deviceName, snap.platform, snap.fileCount.toString(), (snap.totalBytes / 1024).toString()),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1820,17 +1823,17 @@ private fun GameDetailScreen(
                                                 client.pinSnapshot(game.system, game.profile, game.gameId, snap.cn, !snap.pinned, activeProvider)
                                                 loadTimeline()
                                             }
-                                        }) { Text(if (snap.pinned) "Rimuovi Pin" else "Pinna") }
+                                        }) { Text(if (snap.pinned) stringResource(R.string.android_unpin) else stringResource(R.string.android_pin)) }
                                         Button(onClick = {
                                             scope.launch {
                                                 busy = true
                                                 val tmpDir = File(ctx.cacheDir, "rb_${game.gameId}").apply { mkdirs() }
                                                 val r = client.rollbackGame(game.system, game.profile, game.gameId, snap.cn, tmpDir, activeProvider)
-                                                msg = if (r.optBoolean("success")) "Ripristinato CN #${snap.cn} → nuovo CN #${r.optLong("new_cn")}"
-                                                else "Errore rollback: ${r.optString("error")}"
+                                                msg = if (r.optBoolean("success")) ctx.getString(R.string.android_restored_cn, snap.cn.toString(), r.optLong("new_cn").toString())
+                                                else ctx.getString(R.string.android_rollback_error, r.optString("error"))
                                                 loadTimeline()
                                             }
-                                        }) { Text("Ripristina") }
+                                        }) { Text(stringResource(R.string.android_restore)) }
                                     }
                                 }
                             }
@@ -1842,7 +1845,7 @@ private fun GameDetailScreen(
                     if (achs.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize().padding(20.dp)) {
                             Text(
-                                "Nessun achievement registrato per questo gioco su StatsStore. Se hai giocato su PC, usa «Riscansiona» in Impostazioni → Trasferimento per importarli da v3.",
+                                stringResource(R.string.android_no_achievements_game),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1863,7 +1866,7 @@ private fun GameDetailScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Achievement sbloccati", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(stringResource(R.string.android_unlocked_achievements), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                         Text("${achs.size}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF34D399))
                                     }
                                 }
@@ -1883,7 +1886,7 @@ private fun GameDetailScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(ach.name, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                if (ach.unlockTime > 0L) "Sbloccato il ${formatTs(ach.unlockTime)}" else "Sbloccato",
+                                                if (ach.unlockTime > 0L) "Sbloccato il ${formatTs(ach.unlockTime, stringResource(R.string.android_never))}" else stringResource(R.string.android_unlocked),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -1906,24 +1909,24 @@ private fun GameDetailScreen(
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Tempo totale di gioco", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${totalMins / 60}h ${totalMins % 60}m", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.android_total_playtime), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.android_hours_minutes, (totalMins / 60).toString(), (totalMins % 60).toString()), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "PC: ${pcMins / 60}h ${pcMins % 60}m • Android: ${androidMins / 60}h ${androidMins % 60}m",
+                                    stringResource(R.string.android_platform_breakdown, (pcMins / 60).toString(), (pcMins % 60).toString(), (androidMins / 60).toString(), (androidMins % 60).toString()),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if ((appStats?.minutesTwoWeeks ?: 0L) > 0L) {
                                     val w2 = appStats!!.minutesTwoWeeks
                                     Text(
-                                        "Ultime 2 settimane: ${w2 / 60}h ${w2 % 60}m",
+                                        stringResource(R.string.android_last_two_weeks, (w2 / 60).toString(), (w2 % 60).toString()),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 if ((appStats?.lastPlayed ?: 0L) > 0L) {
                                     Text(
-                                        "Ultima partita: ${formatTs(appStats!!.lastPlayed)}",
+                                        "Ultima partita: ${formatTs(appStats!!.lastPlayed, stringResource(R.string.android_never))}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1937,7 +1940,7 @@ private fun GameDetailScreen(
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(dev, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                                    Text("${mins / 60}h ${mins % 60}m", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.android_hours_minutes, (mins / 60).toString(), (mins % 60).toString()), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1946,8 +1949,8 @@ private fun GameDetailScreen(
                         val d = ((s.endTs - s.startTs) / 60L).coerceAtLeast(1L)
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                             Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${formatTs(s.startTs)} • ${s.platform}", style = MaterialTheme.typography.bodySmall)
-                                Text("${d} min", fontWeight = FontWeight.Bold)
+                                Text("${formatTs(s.startTs, stringResource(R.string.android_never))} • ${s.platform}", style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.android_session_min, d.toString()), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1996,7 +1999,7 @@ private fun StatsTab(
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                KpiCard("Ore totali", "${totalMinutes / 60}h ${totalMinutes % 60}m", Modifier.weight(1f))
+                KpiCard(stringResource(R.string.android_total_hours), stringResource(R.string.android_hours_minutes, (totalMinutes / 60).toString(), (totalMinutes % 60).toString()), Modifier.weight(1f))
                 KpiCard("Giochi", gameCount.toString(), Modifier.weight(1f))
                 KpiCard("Achievement", totalAchievements.toString(), Modifier.weight(1f))
             }
@@ -2009,7 +2012,7 @@ private fun StatsTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Attività ultime 12 settimane", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.android_activity_last12_weeks), fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for (week in 11 downTo 0) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2034,7 +2037,7 @@ private fun StatsTab(
                         }
                     }
                     Text(
-                        "PC: ${pcMinutes / 60}h ${pcMinutes % 60}m • Android: ${androidMinutes / 60}h ${androidMinutes % 60}m • Dispositivo: $deviceName",
+                        stringResource(R.string.android_stats_device_footer, (pcMinutes / 60).toString(), (pcMinutes % 60).toString(), (androidMinutes / 60).toString(), (androidMinutes % 60).toString(), deviceName),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2097,12 +2100,12 @@ private fun SettingsTab(
         val target = renameTarget!!
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            title = { Text("Rinomina profilo") },
+            title = { Text(stringResource(R.string.android_rename_profile)) },
             text = {
                 OutlinedTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
-                    label = { Text("Nuovo nome") },
+                    label = { Text(stringResource(R.string.android_new_name)) },
                     singleLine = true
                 )
             },
@@ -2113,10 +2116,10 @@ private fun SettingsTab(
                         onRenameProfile(target, renameInput.trim())
                         renameTarget = null
                     }
-                ) { Text("Salva") }
+                ) { Text(stringResource(R.string.android_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Annulla") }
+                TextButton(onClick = { renameTarget = null }) { Text(stringResource(R.string.android_cancel)) }
             }
         )
     }
@@ -2126,11 +2129,11 @@ private fun SettingsTab(
         val sysProfs = cloudProfiles.filter { it.system.equals(sysKey, ignoreCase = true) }
         AlertDialog(
             onDismissRequest = { selectedSystemForProfiles = null },
-            title = { Text("Profili — ${SystemIconStore.displayName(sysKey)}") },
+            title = { Text(stringResource(R.string.android_profiles_title, SystemIconStore.displayName(sysKey))) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (sysProfs.isEmpty()) {
-                        Text("Nessun profilo mappato.", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.android_no_mapped_profiles), style = MaterialTheme.typography.bodySmall)
                     } else {
                         sysProfs.forEach { p ->
                             Card(
@@ -2152,7 +2155,7 @@ private fun SettingsTab(
                                         renameInput = p.displayName
                                         renameTarget = p
                                     }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Rinomina profilo")
+                                        Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.android_rename_profile))
                                     }
                                 }
                             }
@@ -2161,7 +2164,7 @@ private fun SettingsTab(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedSystemForProfiles = null }) { Text("Chiudi") }
+                TextButton(onClick = { selectedSystemForProfiles = null }) { Text(stringResource(R.string.android_close)) }
             }
         )
     }
@@ -2170,9 +2173,9 @@ private fun SettingsTab(
         val t = newProfTarget!!
         AlertDialog(
             onDismissRequest = { newProfTarget = null },
-            title = { Text("Nuovo profilo ${t.system.uppercase()}") },
+            title = { Text(stringResource(R.string.android_new_system_profile, t.system.uppercase())) },
             text = {
-                OutlinedTextField(newProfName, { newProfName = it }, label = { Text("Nome profilo") }, singleLine = true)
+                OutlinedTextField(newProfName, { newProfName = it }, label = { Text(stringResource(R.string.android_profile_name)) }, singleLine = true)
             },
             confirmButton = {
                 Button(enabled = newProfName.isNotBlank(), onClick = {
@@ -2180,31 +2183,31 @@ private fun SettingsTab(
                     onAssignLimbo(t, slug, newProfName.trim())
                     newProfName = ""
                     newProfTarget = null
-                }) { Text("Crea") }
+                }) { Text(stringResource(R.string.android_create)) }
             },
-            dismissButton = { TextButton(onClick = { newProfTarget = null }) { Text("Annulla") } }
+            dismissButton = { TextButton(onClick = { newProfTarget = null }) { Text(stringResource(R.string.android_cancel)) } }
         )
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
         // 1. Cloud & Provider (configurazione del provider attivo)
-        item { SectionHeader("Cloud & Provider") }
+        item { SectionHeader(stringResource(R.string.android_cloud_and_provider)) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "${activeProvider.uppercase()} • " + if (isAuthenticated) "Connesso ($formatKind)" else "Non connesso",
+                        "${activeProvider.uppercase()} • " + if (isAuthenticated) "Connesso ($formatKind)" else stringResource(R.string.android_status_disconnected),
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onConfigureProvider) {
                             Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Configura")
+                            Text(stringResource(R.string.android_configure))
                         }
                         if (formatKind == "v3" || formatKind == "migration_in_progress") {
                             OutlinedButton(onClick = onMigrateV3) {
-                                Text(if (formatKind == "migration_in_progress") "Riprendi v4" else "Migra v3 → v4")
+                                Text(if (formatKind == "migration_in_progress") stringResource(R.string.android_resume_v4_btn) else stringResource(R.string.android_migrate_v3_to_v4))
                             }
                         }
                     }
@@ -2213,13 +2216,13 @@ private fun SettingsTab(
         }
 
         // 2. Trasferimento (cambio provider cloud e importazione v3)
-        item { SectionHeader("Trasferimento") }
+        item { SectionHeader(stringResource(R.string.android_transfer_section)) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Cambia Provider Cloud", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.android_switch_cloud_provider), fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Passa a un altro provider (Google Drive, OneDrive, Cloudflare R2, S3 o WebDAV) oppure importa eventuali giochi v3 mancanti.",
+                        stringResource(R.string.android_switch_cloud_provider_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2231,7 +2234,7 @@ private fun SettingsTab(
                         ) {
                             Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Cambia", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.android_change), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         if (isAuthenticated) {
                             OutlinedButton(
@@ -2241,7 +2244,7 @@ private fun SettingsTab(
                             ) {
                                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Riscansiona", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                Text(stringResource(R.string.android_rescan), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -2250,7 +2253,7 @@ private fun SettingsTab(
         }
 
         // 3. Rete & Policy
-        item { SectionHeader("Rete & Policy") }
+        item { SectionHeader(stringResource(R.string.android_network_and_policy)) }
         item {
             var wifiOnlyState by remember(wifiOnlyLargeFiles) { mutableStateOf(wifiOnlyLargeFiles) }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
@@ -2260,9 +2263,9 @@ private fun SettingsTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("File grandi solo su Wi-Fi", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.android_large_files_wifi_only), fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Rimanda i caricamenti superiori a 10 MB se sei su rete mobile.",
+                            stringResource(R.string.android_large_files_wifi_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2279,33 +2282,33 @@ private fun SettingsTab(
         }
 
         // 4. Permessi di Sistema
-        item { SectionHeader("Permessi di Sistema") }
+        item { SectionHeader(stringResource(R.string.android_system_permissions)) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Esclusione risparmio energetico", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.android_battery_exemption), fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (batteryOk) "Attiva — Android non interrompe i sync" else "Consigliata per evitare interruzioni OAuth e sync",
+                                if (batteryOk) stringResource(R.string.android_battery_exemption_on) else stringResource(R.string.android_battery_exemption_off),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (!batteryOk) Button(onClick = onRequestBattery) { Text("Consenti") }
+                        if (!batteryOk) Button(onClick = onRequestBattery) { Text(stringResource(R.string.android_allow)) }
                         else Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF22C55E))
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Notifiche", fontWeight = FontWeight.SemiBold)
+                            Text(stringResource(R.string.android_notifications), fontWeight = FontWeight.SemiBold)
                             Text(
-                                if (notifGranted) "Attive — ricevi avvisi per nuove app e profili Switch" else "Necessarie per avvisi di sicurezza e Limbo",
+                                if (notifGranted) stringResource(R.string.android_notifications_on) else stringResource(R.string.android_notifications_off),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (!notifGranted) Button(onClick = onRequestNotif) { Text("Consenti") }
+                        if (!notifGranted) Button(onClick = onRequestNotif) { Text(stringResource(R.string.android_allow)) }
                         else Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF22C55E))
                     }
                 }
@@ -2313,14 +2316,14 @@ private fun SettingsTab(
         }
 
         // 3. Profili & Limbo
-        item { SectionHeader("Profili & Emulatori") }
+        item { SectionHeader(stringResource(R.string.android_profiles_and_emulators)) }
         if (limboProfiles.isNotEmpty()) {
             items(limboProfiles, key = { "${it.system}/${it.localProfileId}" }) { limbo ->
                 var assigning by remember(limbo.system, limbo.localProfileId) { mutableStateOf(false) }
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2D2310)), shape = RoundedCornerShape(16.dp)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Limbo: ${limbo.system.uppercase()} • ${limbo.localProfileId.take(12)}…", fontWeight = FontWeight.Bold)
-                        Text("Giochi: ${limbo.gameIds.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.android_limbo_header, limbo.system.uppercase(), limbo.localProfileId.take(12)), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.android_limbo_games, limbo.gameIds.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
                                 enabled = !assigning,
@@ -2336,15 +2339,15 @@ private fun SettingsTab(
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Collegamento…")
+                                    Text(stringResource(R.string.android_linking))
                                 } else {
-                                    Text("Collega a Main")
+                                    Text(stringResource(R.string.android_link_to_main))
                                 }
                             }
                             OutlinedButton(
                                 enabled = !assigning,
                                 onClick = { newProfTarget = limbo }
-                            ) { Text("Nuovo profilo…") }
+                            ) { Text(stringResource(R.string.android_new_profile_dots)) }
                         }
                     }
                 }
@@ -2354,7 +2357,7 @@ private fun SettingsTab(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                        Text("Nessun profilo mappato ancora.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.android_no_mapped_profiles_yet), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -2399,9 +2402,9 @@ private fun SettingsTab(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(SystemIconStore.displayName(sys), fontWeight = FontWeight.SemiBold)
-                            val countLabel = if (profs.size == 1) "1 profilo" else "${profs.size} profili"
+                            val countLabel = if (profs.size == 1) stringResource(R.string.android_one_profile) else stringResource(R.string.android_nprofiles, profs.size.toString())
                             Text(
-                                "$countLabel • tocca per gestire e rinominare",
+                                stringResource(R.string.android_tap_to_manage_profiles, countLabel),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2417,15 +2420,15 @@ private fun SettingsTab(
         }
 
         // 4. Sicurezza & App approvate
-        item { SectionHeader("Sicurezza & App Approvate") }
+        item { SectionHeader(stringResource(R.string.android_security_and_approved_apps)) }
         items(pendingApps) { req ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Richiesta: ${req.appLabel} (${req.packageName})", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.android_request_label, req.appLabel, req.packageName), fontWeight = FontWeight.Bold)
                     Text("Cert SHA-256: ${req.certSha256.take(20)}…", style = MaterialTheme.typography.labelSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onApproveApp(req) }) { Text("Approva") }
-                        OutlinedButton(onClick = { onRejectApp(req) }) { Text("Rifiuta") }
+                        Button(onClick = { onApproveApp(req) }) { Text(stringResource(R.string.android_approve)) }
+                        OutlinedButton(onClick = { onRejectApp(req) }) { Text(stringResource(R.string.android_reject)) }
                     }
                 }
             }
@@ -2433,10 +2436,10 @@ private fun SettingsTab(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("App Approvate (${approvedApps.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.android_approved_apps_count, approvedApps.size.toString()), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     if (approvedApps.isEmpty()) {
                         Text(
-                            "Nessuna app approvata. Tutte le chiamate esterne al bridge com.cloudredirect.bridge vengono bloccate fino alla tua approvazione.",
+                            stringResource(R.string.android_no_approved_apps),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2447,17 +2450,17 @@ private fun SettingsTab(
                                     Text(app.appLabel, fontWeight = FontWeight.SemiBold)
                                     Text("${app.packageName} • ${app.certSha256.take(12)}…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { onBlockApprovedApp(app) }) { Text("Blocca", color = Color(0xFFEF4444)) }
-                                TextButton(onClick = { onRevokeApp(app) }) { Text("Revoca") }
+                                TextButton(onClick = { onBlockApprovedApp(app) }) { Text(stringResource(R.string.android_block), color = Color(0xFFEF4444)) }
+                                TextButton(onClick = { onRevokeApp(app) }) { Text(stringResource(R.string.android_revoke)) }
                             }
                         }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Text("App Bloccate (${blockedApps.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.android_blocked_apps_count, blockedApps.size.toString()), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     if (blockedApps.isEmpty()) {
                         Text(
-                            "Nessuna app bloccata.",
+                            stringResource(R.string.android_no_blocked_apps),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -2468,8 +2471,8 @@ private fun SettingsTab(
                                     Text(app.appLabel, fontWeight = FontWeight.SemiBold)
                                     Text("${app.packageName} • ${app.certSha256.take(12)}…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { onUnblockApp(app) }) { Text("Sblocca") }
-                                TextButton(onClick = { onApproveBlockedApp(app) }) { Text("Approva", color = Color(0xFF22C55E)) }
+                                TextButton(onClick = { onUnblockApp(app) }) { Text(stringResource(R.string.android_unblock)) }
+                                TextButton(onClick = { onApproveBlockedApp(app) }) { Text(stringResource(R.string.android_approve), color = Color(0xFF22C55E)) }
                             }
                         }
                     }
@@ -2523,12 +2526,12 @@ private fun ProviderSetupDialog(
     var wdPass by remember { mutableStateOf("") }
 
     val dialogTitle = when (mode) {
-        "gdrive" -> "Impostazioni Google Drive"
-        "onedrive" -> "Impostazioni OneDrive"
-        "r2" -> "Impostazioni Cloudflare R2"
-        "s3" -> "Impostazioni S3"
-        "webdav" -> "Impostazioni WebDAV"
-        else -> "Trasferimento / Cambia Provider"
+        "gdrive" -> stringResource(R.string.android_settings_gdrive)
+        "onedrive" -> stringResource(R.string.android_settings_one_drive)
+        "r2" -> stringResource(R.string.android_settings_r2)
+        "s3" -> stringResource(R.string.android_settings_s3)
+        "webdav" -> stringResource(R.string.android_settings_web_dav)
+        else -> stringResource(R.string.android_transfer_change_provider)
     }
 
     AlertDialog(
@@ -2541,12 +2544,12 @@ private fun ProviderSetupDialog(
             ) {
                 when (mode) {
                     "menu" -> {
-                        Text("Attivo: ${currentProvider.uppercase()}", style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = { mode = "gdrive" }, modifier = Modifier.fillMaxWidth()) { Text("Google Drive (OAuth)") }
-                        Button(onClick = { onSelectOAuth("onedrive") }, modifier = Modifier.fillMaxWidth()) { Text("OneDrive (OAuth)") }
-                        OutlinedButton(onClick = { mode = "r2" }, modifier = Modifier.fillMaxWidth()) { Text("Cloudflare R2 (consigliato)") }
-                        OutlinedButton(onClick = { mode = "s3" }, modifier = Modifier.fillMaxWidth()) { Text("S3 Generico (AWS / MinIO / B2)") }
-                        OutlinedButton(onClick = { mode = "webdav" }, modifier = Modifier.fillMaxWidth()) { Text("WebDAV") }
+                        Text(stringResource(R.string.android_active_provider, currentProvider.uppercase()), style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = { mode = "gdrive" }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.android_provider_gdrive)) }
+                        Button(onClick = { onSelectOAuth("onedrive") }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.android_provider_one_drive)) }
+                        OutlinedButton(onClick = { mode = "r2" }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.android_provider_r2)) }
+                        OutlinedButton(onClick = { mode = "s3" }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.android_provider_s3)) }
+                        OutlinedButton(onClick = { mode = "webdav" }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.android_provider_web_dav)) }
                     }
                     "gdrive" -> {
                         val dialogCtx = LocalContext.current
@@ -2560,22 +2563,22 @@ private fun ProviderSetupDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    "Nota: la chiave condivisa predefinita (clasp) è sconsigliata per migrazioni v3 → v4 o trasferimenti pesanti perché soggetta ai limiti HTTP 403 di Google.",
+                                    stringResource(R.string.android_gdrive_clasp_note),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    "Come creare un Client ID gratuito (elimina i limiti 403):",
+                                    stringResource(R.string.android_gdrive_create_client_id_title),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    "1. Apri Google Cloud Console e crea un progetto\n" +
-                                        "2. Abilita «Google Drive API» nella Libreria API\n" +
-                                        "3. Schermata consenso OAuth → Esterno → aggiungi la tua email tra gli Utenti di test\n" +
-                                        "4. Credenziali → Crea credenziali → ID client OAuth → App desktop\n" +
-                                        "5. Incolla Client ID e Client Secret qui sotto",
+                                    stringResource(R.string.android_gdrive_step1) +
+                                        stringResource(R.string.android_gdrive_step2) +
+                                        stringResource(R.string.android_gdrive_step3) +
+                                        stringResource(R.string.android_gdrive_step4) +
+                                        stringResource(R.string.android_gdrive_step5),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2589,39 +2592,39 @@ private fun ProviderSetupDialog(
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Apri Google Cloud Console")
+                                    Text(stringResource(R.string.android_open_google_cloud_console))
                                 }
                             }
                         }
-                        OutlinedTextField(gdClientId, { gdClientId = it }, label = { Text("Client ID personalizzato (opzionale)") }, singleLine = true)
-                        OutlinedTextField(gdClientSecret, { gdClientSecret = it }, label = { Text("Client Secret personalizzato (opzionale)") }, singleLine = true)
+                        OutlinedTextField(gdClientId, { gdClientId = it }, label = { Text(stringResource(R.string.android_custom_client_id_opt)) }, singleLine = true)
+                        OutlinedTextField(gdClientSecret, { gdClientSecret = it }, label = { Text(stringResource(R.string.android_custom_client_secret_opt)) }, singleLine = true)
                     }
                     "onedrive" -> {
                         Text(
-                            "Riautentica il tuo account Microsoft OneDrive tramite OAuth.",
+                            stringResource(R.string.android_one_drive_reauth_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     "r2" -> {
-                        OutlinedTextField(r2Account, { r2Account = it }, label = { Text("Account ID (32 hex)") }, singleLine = true)
-                        OutlinedTextField(r2Key, { r2Key = it }, label = { Text("Access Key ID") }, singleLine = true)
-                        OutlinedTextField(r2Secret, { r2Secret = it }, label = { Text("Secret Access Key") }, singleLine = true)
-                        OutlinedTextField(r2Bucket, { r2Bucket = it }, label = { Text("Bucket") }, singleLine = true)
-                        OutlinedTextField(r2Endpoint, { r2Endpoint = it }, label = { Text("Endpoint custom (opzionale)") }, singleLine = true)
+                        OutlinedTextField(r2Account, { r2Account = it }, label = { Text(stringResource(R.string.android_r2_account_id)) }, singleLine = true)
+                        OutlinedTextField(r2Key, { r2Key = it }, label = { Text(stringResource(R.string.android_access_key_id)) }, singleLine = true)
+                        OutlinedTextField(r2Secret, { r2Secret = it }, label = { Text(stringResource(R.string.android_secret_access_key)) }, singleLine = true)
+                        OutlinedTextField(r2Bucket, { r2Bucket = it }, label = { Text(stringResource(R.string.android_bucket)) }, singleLine = true)
+                        OutlinedTextField(r2Endpoint, { r2Endpoint = it }, label = { Text(stringResource(R.string.android_custom_endpoint_opt)) }, singleLine = true)
                     }
                     "s3" -> {
-                        OutlinedTextField(s3Endpoint, { s3Endpoint = it }, label = { Text("Endpoint (es. https://s3.eu-central-1.amazonaws.com)") }, singleLine = true)
-                        OutlinedTextField(s3Region, { s3Region = it }, label = { Text("Region (es. us-east-1)") }, singleLine = true)
-                        OutlinedTextField(s3Bucket, { s3Bucket = it }, label = { Text("Bucket") }, singleLine = true)
-                        OutlinedTextField(s3Key, { s3Key = it }, label = { Text("Access Key ID") }, singleLine = true)
-                        OutlinedTextField(s3Secret, { s3Secret = it }, label = { Text("Secret Access Key") }, singleLine = true)
-                        OutlinedTextField(s3Prefix, { s3Prefix = it }, label = { Text("Key Prefix (opzionale)") }, singleLine = true)
+                        OutlinedTextField(s3Endpoint, { s3Endpoint = it }, label = { Text(stringResource(R.string.android_s3_endpoint_hint)) }, singleLine = true)
+                        OutlinedTextField(s3Region, { s3Region = it }, label = { Text(stringResource(R.string.android_s3_region_hint)) }, singleLine = true)
+                        OutlinedTextField(s3Bucket, { s3Bucket = it }, label = { Text(stringResource(R.string.android_bucket)) }, singleLine = true)
+                        OutlinedTextField(s3Key, { s3Key = it }, label = { Text(stringResource(R.string.android_access_key_id)) }, singleLine = true)
+                        OutlinedTextField(s3Secret, { s3Secret = it }, label = { Text(stringResource(R.string.android_secret_access_key)) }, singleLine = true)
+                        OutlinedTextField(s3Prefix, { s3Prefix = it }, label = { Text(stringResource(R.string.android_key_prefix_opt)) }, singleLine = true)
                     }
                     "webdav" -> {
-                        OutlinedTextField(wdUrl, { wdUrl = it }, label = { Text("URL WebDAV") }, singleLine = true)
-                        OutlinedTextField(wdUser, { wdUser = it }, label = { Text("Username") }, singleLine = true)
-                        OutlinedTextField(wdPass, { wdPass = it }, label = { Text("Password") }, singleLine = true)
+                        OutlinedTextField(wdUrl, { wdUrl = it }, label = { Text(stringResource(R.string.android_web_dav_url)) }, singleLine = true)
+                        OutlinedTextField(wdUser, { wdUser = it }, label = { Text(stringResource(R.string.android_username)) }, singleLine = true)
+                        OutlinedTextField(wdPass, { wdPass = it }, label = { Text(stringResource(R.string.android_password)) }, singleLine = true)
                     }
                 }
             }
@@ -2630,31 +2633,31 @@ private fun ProviderSetupDialog(
             when (mode) {
                 "gdrive" -> Button(
                     onClick = { onSelectGDrive(gdClientId, gdClientSecret) }
-                ) { Text("Accedi con Google") }
+                ) { Text(stringResource(R.string.android_sign_in_google)) }
                 "onedrive" -> Button(
                     onClick = { onSelectOAuth("onedrive") }
-                ) { Text("Accedi con OneDrive") }
+                ) { Text(stringResource(R.string.android_sign_in_one_drive)) }
                 "r2" -> Button(
                     enabled = r2Key.isNotBlank() && r2Secret.isNotBlank() && r2Bucket.isNotBlank(),
                     onClick = { onSaveR2(r2Account, r2Key, r2Secret, r2Bucket, r2Endpoint) }
-                ) { Text("Salva R2") }
+                ) { Text(stringResource(R.string.android_save_r2)) }
                 "s3" -> Button(
                     enabled = s3Key.isNotBlank() && s3Secret.isNotBlank() && s3Bucket.isNotBlank(),
                     onClick = { onSaveS3(s3Endpoint, s3Region, s3Bucket, s3Key, s3Secret, s3Prefix) }
-                ) { Text("Salva S3") }
+                ) { Text(stringResource(R.string.android_save_s3)) }
                 "webdav" -> Button(
                     enabled = wdUrl.isNotBlank(),
                     onClick = { onSaveWebDav(wdUrl, wdUser, wdPass) }
-                ) { Text("Salva WebDAV") }
-                else -> TextButton(onClick = onDismiss) { Text("Chiudi") }
+                ) { Text(stringResource(R.string.android_save_web_dav)) }
+                else -> TextButton(onClick = onDismiss) { Text(stringResource(R.string.android_close)) }
             }
         },
         dismissButton = {
             if (mode != "menu") {
                 if (lockedToSingleProvider) {
-                    TextButton(onClick = onDismiss) { Text("Annulla") }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.android_cancel)) }
                 } else {
-                    TextButton(onClick = { mode = "menu" }) { Text("Indietro") }
+                    TextButton(onClick = { mode = "menu" }) { Text(stringResource(R.string.android_back)) }
                 }
             }
         }

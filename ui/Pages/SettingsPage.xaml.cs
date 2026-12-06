@@ -17,6 +17,8 @@ public partial class SettingsPage : Page
 
     private bool _languageLoading;
     private bool _syncLoading;
+    private bool _dllBusy;
+    private string? _steamPath;
     /// <summary>
     /// Index of the last LanguageOptions entry that was successfully
     /// persisted to settings.json. Used to roll back the combo if a
@@ -41,6 +43,8 @@ public partial class SettingsPage : Page
         {
             LoadAbout();
             try { await LoadSettingsAsync(); }
+            catch { }
+            try { await RefreshDllStatusAsync(); }
             catch { }
         };
     }
@@ -378,6 +382,147 @@ public partial class SettingsPage : Page
         catch (Exception ex)
         {
             await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), S.Format("Settings_FailedReset", ex.Message));
+        }
+    }
+
+    private async Task RefreshDllStatusAsync()
+    {
+        var data = await Task.Run(() =>
+        {
+            var steamPath = SteamDetector.FindSteamPath();
+            if (steamPath == null) return (SteamPath: (string?)null, Installed: false, Current: (bool?)null, Version: (Version?)null);
+            var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
+            bool installed = File.Exists(dllPath);
+            bool? current = installed ? EmbeddedDll.IsDeployedCurrent(dllPath) : null;
+            Version? ver = installed ? EmbeddedDll.GetDeployedVersion(dllPath) : null;
+            return (SteamPath: (string?)steamPath, Installed: installed, Current: current, Version: ver);
+        });
+
+        _steamPath = data.SteamPath;
+        SteamPathText.Text = data.SteamPath ?? S.Get("Dashboard_NotFound");
+
+        if (data.SteamPath == null)
+        {
+            DllStatusText.Text = S.Get("Dashboard_NotFound");
+            InstallReinstallDllButton.Content = S.Get("Settings_InstallDll");
+            InstallReinstallDllButton.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
+            InstallReinstallDllButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+            InstallReinstallDllButton.IsEnabled = false;
+            UninstallDllButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        InstallReinstallDllButton.IsEnabled = !_dllBusy;
+
+        if (data.Installed)
+        {
+            var verStr = data.Version != null ? $" (v{data.Version})" : "";
+            DllStatusText.Text = data.Current == false
+                ? $"{S.Get("Dashboard_DllInstalledUpdateAvailable")}{verStr}"
+                : $"{S.Get("Dashboard_DllInstalled")}{verStr}";
+            InstallReinstallDllButton.Content = S.Get("Settings_ReinstallDll");
+            InstallReinstallDllButton.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.ArrowSync24);
+            InstallReinstallDllButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
+            UninstallDllButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DllStatusText.Text = S.Get("Setup_NotInstalled");
+            InstallReinstallDllButton.Content = S.Get("Settings_InstallDll");
+            InstallReinstallDllButton.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.ArrowDownload24);
+            InstallReinstallDllButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+            UninstallDllButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void BrowseSteamDir_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = S.Get("Setup_BrowseSteamFolderTitle")
+        };
+
+        if (_steamPath != null && Directory.Exists(_steamPath))
+            dlg.InitialDirectory = _steamPath;
+
+        if (dlg.ShowDialog() != true) return;
+
+        var selected = dlg.FolderName;
+        if (!File.Exists(Path.Combine(selected, "steam.exe")))
+        {
+            await Services.Dialog.ShowWarningAsync(
+                S.Get("Setup_InvalidSteamFolder"),
+                S.Get("Setup_InvalidSteamFolderMessage"));
+            return;
+        }
+
+        SteamDetector.SetSteamPath(selected);
+        _steamPath = selected;
+        await RefreshDllStatusAsync();
+    }
+
+    private async void InstallReinstallDll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dllBusy || _steamPath == null) return;
+
+        _dllBusy = true;
+        InstallReinstallDllButton.IsEnabled = false;
+        UninstallDllButton.IsEnabled = false;
+        DllStatusText.Text = S.Get("Dashboard_Updating");
+
+        try
+        {
+            var res = await DllInstallerService.InstallOrReinstallAsync(_steamPath);
+            if (!res.Success)
+            {
+                await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), res.Message);
+            }
+            else if (res.SteamWasRunning)
+            {
+                var restart = await Services.Dialog.ConfirmAsync(
+                    S.Get("Dashboard_DllUpdatedTitle"),
+                    S.Get("Dashboard_DllUpdatedRestartPrompt"));
+                if (restart)
+                    DllInstallerService.LaunchSteam(_steamPath);
+            }
+            else
+            {
+                await Services.Dialog.ShowInfoAsync("CloudRedirect DLL", res.Message);
+            }
+        }
+        finally
+        {
+            _dllBusy = false;
+            UninstallDllButton.IsEnabled = true;
+            await RefreshDllStatusAsync();
+        }
+    }
+
+    private async void UninstallDll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dllBusy || _steamPath == null) return;
+
+        var confirm = await Services.Dialog.ConfirmDangerAsync(
+            S.Get("Setup_UninstallDllTitle"),
+            S.Get("Setup_ConfirmUninstall"));
+        if (!confirm) return;
+
+        _dllBusy = true;
+        InstallReinstallDllButton.IsEnabled = false;
+        UninstallDllButton.IsEnabled = false;
+        DllStatusText.Text = "Removing cloud_redirect.dll...";
+
+        try
+        {
+            var res = await DllInstallerService.UninstallAsync(_steamPath);
+            if (!res.Success)
+                await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), res.Message);
+        }
+        finally
+        {
+            _dllBusy = false;
+            UninstallDllButton.IsEnabled = true;
+            await RefreshDllStatusAsync();
         }
     }
 

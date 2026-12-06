@@ -1,6 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using CloudRedirect.Resources;
 
 namespace CloudRedirect.Services;
@@ -13,6 +17,15 @@ internal static class EmbeddedDll
 {
     private const string ResourceName = "cloud_redirect.dll";
     private static string? _cachedEmbeddedHash;
+    private static Version? _cachedEmbeddedVersion;
+    private static bool _embeddedVersionChecked;
+
+    private static readonly Regex WinRevRegex = new(
+        @"\+win\.(\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static string SkipMarkerPath =>
+        Path.Combine(SteamDetector.GetConfigDir(), "dll_update_skip.json");
 
     /// <summary>
     /// Returns true if the embedded DLL resource exists in this assembly.
@@ -42,7 +55,76 @@ internal static class EmbeddedDll
     }
 
     /// <summary>
-    /// Checks whether the deployed DLL matches the embedded version.
+    /// Returns the expected 4-part version (Major.Minor.Patch.WindowsRevision)
+    /// of the bundled DLL, derived from Version.props via assembly metadata.
+    /// </summary>
+    public static Version? GetEmbeddedVersion()
+    {
+        if (_embeddedVersionChecked)
+            return _cachedEmbeddedVersion;
+
+        _embeddedVersionChecked = true;
+        var asm = typeof(EmbeddedDll).Assembly;
+        var v = asm.GetName().Version;
+        if (v == null) return null;
+
+        int winRev = 0;
+        var infoVer = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrEmpty(infoVer))
+        {
+            var m = WinRevRegex.Match(infoVer);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out var parsed))
+                winRev = parsed;
+        }
+
+        _cachedEmbeddedVersion = new Version(v.Major, v.Minor, Math.Max(0, v.Build), winRev);
+        return _cachedEmbeddedVersion;
+    }
+
+    /// <summary>
+    /// Reads the Win32 FileVersion resource from a deployed cloud_redirect.dll,
+    /// or returns null for legacy DLLs built without a VERSIONINFO resource.
+    /// </summary>
+    public static Version? GetDeployedVersion(string deployedPath)
+    {
+        try
+        {
+            if (!File.Exists(deployedPath)) return null;
+            var fvi = FileVersionInfo.GetVersionInfo(deployedPath);
+            if (fvi.FileMajorPart == 0 && fvi.FileMinorPart == 0 &&
+                fvi.FileBuildPart == 0 && fvi.FilePrivatePart == 0)
+            {
+                return null;
+            }
+            return new Version(fvi.FileMajorPart, fvi.FileMinorPart, fvi.FileBuildPart, fvi.FilePrivatePart);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Computes the SHA-256 hash of a deployed DLL file, or null if unreadable.
+    /// </summary>
+    public static string? GetDeployedHash(string deployedPath)
+    {
+        try
+        {
+            if (!File.Exists(deployedPath)) return null;
+            using var fs = new FileStream(deployedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return ComputeSha256(fs);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Checks whether the deployed DLL is up to date relative to the embedded version.
+    /// Compares SHA-256 first (fast path); if hashes differ, compares Win32 FileVersion
+    /// so identical-version rebuilds or newer deployed DLLs do not spuriously prompt.
     /// Returns null if the file doesn't exist, true if up to date, false if outdated.
     /// </summary>
     public static bool? IsDeployedCurrent(string deployedPath)
@@ -54,27 +136,72 @@ internal static class EmbeddedDll
         if (embeddedHash == null)
             return null; // no embedded DLL to compare against
 
+        var deployedHash = GetDeployedHash(deployedPath);
+        if (deployedHash == null)
+            return null; // can't read, treat as unknown
+
+        if (string.Equals(embeddedHash, deployedHash, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var deployedVer = GetDeployedVersion(deployedPath);
+        var embeddedVer = GetEmbeddedVersion();
+        if (deployedVer != null && embeddedVer != null)
+            return deployedVer >= embeddedVer;
+
+        return false;
+    }
+
+    /// <summary>
+    /// True if the user previously clicked Skip for this exact (deployedHash, embeddedHash) pair.
+    /// Automatically expires when either the app or the deployed DLL changes.
+    /// </summary>
+    public static bool IsUpdateSkipped(string deployedPath)
+    {
         try
         {
-            using var fs = new FileStream(deployedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            var deployedHash = ComputeSha256(fs);
-            return string.Equals(embeddedHash, deployedHash, StringComparison.OrdinalIgnoreCase);
+            if (!File.Exists(SkipMarkerPath)) return false;
+            var embeddedHash = GetEmbeddedHash();
+            var deployedHash = GetDeployedHash(deployedPath);
+            if (embeddedHash == null || deployedHash == null) return false;
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(SkipMarkerPath));
+            var root = doc.RootElement;
+            var savedEmbedded = root.TryGetProperty("embedded_hash", out var ep) ? ep.GetString() : null;
+            var savedDeployed = root.TryGetProperty("deployed_hash", out var dp) ? dp.GetString() : null;
+
+            return string.Equals(savedEmbedded, embeddedHash, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(savedDeployed, deployedHash, StringComparison.OrdinalIgnoreCase);
         }
-        catch (IOException)
+        catch
         {
-            return null; // can't read, treat as unknown
+            return false;
         }
     }
 
     /// <summary>
+    /// Persists a skip marker for the current (deployedHash, embeddedHash) pair.
+    /// </summary>
+    public static void SkipCurrentUpdate(string deployedPath)
+    {
+        try
+        {
+            var embeddedHash = GetEmbeddedHash();
+            var deployedHash = GetDeployedHash(deployedPath);
+            if (embeddedHash == null || deployedHash == null) return;
+
+            Directory.CreateDirectory(SteamDetector.GetConfigDir());
+            var json = JsonSerializer.Serialize(new
+            {
+                embedded_hash = embeddedHash,
+                deployed_hash = deployedHash
+            });
+            FileUtils.AtomicWriteAllText(SkipMarkerPath, json);
+        }
+        catch { }
+    }
+
+    /// <summary>
     /// Atomically deploys the embedded cloud_redirect.dll to the given destination path.
-    /// Routes through FileUtils.AtomicWriteAllBytes so the bytes are forced
-    /// out of the OS page cache (FlushFileBuffers) before the .tmp is
-    /// renamed over destPath -- without that, a power loss between the
-    /// write and the OS lazy-flush leaves the published file pointing at
-    /// an inode whose data blocks were never written, even though NTFS
-    /// journaled the rename. The DLL is ~900 KB so reading it into a
-    /// byte[] up front is trivial.
     /// </summary>
     /// <returns>null on success, or an error message string on failure.</returns>
     public static string? DeployTo(string destPath)
@@ -94,6 +221,7 @@ internal static class EmbeddedDll
         try
         {
             FileUtils.AtomicWriteAllBytes(destPath, payload);
+            try { if (File.Exists(SkipMarkerPath)) File.Delete(SkipMarkerPath); } catch { }
             return null;
         }
         catch (IOException ex) when (ex.Message.Contains("used by another process", StringComparison.OrdinalIgnoreCase)

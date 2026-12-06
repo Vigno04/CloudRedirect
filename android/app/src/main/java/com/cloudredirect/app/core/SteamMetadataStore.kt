@@ -7,8 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +23,8 @@ data class SteamGameMeta(
 /**
  * Local disk + memory cache for Steam game titles and header cover images.
  * Instant offline load once cached; fetches missing entries lazily in the background.
+ * Uses Steam's IStoreBrowseService/GetItems/v1 (same as Windows/Linux) so newer games
+ * with hashed CDN paths (e.g. `.../apps/{id}/{hash}/header.jpg`) load reliably.
  */
 object SteamMetadataStore {
 
@@ -32,6 +36,7 @@ object SteamMetadataStore {
     }
 
     private val titleCache = ConcurrentHashMap<String, String>()
+    private val headerUrlCache = ConcurrentHashMap<String, String>()
     private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
     @Volatile
     private var loadedFromDisk = false
@@ -91,16 +96,29 @@ object SteamMetadataStore {
     suspend fun fetchIfMissing(ctx: Context, appId: String): SteamGameMeta = withContext(Dispatchers.IO) {
         ensureLoaded(ctx)
         var title = titleCache[appId]
-        if (title.isNullOrBlank()) {
-            title = fetchSteamTitle(appId)
-            if (!title.isNullOrBlank()) {
-                titleCache[appId] = title
-                persistTitles(ctx)
+        val cf = coverFile(ctx, appId)
+        val needsCover = !cf.isFile || cf.length() < 512L
+        var headerUrl = headerUrlCache[appId]
+
+        // Fetch from Steam Store API if title is missing OR cover is missing and we don't have the hashed header URL yet
+        if (title.isNullOrBlank() || (needsCover && headerUrl.isNullOrBlank())) {
+            val fetched = fetchFromStoreBrowse(appId) ?: fetchFromAppDetails(appId)
+            if (fetched != null) {
+                if (title.isNullOrBlank() && fetched.first.isNotBlank()) {
+                    title = fetched.first
+                    titleCache[appId] = title
+                    persistTitles(ctx)
+                }
+                val resolvedUrl = fetched.second
+                if (!resolvedUrl.isNullOrBlank()) {
+                    headerUrl = resolvedUrl
+                    headerUrlCache[appId] = resolvedUrl
+                }
             }
         }
-        val cf = coverFile(ctx, appId)
-        if (!cf.isFile || cf.length() < 512L) {
-            downloadSteamCover(appId, cf)
+
+        if (needsCover) {
+            downloadSteamCover(appId, headerUrl, cf)
         }
         if (cf.isFile && cf.length() >= 512L && !bitmapCache.containsKey(appId)) {
             runCatching { BitmapFactory.decodeFile(cf.absolutePath) }
@@ -114,26 +132,72 @@ object SteamMetadataStore {
         )
     }
 
-    private fun fetchSteamTitle(appId: String): String? {
+    /**
+     * Queries Steam's IStoreBrowseService/GetItems/v1 (same endpoint as Windows/Linux)
+     * to get both the game name and the exact hashed header image path.
+     */
+    private fun fetchFromStoreBrowse(appId: String): Pair<String, String?>? {
+        val numericId = appId.toLongOrNull() ?: return null
+        return runCatching {
+            val reqObj = JSONObject().apply {
+                put("ids", JSONArray().put(JSONObject().put("appid", numericId)))
+                put("context", JSONObject().apply {
+                    put("language", "english")
+                    put("country_code", "US")
+                })
+                put("data_request", JSONObject().apply {
+                    put("include_basic_info", true)
+                    put("include_assets", true)
+                })
+            }
+            val encoded = URLEncoder.encode(reqObj.toString(), "UTF-8")
+            val url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json=$encoded"
+            val req = Request.Builder().url(url).header("User-Agent", "CloudRedirect/4.0").build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val body = res.body?.string().orEmpty()
+                val items = JSONObject(body)
+                    .optJSONObject("response")
+                    ?.optJSONArray("store_items") ?: return@use null
+                if (items.length() == 0) return@use null
+                val item = items.getJSONObject(0)
+                val name = item.optString("name").orEmpty()
+                val assets = item.optJSONObject("assets")
+                val header = assets?.optString("header").orEmpty()
+                val headerUrl = if (header.isNotBlank()) {
+                    "https://shared.steamstatic.com/store_item_assets/steam/apps/$appId/$header"
+                } else null
+                if (name.isBlank() && headerUrl == null) null else Pair(name, headerUrl)
+            }
+        }.getOrNull()
+    }
+
+    /** Fallback to store.steampowered.com/api/appdetails (also returns hashed `header_image`). */
+    private fun fetchFromAppDetails(appId: String): Pair<String, String?>? {
         val url = "https://store.steampowered.com/api/appdetails?appids=$appId&filters=basic"
         return runCatching {
             val req = Request.Builder().url(url).header("User-Agent", "CloudRedirect/4.0").build()
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
                 val body = res.body?.string().orEmpty()
-                val root = JSONObject(body)
-                val appObj = root.optJSONObject(appId) ?: return@use null
+                val appObj = JSONObject(body).optJSONObject(appId) ?: return@use null
                 if (!appObj.optBoolean("success", false)) return@use null
-                appObj.optJSONObject("data")?.optString("name")?.takeIf { it.isNotBlank() }
+                val data = appObj.optJSONObject("data") ?: return@use null
+                val name = data.optString("name").orEmpty()
+                val headerUrl = data.optString("header_image").takeIf { it.startsWith("https://") }
+                if (name.isBlank() && headerUrl == null) null else Pair(name, headerUrl)
             }
         }.getOrNull()
     }
 
-    private fun downloadSteamCover(appId: String, dest: File): Boolean {
-        val urls = listOf(
-            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg",
-            "https://cdn.cloudflare.steamstatic.com/steam/apps/$appId/header.jpg"
-        )
+    private fun downloadSteamCover(appId: String, resolvedHeaderUrl: String?, dest: File): Boolean {
+        val urls = buildList {
+            if (!resolvedHeaderUrl.isNullOrBlank()) add(resolvedHeaderUrl)
+            add("https://shared.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg")
+            add("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/$appId/header.jpg")
+            add("https://cdn.cloudflare.steamstatic.com/steam/apps/$appId/header.jpg")
+        }.distinct()
+
         for (url in urls) {
             val ok = runCatching {
                 val req = Request.Builder().url(url).header("User-Agent", "CloudRedirect/4.0").build()

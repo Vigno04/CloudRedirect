@@ -24,12 +24,6 @@ public partial class DashboardPage : Page
         {
             try { await LoadStatusAsync(); }
             catch { }
-
-            // Give the app-level update check time to finish, then hide the
-            // DLL banner if a full app update is available (avoids two banners).
-            await Task.Delay(3000);
-            if (Window.GetWindow(this) is MainWindow mw && mw.AppUpdateAvailable)
-                UpdateBanner.Visibility = Visibility.Collapsed;
         };
     }
 
@@ -41,6 +35,7 @@ public partial class DashboardPage : Page
             var steamPath = Services.SteamDetector.FindSteamPath();
             bool dllExists = false;
             bool? dllCurrent = null;
+            bool dllSkipped = false;
             Services.CloudConfig config = null;
             int appCount = 0;
             Services.TokenStatus tokenStatus = null;
@@ -50,7 +45,11 @@ public partial class DashboardPage : Page
                 var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
                 dllExists = File.Exists(dllPath);
                 if (dllExists)
+                {
                     dllCurrent = Services.EmbeddedDll.IsDeployedCurrent(dllPath);
+                    if (dllCurrent == false)
+                        dllSkipped = Services.EmbeddedDll.IsUpdateSkipped(dllPath);
+                }
                 config = Services.SteamDetector.ReadConfig();
 
                 var storagePath = Path.Combine(steamPath, "cloud_redirect", "storage");
@@ -66,7 +65,7 @@ public partial class DashboardPage : Page
                     tokenStatus = Services.OAuthService.CheckTokenStatus(config.TokenPath);
             }
 
-            return (steamPath, dllExists, dllCurrent, config, appCount, tokenStatus);
+            return (steamPath, dllExists, dllCurrent, dllSkipped, config, appCount, tokenStatus);
         });
 
         _steamPath = data.steamPath;
@@ -85,7 +84,21 @@ public partial class DashboardPage : Page
             {
                 DllStatus.Text = S.Get("Dashboard_DllInstalledUpdateAvailable");
                 DllIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ArrowSync24;
-                UpdateBanner.Visibility = Visibility.Visible;
+                if (!data.dllSkipped)
+                {
+                    // Wait briefly for MainWindow's app-level update check so we never
+                    // flash the DLL banner when a full app update banner is about to appear.
+                    if (Window.GetWindow(this) is MainWindow mw)
+                    {
+                        await Task.WhenAny(mw.AppUpdateCheckTask, Task.Delay(1500));
+                        if (!mw.AppUpdateAvailable)
+                            UpdateBanner.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        UpdateBanner.Visibility = Visibility.Visible;
+                    }
+                }
             }
             else
             {
@@ -283,6 +296,16 @@ public partial class DashboardPage : Page
         {
             button.Content = originalContent;
             button.IsEnabled = true;
+        }
+    }
+
+    private void SkipDllUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateBanner.Visibility = Visibility.Collapsed;
+        if (_steamPath != null)
+        {
+            var dllPath = Path.Combine(_steamPath, "cloud_redirect.dll");
+            Services.EmbeddedDll.SkipCurrentUpdate(dllPath);
         }
     }
 

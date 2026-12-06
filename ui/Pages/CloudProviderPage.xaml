@@ -253,44 +253,41 @@
                            Visibility="Collapsed" />
             </StackPanel>
 
-            <!-- Google Drive Custom OAuth Client ID / Secret + Tutorial (visible only when gdrive is selected) -->
-            <ui:Card x:Name="GDriveCustomOAuthPanel" Visibility="Collapsed" Margin="0,0,0,24" Padding="14">
-                <StackPanel>
-                    <TextBlock Text="{res:Loc CloudProvider_GDriveCustomTitle}"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               Margin="0,0,0,6" />
-                    <TextBlock Text="{res:Loc CloudProvider_GDriveCustomWarning}"
-                               Foreground="#F59E0B"
-                               TextWrapping="Wrap"
-                               Margin="0,0,0,10" />
-                    <TextBlock Text="{res:Loc CloudProvider_GDriveCustomTutorial}"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap"
-                               FontSize="12"
-                               Margin="0,0,0,10" />
-                    <ui:Button x:Name="OpenGoogleConsoleButton"
-                               Content="{res:Loc CloudProvider_GDriveOpenConsole}"
-                               Icon="{ui:SymbolIcon Open24}"
-                               Click="OpenGoogleConsole_Click"
-                               Margin="0,0,0,12" />
-                    <TextBlock Text="{res:Loc CloudProvider_GDriveClientIdLabel}"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               Margin="0,0,0,4" />
-                    <ui:TextBox x:Name="GDriveClientIdBox"
-                                PlaceholderText="xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
-                                Margin="0,0,0,10" />
-                    <TextBlock Text="{res:Loc CloudProvider_GDriveClientSecretLabel}"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               Margin="0,0,0,4" />
-                    <ui:TextBox x:Name="GDriveClientSecretBox"
-                                PlaceholderText="GOCSPX-..."
-                                Margin="0,0,0,10" />
-                    <ui:Button x:Name="SaveGDriveOAuthButton"
-                               Content="{res:Loc CloudProvider_GDriveSaveOAuth}"
-                               Icon="{ui:SymbolIcon Save24}"
-                               Click="SaveGDriveOAuth_Click" />
-                </StackPanel>
+            <!-- Google Drive Personal OAuth Key compact card (opens popup dialog, visible only when gdrive is selected) -->
+            <ui:Card x:Name="GDriveCustomOAuthPanel" Visibility="Collapsed" Margin="0,0,0,24" Padding="14,12">
+                <DockPanel>
+                    <ui:Button x:Name="ConfigureGDriveOAuthButton"
+                               DockPanel.Dock="Right"
+                               Content="Configure..."
+                               Icon="{ui:SymbolIcon Key20}"
+                               Appearance="Secondary"
+                               VerticalAlignment="Center"
+                               Click="ConfigureGDriveOAuth_Click" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                            <TextBlock x:Name="GDriveOAuthStatusTitle"
+                                       Text="Default Shared Key (clasp)"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       VerticalAlignment="Center" />
+                            <Border x:Name="GDriveOAuthBadge"
+                                    CornerRadius="4"
+                                    BorderThickness="1"
+                                    Padding="6,1"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="GDriveOAuthBadgeText"
+                                           FontSize="10.5"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock x:Name="GDriveOAuthStatusDetail"
+                                   Text=""
+                                   TextWrapping="Wrap"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </DockPanel>
             </ui:Card>
 
             <Border x:Name="LogBorder"

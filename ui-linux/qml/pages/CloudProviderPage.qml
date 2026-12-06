@@ -19,6 +19,9 @@ Page {
 
     // True while a credential save + connection test is in flight (disables Save).
     property bool saving: false
+    property bool gdriveVerifying: false
+    property bool gdriveVerifyError: false
+    property bool gdriveVerifyNetworkErr: false
     
     // Track auth state locally so bindings update when settingsChanged fires
     property bool gdriveAuth: backend ? backend.isProviderAuthenticated("gdrive") : false
@@ -142,6 +145,18 @@ Page {
                 else if (provider === "r2") loadR2Form()
             } else {
                 statusText.text = "Error: " + error
+            }
+        }
+        function onGdriveOAuthVerified(ok, changed, networkError, message) {
+            gdriveVerifying = false
+            gdriveVerifyError = !ok
+            gdriveVerifyNetworkErr = networkError
+            gdriveVerifyStatus.text = message
+            if (ok) {
+                gdriveOAuthDialog.close()
+                if (changed) {
+                    reloginPromptDialog.open()
+                }
             }
         }
     }
@@ -521,52 +536,61 @@ Page {
                 Layout.rightMargin: 20
                 padding: 12
 
-                ColumnLayout {
+                RowLayout {
                     anchors.fill: parent
-                    spacing: 6
+                    spacing: 12
 
-                    Label {
-                        text: "Google Drive — Personal OAuth Key (Recommended)"
-                        font.bold: true
+                    ColumnLayout {
                         Layout.fillWidth: true
-                    }
+                        spacing: 3
 
-                    Label {
-                        text: "Warning: using the default shared key (clasp) is not advised, especially for v3 → v4 migrations or heavy transfers, as it hits Google HTTP 403 rate limits."
-                        color: "#f59e0b"
-                        wrapMode: Text.WordWrap
-                        font.pixelSize: 12
-                        Layout.fillWidth: true
-                    }
+                        RowLayout {
+                            spacing: 8
+                            Label {
+                                property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
+                                text: hasCustom ? "Personal OAuth Key" : "Default Shared Key (clasp)"
+                                font.bold: true
+                            }
+                            Label {
+                                property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
+                                text: hasCustom ? "Active" : "Rate-Limited"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: hasCustom ? "#8CD15E" : "#f59e0b"
+                            }
+                        }
 
-                    Label {
-                        text: "How to create a free personal Client ID (removes 403 limits):\n" +
-                              "1. Open Google Cloud Console → Create project (e.g. CloudRedirect)\n" +
-                              "2. APIs & Services → Library → enable Google Drive API\n" +
-                              "3. OAuth consent screen → External → add your email under Test users\n" +
-                              "4. Credentials → Create credentials → OAuth client ID → Desktop app\n" +
-                              "5. Paste Client ID and Client Secret below, then click Sign in with Google"
-                        wrapMode: Text.WordWrap
-                        opacity: 0.8
-                        font.pixelSize: 11
-                        Layout.fillWidth: true
+                        Label {
+                            property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
+                            text: {
+                                if (hasCustom) {
+                                    var cid = backend.gdriveClientId
+                                    var suffix = ".apps.googleusercontent.com"
+                                    if (cid.endsWith(suffix) && cid.length > suffix.length + 16)
+                                        return "Client ID: " + cid.slice(0, 14) + "…" + suffix
+                                    return "Client ID: " + cid
+                                }
+                                return "A free personal Google OAuth key is recommended to avoid HTTP 403 rate limits."
+                            }
+                            wrapMode: Text.WordWrap
+                            opacity: 0.75
+                            font.pixelSize: 12
+                            Layout.fillWidth: true
+                        }
                     }
 
                     Button {
-                        text: "Open Google Cloud Console"
-                        onClicked: Qt.openUrlExternally("https://console.cloud.google.com/apis/credentials")
-                    }
-
-                    TextField {
-                        id: gdriveClientIdField
-                        Layout.fillWidth: true
-                        placeholderText: "Custom Client ID (optional)"
-                    }
-
-                    TextField {
-                        id: gdriveClientSecretField
-                        Layout.fillWidth: true
-                        placeholderText: "Custom Client Secret (optional)"
+                        property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
+                        text: hasCustom ? "Change Key..." : "Configure Personal Key..."
+                        onClicked: {
+                            gdriveClientIdField.text = backend ? backend.gdriveClientId : ""
+                            gdriveClientSecretField.text = backend ? backend.gdriveClientSecret : ""
+                            gdriveVerifyStatus.text = ""
+                            gdriveVerifyError = false
+                            gdriveVerifyNetworkErr = false
+                            gdriveVerifying = false
+                            gdriveOAuthDialog.open()
+                        }
                     }
                 }
             }
@@ -579,7 +603,7 @@ Page {
                 onClicked: {
                     if (backend && oauth) {
                         let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
-                        oauth.startAuth("gdrive", tokenPath, gdriveClientIdField.text.trim(), gdriveClientSecretField.text.trim())
+                        oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
                     }
                 }
             }
@@ -703,6 +727,170 @@ Page {
                         // Non-credential providers just persist config.
                         backend.saveConfig()
                         statusText.text = "Saved."
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: gdriveOAuthDialog
+        title: "Google Drive — Personal OAuth Key"
+        modal: true
+        standardButtons: Dialog.NoButton
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 60, 540)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+
+            Label {
+                text: "Warning: using the default shared key (clasp) is not advised, especially for v3 → v4 migrations or heavy transfers, as it hits Google HTTP 403 rate limits."
+                color: "#f59e0b"
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
+                Layout.fillWidth: true
+            }
+
+            Label {
+                text: "How to create a free personal Client ID (removes 403 limits):\n" +
+                      "1. Open Google Cloud Console → Create project (e.g. CloudRedirect)\n" +
+                      "2. APIs & Services → Library → enable Google Drive API\n" +
+                      "3. OAuth consent screen → External → add your email under Test users\n" +
+                      "4. Credentials → Create credentials → OAuth client ID → Desktop app\n" +
+                      "5. Paste Client ID and Client Secret below"
+                wrapMode: Text.WordWrap
+                opacity: 0.8
+                font.pixelSize: 11
+                Layout.fillWidth: true
+            }
+
+            Button {
+                text: "Open Google Cloud Console"
+                onClicked: Qt.openUrlExternally("https://console.cloud.google.com/apis/credentials")
+            }
+
+            TextField {
+                id: gdriveClientIdField
+                Layout.fillWidth: true
+                enabled: !gdriveVerifying
+                placeholderText: "xxxxxxxxxxxx-xxxxxxxxxxxxxxxx.apps.googleusercontent.com"
+                onTextEdited: { gdriveVerifyStatus.text = ""; gdriveVerifyError = false; gdriveVerifyNetworkErr = false }
+            }
+
+            TextField {
+                id: gdriveClientSecretField
+                Layout.fillWidth: true
+                enabled: !gdriveVerifying
+                echoMode: TextInput.Password
+                placeholderText: "GOCSPX-..."
+                onTextEdited: { gdriveVerifyStatus.text = ""; gdriveVerifyError = false; gdriveVerifyNetworkErr = false }
+            }
+
+            Label {
+                text: "Changing your OAuth key requires signing in to Google Drive again."
+                font.pixelSize: 11
+                opacity: 0.7
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            Label {
+                id: gdriveVerifyStatus
+                visible: text !== ""
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
+                color: gdriveVerifyError ? "#ff6b6b" : "#8CD15E"
+                Layout.fillWidth: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+
+                Button {
+                    visible: !!(backend && backend.gdriveClientId)
+                    enabled: !gdriveVerifying
+                    text: "Use Default Key"
+                    onClicked: {
+                        if (backend) backend.verifyAndSaveGDriveOAuth("", "", true)
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    visible: gdriveVerifyNetworkErr
+                    enabled: !gdriveVerifying
+                    text: "Save Anyway"
+                    onClicked: {
+                        if (backend) backend.verifyAndSaveGDriveOAuth(gdriveClientIdField.text, gdriveClientSecretField.text, true)
+                    }
+                }
+
+                Button {
+                    text: "Cancel"
+                    onClicked: gdriveOAuthDialog.close()
+                }
+
+                Button {
+                    text: gdriveVerifying ? "Verifying..." : "Verify & Save"
+                    highlighted: true
+                    enabled: !gdriveVerifying
+                    onClicked: {
+                        if (!backend) return
+                        gdriveVerifying = true
+                        gdriveVerifyError = false
+                        gdriveVerifyNetworkErr = false
+                        gdriveVerifyStatus.text = "Verifying credentials with Google..."
+                        backend.verifyAndSaveGDriveOAuth(gdriveClientIdField.text, gdriveClientSecretField.text, false)
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: reloginPromptDialog
+        title: "Sign in required"
+        modal: true
+        standardButtons: Dialog.NoButton
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 80, 440)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 10
+
+            Label {
+                text: "Your Google Drive OAuth credentials have changed. You must sign in again so your token uses the new key."
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    text: "Later"
+                    onClicked: {
+                        statusText.text = "OAuth key changed — click Re-authenticate to sign in with the new key."
+                        reloginPromptDialog.close()
+                    }
+                }
+
+                Button {
+                    text: "Sign In Now"
+                    highlighted: true
+                    onClicked: {
+                        reloginPromptDialog.close()
+                        if (backend && oauth) {
+                            let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
+                            oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
+                        }
                     }
                 }
             }

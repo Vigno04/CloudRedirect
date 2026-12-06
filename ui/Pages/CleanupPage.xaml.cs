@@ -36,6 +36,26 @@ public partial class CleanupPage : Page
     // Track whether backups have been loaded for the restore tab
     private bool _backupsLoaded;
     private List<BackupInfo>? _backups;
+    private Cloud760Page? _cloud760Page;
+
+    private void TabContamination_Click(object sender, RoutedEventArgs e)
+    {
+        TabContaminationBtn.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+        Tab760Btn.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
+        ContaminationTabContent.Visibility = Visibility.Visible;
+        Cloud760TabHost.Visibility = Visibility.Collapsed;
+    }
+
+    private void Tab760_Click(object sender, RoutedEventArgs e)
+    {
+        TabContaminationBtn.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
+        Tab760Btn.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+        ContaminationTabContent.Visibility = Visibility.Collapsed;
+        _cloud760Page ??= new Cloud760Page(embedded: true);
+        if (!ReferenceEquals(Cloud760TabHost.Content, _cloud760Page))
+            Cloud760TabHost.Content = _cloud760Page;
+        Cloud760TabHost.Visibility = Visibility.Visible;
+    }
 
     // Reuse the CloudCleanup instance from the last scan (has populated _namespaceApps, _appConfigs, etc.)
     private CloudCleanup? _cleanup;

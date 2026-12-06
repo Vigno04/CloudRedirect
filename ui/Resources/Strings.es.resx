@@ -1,32 +1,32 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<root>
-  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
-    <xsd:element name="root" msdata:IsDataSet="true">
-      <xsd:complexType>
-        <xsd:choice maxOccurs="unbounded">
-          <xsd:element name="data">
-            <xsd:complexType>
-              <xsd:sequence>
-                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
-                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
-              </xsd:sequence>
-              <xsd:attribute name="name" type="xsd:string" msdata:Ordinal="0" />
-              <xsd:attribute name="type" type="xsd:string" />
-              <xsd:attribute name="mimetype" type="xsd:string" />
-            </xsd:complexType>
-          </xsd:element>
-          <xsd:element name="resheader">
-            <xsd:complexType>
-              <xsd:sequence>
-                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
-              </xsd:sequence>
-              <xsd:attribute name="name" type="xsd:string" use="required" />
-            </xsd:complexType>
-          </xsd:element>
-        </xsd:choice>
-      </xsd:complexType>
-    </xsd:element>
-  </xsd:schema>
+<?xml version='1.0' encoding='utf-8'?>
+<root xmlns:ns1="urn:schemas-microsoft-com:xml-msdata" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:schema id="root">
+    <xs:element name="root" ns1:IsDataSet="true">
+      <xs:complexType>
+        <xs:choice maxOccurs="unbounded">
+          <xs:element name="data">
+            <xs:complexType>
+              <xs:sequence>
+                <xs:element name="value" type="xsd:string" minOccurs="0" ns1:Ordinal="1" />
+                <xs:element name="comment" type="xsd:string" minOccurs="0" ns1:Ordinal="2" />
+              </xs:sequence>
+              <xs:attribute name="name" type="xsd:string" ns1:Ordinal="0" />
+              <xs:attribute name="type" type="xsd:string" />
+              <xs:attribute name="mimetype" type="xsd:string" />
+            </xs:complexType>
+          </xs:element>
+          <xs:element name="resheader">
+            <xs:complexType>
+              <xs:sequence>
+                <xs:element name="value" type="xsd:string" minOccurs="0" ns1:Ordinal="1" />
+              </xs:sequence>
+              <xs:attribute name="name" type="xsd:string" use="required" />
+            </xs:complexType>
+          </xs:element>
+        </xs:choice>
+      </xs:complexType>
+    </xs:element>
+  </xs:schema>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
   </resheader>
@@ -39,7 +39,6 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-
   <data name="MainWindow_Title" xml:space="preserve">
     <value>CloudRedirect</value>
   </data>
@@ -73,7 +72,6 @@
   <data name="Nav_ChoiceMode" xml:space="preserve">
     <value>Modo</value>
   </data>
-
   <data name="Choice_Title" xml:space="preserve">
     <value>Elige tu modo</value>
   </data>
@@ -98,7 +96,6 @@
   <data name="Choice_FailedSaveMode" xml:space="preserve">
     <value>No se pudo guardar tu selección: {0}</value>
   </data>
-
   <data name="Setup_Title" xml:space="preserve">
     <value>Configuración</value>
   </data>
@@ -153,7 +150,6 @@
   <data name="Setup_Ready" xml:space="preserve">
     <value>Listo.</value>
   </data>
-
   <data name="Setup_SteamNotFoundManual" xml:space="preserve">
     <value>No encontrado -- haz clic en Cambiar para establecerlo manualmente</value>
   </data>
@@ -285,7 +281,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="Setup_NoUnlockSolution" xml:space="preserve">
     <value>No compatible Steam unlock solution detected. Install a supported tool (e.g. HubcapTools) to enable deployment.</value>
   </data>
-
   <data name="Dashboard_Title" xml:space="preserve">
     <value>Panel</value>
   </data>
@@ -331,7 +326,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="Dashboard_RestartSteam" xml:space="preserve">
     <value>Reiniciar Steam</value>
   </data>
-
   <data name="Dashboard_NotFound" xml:space="preserve">
     <value>No encontrado</value>
   </data>
@@ -420,7 +414,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="Dashboard_CouldNotFindSteam" xml:space="preserve">
     <value>No se pudo encontrar la instalación de Steam.</value>
   </data>
-
   <data name="CloudProvider_Title" xml:space="preserve">
     <value>Proveedor de nube</value>
   </data>
@@ -466,7 +459,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="CloudProvider_Cancel" xml:space="preserve">
     <value>Cancelar</value>
   </data>
-
   <data name="CloudProvider_NoConfigFound" xml:space="preserve">
     <value>No se encontró config.json -- usando valores predeterminados</value>
   </data>
@@ -521,7 +513,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="CloudProvider_NoTokenFilePath" xml:space="preserve">
     <value>No se especificó ruta de archivo de token</value>
   </data>
-
   <data name="Apps_Title" xml:space="preserve">
     <value>Apps</value>
   </data>
@@ -552,7 +543,6 @@ Si omites esto, las partidas se almacenarán localmente en tu carpeta de Steam.<
   <data name="Apps_LoadingBackups" xml:space="preserve">
     <value>Cargando copias de seguridad...</value>
   </data>
-
   <data name="Apps_DeleteAllSavesTitle" xml:space="preserve">
     <value>Eliminar todas las partidas</value>
   </data>
@@ -636,8 +626,6 @@ Puedes restaurar desde el panel de Restaurar partidas.</value>
   <data name="Apps_DeleteFailedTitle" xml:space="preserve">
     <value>La eliminación falló</value>
   </data>
-
-  <!-- AppsPage orphan-blob prune -->
   <data name="Apps_ScanForOrphans" xml:space="preserve">
     <value>Buscar huérfanos en la nube</value>
   </data>
@@ -773,7 +761,6 @@ Detalles: {5}</value>
 
 Detalles: {2}</value>
   </data>
-
   <data name="Apps_SteamNotFound" xml:space="preserve">
     <value>Steam no encontrado</value>
   </data>
@@ -835,7 +822,6 @@ Se omitieron {0} archivo(s) (ya existen en la ubicación original).</value>
   <data name="Apps_AppFallbackName" xml:space="preserve">
     <value>App {0}</value>
   </data>
-
   <data name="Cleanup_Title" xml:space="preserve">
     <value>Limpieza</value>
   </data>
@@ -878,7 +864,6 @@ Se omitieron {0} archivo(s) (ya existen en la ubicación original).</value>
   <data name="Cleanup_LoadingBackups" xml:space="preserve">
     <value>Cargando copias de seguridad...</value>
   </data>
-
   <data name="Cleanup_SteamNotFound" xml:space="preserve">
     <value>Steam no encontrado</value>
   </data>
@@ -980,7 +965,6 @@ Se omitieron {0} archivo(s) (ya existen en la ubicación original).</value>
   <data name="Cleanup_UndoCompleteTitle" xml:space="preserve">
     <value>Deshacer completo</value>
   </data>
-
   <data name="Cleanup_Badge_CrossApp" xml:space="preserve">
     <value>cross-app</value>
   </data>
@@ -999,7 +983,6 @@ Se omitieron {0} archivo(s) (ya existen en la ubicación original).</value>
   <data name="Cleanup_Badge_Unknown" xml:space="preserve">
     <value>unknown</value>
   </data>
-
   <data name="Cleanup_SuspectFiles" xml:space="preserve">
     <value>Archivos sospechosos</value>
   </data>
@@ -1055,7 +1038,6 @@ Ubicación de la copia: cloud_redirect/cleanup_tab_backup/{2}/
 
 Los archivos se pueden restaurar desde la pestaña Restaurar. ¿Continuar?</value>
   </data>
-
   <data name="Settings_Title" xml:space="preserve">
     <value>Ajustes</value>
   </data>
@@ -1098,7 +1080,6 @@ Los archivos se pueden restaurar desde la pestaña Restaurar. ¿Continuar?</valu
   <data name="Settings_GitHub" xml:space="preserve">
     <value>GitHub</value>
   </data>
-
   <data name="Settings_VersionFormat" xml:space="preserve">
     <value>{0}.{1}.{2}</value>
   </data>
@@ -1148,7 +1129,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Settings_FailedReset" xml:space="preserve">
     <value>Error al restablecer: {0}</value>
   </data>
-
   <data name="Disclaimer_WindowTitle" xml:space="preserve">
     <value>ADVERTENCIA</value>
   </data>
@@ -1158,7 +1138,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Disclaimer_AcceptButton" xml:space="preserve">
     <value>Entiendo los riesgos</value>
   </data>
-
   <data name="Dialog_OK" xml:space="preserve">
     <value>OK</value>
   </data>
@@ -1174,14 +1153,12 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Dialog_YesDeleteEverything" xml:space="preserve">
     <value>Sí -- ELIMINAR TODO</value>
   </data>
-
   <data name="Steam_IsRunningTitle" xml:space="preserve">
     <value>Steam está en ejecución</value>
   </data>
   <data name="Steam_IsRunningMessage" xml:space="preserve">
     <value>Steam debe estar cerrado antes de continuar. Cierra Steam e intenta de nuevo.</value>
   </data>
-
   <data name="Provider_GoogleDrive" xml:space="preserve">
     <value>Google Drive</value>
   </data>
@@ -1194,7 +1171,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Provider_LocalOnly" xml:space="preserve">
     <value>Solo local</value>
   </data>
-
   <data name="Backup_UnknownApp" xml:space="preserve">
     <value>App desconocida</value>
   </data>
@@ -1228,7 +1204,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Backup_NoFilesOnDisk" xml:space="preserve">
     <value>No se encontraron archivos de copia de seguridad en disco</value>
   </data>
-
   <data name="Preview_SummaryFormat" xml:space="preserve">
     <value>Vista previa: {0} archivo(s) se restaurarían, {1} omitido(s) (ya existen), {2} remotecache(s)</value>
   </data>
@@ -1242,14 +1217,12 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Preview_FailedTitle" xml:space="preserve">
     <value>Vista previa falló</value>
   </data>
-
   <data name="EmbeddedDll_NotEmbedded" xml:space="preserve">
     <value>cloud_redirect.dll no está incluida en esta compilación</value>
   </data>
   <data name="EmbeddedDll_InUse" xml:space="preserve">
     <value>cloud_redirect.dll está en uso (cierra Steam primero)</value>
   </data>
-
   <data name="Common_Info" xml:space="preserve">
     <value>Información</value>
   </data>
@@ -1259,7 +1232,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Common_UpdateFailed" xml:space="preserve">
     <value>La actualización falló</value>
   </data>
-
   <data name="OAuth_AuthSuccessTitle" xml:space="preserve">
     <value>Autorización exitosa</value>
   </data>
@@ -1272,7 +1244,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="OAuth_AuthFailedBody" xml:space="preserve">
     <value>Cierra esta pestaña e intenta de nuevo.</value>
   </data>
-
   <data name="Settings_Language" xml:space="preserve">
     <value>Idioma</value>
   </data>
@@ -1351,14 +1322,12 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Settings_AutoUpdateDllHint" xml:space="preserve">
     <value>Buscar e instalar automáticamente versiones más nuevas del DLL de CloudRedirect cuando Steam se inicie. La actualización se aplica en el siguiente reinicio de Steam.</value>
   </data>
-
   <data name="Settings_CloudRedirectEnabled" xml:space="preserve">
     <value>Activar redirección de guardados en la nube</value>
   </data>
   <data name="Settings_CloudRedirectEnabledHint" xml:space="preserve">
     <value>Cuando está activado, los guardados en la nube de las apps lua son interceptados y almacenados localmente (y opcionalmente sincronizados con tu proveedor de nube). Cuando está desactivado, solo la fijación de manifiestos y los parches están activos. Los cambios se aplican al reiniciar Steam.</value>
   </data>
-
   <data name="Settings_ManifestPinning" xml:space="preserve">
     <value>Fijación de manifiestos</value>
   </data>
@@ -1377,7 +1346,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Settings_AutoCommentHint" xml:space="preserve">
     <value>Cuando está activado, el SetManifestID especificado en el lua se tratará como si estuviera comentado. Si está desactivado, se respetará el SetManifestID, lo que significa que tu juego quedará bloqueado en la versión especificada en el lua. Esta opción nunca modifica los archivos lua en disco.</value>
   </data>
-
   <data name="Pin_PerAppTitle" xml:space="preserve">
     <value>Apps lua</value>
   </data>
@@ -1408,18 +1376,15 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Pin_FailedSavePinConfig" xml:space="preserve">
     <value>No se pudo guardar la configuración de fijado: {0}</value>
   </data>
-
   <data name="Search_Placeholder" xml:space="preserve">
     <value>Buscar por nombre o ID de app...</value>
   </data>
-
   <data name="AppUpdate_Skip" xml:space="preserve">
     <value>Omitir</value>
   </data>
   <data name="AppUpdate_UpdateNow" xml:space="preserve">
     <value>Actualizar ahora</value>
   </data>
-
   <data name="Cleanup_OstBanner_Description" xml:space="preserve">
     <value>OpenSteamTool no enruta los guardados en la nube a través de la app 760. Esta página sirve para limpiar archivos dejados por una instalación previa de SteamTools.</value>
   </data>
@@ -1555,10 +1520,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Stats_SummaryStats" xml:space="preserve">
     <value>{0} estadísticas</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Third-Party Client Mode                                             -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Choice_ThirdParty_Title" xml:space="preserve">
     <value>Modo cliente de terceros</value>
   </data>
@@ -1580,10 +1541,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Setup_ConfirmDeployThirdParty" xml:space="preserve">
     <value>Esto desplegará cloud_redirect.dll en tu directorio de Steam. Tu cliente de terceros la cargará en el próximo inicio. ¿Continuar?</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Cloudflare R2                                                       -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="CloudProvider_R2" xml:space="preserve">
     <value>Cloudflare R2</value>
   </data>
@@ -1600,7 +1557,7 @@ Esto puede causar pérdida de datos en algunos casos.
     <value>Credenciales R2</value>
   </data>
   <data name="CloudProvider_R2CredDescription" xml:space="preserve">
-    <value>Introduce tus credenciales de API de Cloudflare R2. Puedes generarlas en el panel de Cloudflare en R2 > Manage R2 API Tokens.</value>
+    <value>Introduce tus credenciales de API de Cloudflare R2. Puedes generarlas en el panel de Cloudflare en R2 &gt; Manage R2 API Tokens.</value>
   </data>
   <data name="CloudProvider_R2AccountId" xml:space="preserve">
     <value>Account ID</value>
@@ -1641,10 +1598,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="CloudProvider_R2FieldsRequired" xml:space="preserve">
     <value>Todos los campos son obligatorios</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- S3 Compatible                                                       -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="CloudProvider_S3" xml:space="preserve">
     <value>S3 Compatible</value>
   </data>
@@ -1699,10 +1652,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="CloudProvider_S3FieldsRequired" xml:space="preserve">
     <value>Access Key ID, Secret Access Key, Bucket, Endpoint y Region son obligatorios</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Settings - Third Party / Providers                                  -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Provider_R2" xml:space="preserve">
     <value>Cloudflare R2</value>
   </data>
@@ -1712,10 +1661,6 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Settings_LanguageSimplifiedChinese" xml:space="preserve">
     <value>简体中文</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- News Page                                                           -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="News_WhatsNew" xml:space="preserve">
     <value>¿Qué hay de nuevo?</value>
   </data>
@@ -1743,34 +1688,18 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="News_AndMore_Description" xml:space="preserve">
     <value>Correcciones de errores, mejoras de rendimiento en Google Drive, trabajo preparatorio para futuras actualizaciones, funciones no anunciadas esparcidas por la interfaz de CR. ¡Diversión para todos!</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Setup - Manifest Endpoint                                           -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Cloud Provider & Stats                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="CloudProvider_Authenticated" xml:space="preserve">
     <value>Autenticado</value>
   </data>
   <data name="Stats_LoadingFromCloud" xml:space="preserve">
     <value>Cargando datos desde la nube...</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Settings - Auto Update                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Settings_AutoUpdate" xml:space="preserve">
     <value>Actualización automática</value>
   </data>
   <data name="Settings_AutoUpdate_Description" xml:space="preserve">
     <value>Descargar automáticamente la última versión de la DLL de Cloud Redirect al iniciar Steam</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- 760 Clean Up Page                                                   -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Cloud760_Title" xml:space="preserve">
     <value>Limpieza de 760</value>
   </data>
@@ -1855,17 +1784,9 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="Cloud760_Error" xml:space="preserve">
     <value>Error: {0}</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- OAuth / Authentication                                              -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="OAuth_Authenticated" xml:space="preserve">
     <value>Autenticado.</value>
   </data>
-
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
-  <!-- Migration                                                           -->
-  <!-- ═══════════════════════════════════════════════════════════════════ -->
   <data name="Nav_Migration" xml:space="preserve">
     <value>Migración</value>
   </data>
@@ -2072,5 +1993,851 @@ Esto puede causar pérdida de datos en algunos casos.
   <data name="V4_StatusBlocked" xml:space="preserve">
     <value>BLOQUEADA</value>
   </data>
+  <data name="GameDetails_Pinned" xml:space="preserve">
+    <value>Fijada</value>
+  </data>
+  <data name="V4_UnifiedSyncDesc" xml:space="preserve">
+    <value>Las instantáneas de Cloud v4 por juego, el fijado y la restauración ahora están disponibles directamente dentro de Apps al abrir un juego.</value>
+  </data>
+  <data name="Settings_SteamAndDll" xml:space="preserve">
+    <value>Steam y DLL</value>
+  </data>
+  <data name="V4_CrossPlatformPlaytime" xml:space="preserve">
+    <value>Tiempo de juego multiplataforma</value>
+  </data>
+  <data name="ReleaseNotes_ViewOnGitHub" xml:space="preserve">
+    <value>Ver en GitHub</value>
+  </data>
+  <data name="GameDetails_LocalFilesSingular" xml:space="preserve">
+    <value>{0} archivo local</value>
+  </data>
+  <data name="GameDetails_TabSnapshots" xml:space="preserve">
+    <value>Instantáneas</value>
+  </data>
+  <data name="GameDetails_CliError" xml:space="preserve">
+    <value>No se pudo contactar con la CLI de Cloud v4.</value>
+  </data>
+  <data name="GameDetails_NoAchievements" xml:space="preserve">
+    <value>Aún no hay datos de logros sincronizados para este juego.</value>
+  </data>
+  <data name="GameDetails_SnapshotsRequireCloud" xml:space="preserve">
+    <value>Las instantáneas de Cloud v4 requieren un proveedor en la nube (Google Drive, OneDrive, R2 o S3).</value>
+  </data>
+  <data name="AppUpdate_WhatsNew" xml:space="preserve">
+    <value>Novedades</value>
+  </data>
+  <data name="Apps_CardTooltip" xml:space="preserve">
+    <value>Haz clic para ver el tiempo de juego, los logros y las instantáneas</value>
+  </data>
+  <data name="GameDetails_LoadSnapshotsFailed" xml:space="preserve">
+    <value>Error al cargar las instantáneas: {0}</value>
+  </data>
+  <data name="GameDetails_PlatformAndroid" xml:space="preserve">
+    <value>Android: {0}</value>
+  </data>
+  <data name="GameDetails_Loading" xml:space="preserve">
+    <value>Cargando datos del juego...</value>
+  </data>
+  <data name="GameDetails_Locked" xml:space="preserve">
+    <value>Bloqueado</value>
+  </data>
+  <data name="GameDetails_SnapshotHeaderSingular" xml:space="preserve">
+    <value>CN #{0}  •  {1} archivo</value>
+  </data>
+  <data name="GameDetails_TabAchievementsCount" xml:space="preserve">
+    <value>Logros ({0}/{1})</value>
+  </data>
+  <data name="V4_PageHeader" xml:space="preserve">
+    <value>CloudRedirect v4</value>
+  </data>
+  <data name="GameDetails_Never" xml:space="preserve">
+    <value>Nunca</value>
+  </data>
+  <data name="GameDetails_TabPlaytime" xml:space="preserve">
+    <value>Tiempo de juego</value>
+  </data>
+  <data name="GameDetails_LocalCnPart" xml:space="preserve">
+    <value>  •  CN local #{0}</value>
+  </data>
+  <data name="GameDetails_PlatformWindows" xml:space="preserve">
+    <value>Windows: {0}</value>
+  </data>
+  <data name="GameDetails_V4Error" xml:space="preserve">
+    <value>Error de Cloud v4: {0}</value>
+  </data>
+  <data name="GameDetails_AchievementsSummary" xml:space="preserve">
+    <value>{0} / {1} desbloqueados</value>
+  </data>
+  <data name="Settings_ReinstallDll" xml:space="preserve">
+    <value>Reinstalar DLL</value>
+  </data>
+  <data name="GameDetails_TabSnapshotsCount" xml:space="preserve">
+    <value>Instantáneas ({0})</value>
+  </data>
+  <data name="GameDetails_LocalSaveStorage" xml:space="preserve">
+    <value>Almacenamiento local de partidas</value>
+  </data>
+  <data name="GameDetails_Unlocked" xml:space="preserve">
+    <value>Desbloqueado</value>
+  </data>
+  <data name="GameDetails_PlatformLinux" xml:space="preserve">
+    <value>Linux: {0}</value>
+  </data>
+  <data name="GameDetails_UnknownDevice" xml:space="preserve">
+    <value>Dispositivo desconocido</value>
+  </data>
+  <data name="V4_NoBridgeApps" xml:space="preserve">
+    <value>Ningún lanzador o emulador externo ha solicitado acceso todavía.</value>
+  </data>
+  <data name="ReleaseNotes_Later" xml:space="preserve">
+    <value>Más tarde</value>
+  </data>
+  <data name="Nav_CloudV4" xml:space="preserve">
+    <value>Cloud v4</value>
+  </data>
+  <data name="GameDetails_NoSnapshots" xml:space="preserve">
+    <value>Aún no se encontraron instantáneas de Cloud v4 para este juego.
+Las instantáneas aparecen automáticamente después de sincronizar en Cloud v4.</value>
+  </data>
+  <data name="Settings_LanguageItalian" xml:space="preserve">
+    <value>Italiano</value>
+  </data>
+  <data name="GameDetails_SnapshotHeaderPlural" xml:space="preserve">
+    <value>CN #{0}  •  {1} archivos</value>
+  </data>
+  <data name="GameDetails_Title" xml:space="preserve">
+    <value>Detalles del juego</value>
+  </data>
+  <data name="V4_OpenAppsAndSnapshots" xml:space="preserve">
+    <value>Abrir Apps e instantáneas</value>
+  </data>
+  <data name="Cleanup_CleaningButton" xml:space="preserve">
+    <value>Limpiando...</value>
+  </data>
+  <data name="ReleaseNotes_Title" xml:space="preserve">
+    <value>Notas de la versión</value>
+  </data>
+  <data name="GameDetails_TabAchievements" xml:space="preserve">
+    <value>Logros</value>
+  </data>
+  <data name="GameDetails_TotalPlaytime" xml:space="preserve">
+    <value>Tiempo total de juego</value>
+  </data>
+  <data name="GameDetails_PlaytimeByPlatform" xml:space="preserve">
+    <value>Tiempo de juego por plataforma</value>
+  </data>
+  <data name="GameDetails_NoPlaytime" xml:space="preserve">
+    <value>Sin tiempo de juego registrado</value>
+  </data>
+  <data name="Common_Close" xml:space="preserve">
+    <value>Cerrar</value>
+  </data>
+  <data name="V4_UnifiedSyncTitle" xml:space="preserve">
+    <value>Sincronización multisistema unificada</value>
+  </data>
+  <data name="Settings_InstallDll" xml:space="preserve">
+    <value>Instalar DLL</value>
+  </data>
+  <data name="GameDetails_LocalFilesPlural" xml:space="preserve">
+    <value>{0} archivos locales</value>
+  </data>
+  <data name="GameDetails_LastPlayed" xml:space="preserve">
+    <value>Última partida</value>
+  </data>
+  <data name="Android_TabGames" xml:space="preserve">
+    <value>Juegos</value>
+  </data>
+  <data name="Android_TabStats" xml:space="preserve">
+    <value>Estadísticas</value>
+  </data>
+  <data name="Android_TabSettings" xml:space="preserve">
+    <value>Ajustes</value>
+  </data>
+  <data name="Android_Never" xml:space="preserve">
+    <value>Nunca</value>
+  </data>
+  <data name="Android_SteamAppTitle" xml:space="preserve">
+    <value>App de Steam {0}</value>
+  </data>
+  <data name="Android_CloudV3Label" xml:space="preserve">
+    <value>Cloud v3</value>
+  </data>
+  <data name="Android_PermissionsRequiredTitle" xml:space="preserve">
+    <value>Permisos necesarios</value>
+  </data>
+  <data name="Android_PermissionsRequiredDesc" xml:space="preserve">
+    <value>Para funcionar correctamente en segundo plano con GameNative y Eden, CloudRedirect necesita estos permisos:</value>
+  </data>
+  <data name="Android_PermNotificationsDesc" xml:space="preserve">
+    <value>Notificaciones (aprobación de apps y perfiles de Switch)</value>
+  </data>
+  <data name="Android_PermBatteryDesc" xml:space="preserve">
+    <value>Exención de ahorro de batería (evita bloqueos de red/OAuth)</value>
+  </data>
+  <data name="Android_EnableNotifications" xml:space="preserve">
+    <value>Activar notificaciones</value>
+  </data>
+  <data name="Android_DisableBatteryOpt" xml:space="preserve">
+    <value>Desactivar ahorro</value>
+  </data>
+  <data name="Android_PermMustGrantHint" xml:space="preserve">
+    <value>Debes conceder Notificaciones y Exención de batería para usar la sincronización en segundo plano.</value>
+  </data>
+  <data name="Android_Verify" xml:space="preserve">
+    <value>Verificar</value>
+  </data>
+  <data name="Android_ResumeV4Title" xml:space="preserve">
+    <value>Reanudar paso a v4</value>
+  </data>
+  <data name="Android_V3DetectedTitle" xml:space="preserve">
+    <value>Formato de guardado v3 detectado</value>
+  </data>
+  <data name="Android_ResumeV4Desc" xml:space="preserve">
+    <value>Se encontró una migración v3 → v4 interrumpida (probablemente por límites de Google Drive). ¿Quieres reanudar desde donde lo dejaste?</value>
+  </data>
+  <data name="Android_V3DetectedDesc" xml:space="preserve">
+    <value>Tus partidas en la nube están en el formato antiguo v3. ¿Quieres pasar a v4 para habilitar soporte multisistema (Steam, Switch/Eden) e historial estilo Git?
 
+Los archivos v3 antiguos permanecerán intactos como respaldo.</value>
+  </data>
+  <data name="Android_ResumeV4Btn" xml:space="preserve">
+    <value>Reanudar v4</value>
+  </data>
+  <data name="Android_UpgradeToV4Btn" xml:space="preserve">
+    <value>Pasar a v4</value>
+  </data>
+  <data name="Android_V4RequiredToast" xml:space="preserve">
+    <value>Se requiere el modo v4 para Switch/Eden e historial Git. Desliza hacia abajo o ve a Ajustes para migrar.</value>
+  </data>
+  <data name="Android_NotNow" xml:space="preserve">
+    <value>Ahora no</value>
+  </data>
+  <data name="Android_CloudStatusTitle" xml:space="preserve">
+    <value>Estado de conexión a la nube</value>
+  </data>
+  <data name="Android_ProviderLabel" xml:space="preserve">
+    <value>Proveedor: {0}</value>
+  </data>
+  <data name="Android_StatusConnected" xml:space="preserve">
+    <value>Conectado</value>
+  </data>
+  <data name="Android_StatusDisconnected" xml:space="preserve">
+    <value>No conectado</value>
+  </data>
+  <data name="Android_StatusLine" xml:space="preserve">
+    <value>Estado: {0}</value>
+  </data>
+  <data name="Android_FormatLine" xml:space="preserve">
+    <value>Formato de guardado: {0}</value>
+  </data>
+  <data name="Android_DeviceLine" xml:space="preserve">
+    <value>Dispositivo: {0}</value>
+  </data>
+  <data name="Android_ChangeProviderHint" xml:space="preserve">
+    <value>Para cambiar o configurar el proveedor, ve a Ajustes → Nube y proveedor.</value>
+  </data>
+  <data name="Android_Close" xml:space="preserve">
+    <value>Cerrar</value>
+  </data>
+  <data name="Android_Cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="Android_Back" xml:space="preserve">
+    <value>Atrás</value>
+  </data>
+  <data name="Android_Save" xml:space="preserve">
+    <value>Guardar</value>
+  </data>
+  <data name="Android_Create" xml:space="preserve">
+    <value>Crear</value>
+  </data>
+  <data name="Android_OpeningGDriveLogin" xml:space="preserve">
+    <value>Abriendo navegador para iniciar sesión en Google Drive…</value>
+  </data>
+  <data name="Android_OpeningProviderLogin" xml:space="preserve">
+    <value>Abriendo navegador para iniciar sesión en {0}…</value>
+  </data>
+  <data name="Android_LoginError" xml:space="preserve">
+    <value>Error de inicio de sesión: {0}</value>
+  </data>
+  <data name="Android_R2Saved" xml:space="preserve">
+    <value>Credenciales de Cloudflare R2 guardadas</value>
+  </data>
+  <data name="Android_S3Saved" xml:space="preserve">
+    <value>Credenciales S3 guardadas</value>
+  </data>
+  <data name="Android_WebDavSaved" xml:space="preserve">
+    <value>Credenciales WebDAV guardadas</value>
+  </data>
+  <data name="Android_CloudStatusDesc" xml:space="preserve">
+    <value>Estado de la nube</value>
+  </data>
+  <data name="Android_MigratingTitle" xml:space="preserve">
+    <value>Migrando v3 → v4…</value>
+  </data>
+  <data name="Android_Pausing" xml:space="preserve">
+    <value>Pausando…</value>
+  </data>
+  <data name="Android_Pause" xml:space="preserve">
+    <value>Pausar</value>
+  </data>
+  <data name="Android_TransferPendingTitle" xml:space="preserve">
+    <value>Transferencia v3 → v4 pendiente</value>
+  </data>
+  <data name="Android_CloudV3FormatTitle" xml:space="preserve">
+    <value>Nube en formato v3</value>
+  </data>
+  <data name="Android_SafeCopyV4Desc" xml:space="preserve">
+    <value>Copia segura de partidas a v4 (los archivos v3 permanecen intactos).</value>
+  </data>
+  <data name="Android_MigrateToV4" xml:space="preserve">
+    <value>Migrar a v4</value>
+  </data>
+  <data name="Android_CloudV4Initialized" xml:space="preserve">
+    <value>¡Cloud v4 inicializado!</value>
+  </data>
+  <data name="Android_ErrorPrefix" xml:space="preserve">
+    <value>Error: {0}</value>
+  </data>
+  <data name="Android_ProfileLinked" xml:space="preserve">
+    <value>¡Perfil vinculado! Juegos cargados: {0}</value>
+  </data>
+  <data name="Android_ProfileRenamed" xml:space="preserve">
+    <value>Perfil renombrado a "{0}"</value>
+  </data>
+  <data name="Android_RenameError" xml:space="preserve">
+    <value>Error al renombrar: {0}</value>
+  </data>
+  <data name="Android_RecommendedPermsTitle" xml:space="preserve">
+    <value>Permisos recomendados para sincronización fiable</value>
+  </data>
+  <data name="Android_RecommendedPermsDesc" xml:space="preserve">
+    <value>Permite notificaciones y excluye CloudRedirect del ahorro de batería para que Android no bloquee la sincronización ni el inicio de sesión.</value>
+  </data>
+  <data name="Android_ExemptBattery" xml:space="preserve">
+    <value>Eximir batería</value>
+  </data>
+  <data name="Android_Notifications" xml:space="preserve">
+    <value>Notificaciones</value>
+  </data>
+  <data name="Android_ActionsRequired" xml:space="preserve">
+    <value>Acciones requeridas</value>
+  </data>
+  <data name="Android_PendingAppsCount" xml:space="preserve">
+    <value>{0} app(s) esperando aprobación</value>
+  </data>
+  <data name="Android_LimboProfilesCount" xml:space="preserve">
+    <value>{0} perfil(es) de emulador en Limbo</value>
+  </data>
+  <data name="Android_V3BannerDesc" xml:space="preserve">
+    <value>Pasa a v4 para soporte multisistema (Steam + Switch/Eden), historial estilo Git y sincronización más rápida. Los archivos v3 antiguos permanecen intactos.</value>
+  </data>
+  <data name="Android_Later" xml:space="preserve">
+    <value>Más tarde</value>
+  </data>
+  <data name="Android_WelcomeTitle" xml:space="preserve">
+    <value>Bienvenido a CloudRedirect v4</value>
+  </data>
+  <data name="Android_WelcomeDesc" xml:space="preserve">
+    <value>Conecta Google Drive, OneDrive, Cloudflare R2 o WebDAV para sincronizar tus partidas de Steam y Switch (Eden) con historial estilo Git.</value>
+  </data>
+  <data name="Android_ConnectCloudProvider" xml:space="preserve">
+    <value>Conectar proveedor en la nube</value>
+  </data>
+  <data name="Android_CloudReadyForV4" xml:space="preserve">
+    <value>Nube lista para v4</value>
+  </data>
+  <data name="Android_InitV4Structure" xml:space="preserve">
+    <value>Inicializar estructura v4</value>
+  </data>
+  <data name="Android_SearchGameOrId" xml:space="preserve">
+    <value>Buscar juego o ID…</value>
+  </data>
+  <data name="Android_FilterAll" xml:space="preserve">
+    <value>Todos</value>
+  </data>
+  <data name="Android_NoGamesYetTitle" xml:space="preserve">
+    <value>Aún no hay juegos sincronizados</value>
+  </data>
+  <data name="Android_NoGamesYetDesc" xml:space="preserve">
+    <value>Inicia un juego desde GameNative o Eden (tras aprobarlos en Ajustes → Seguridad) para verlo aquí.</value>
+  </data>
+  <data name="Android_FormatV3" xml:space="preserve">
+    <value>Formato v3</value>
+  </data>
+  <data name="Android_GameCnFiles" xml:space="preserve">
+    <value>CN #{0} • {1} archivos</value>
+  </data>
+  <data name="Android_PullCompleted" xml:space="preserve">
+    <value>Pull completado (CN #{0}, {1} descargados, {2} sin cambios)</value>
+  </data>
+  <data name="Android_PullError" xml:space="preserve">
+    <value>Error en pull: {0}</value>
+  </data>
+  <data name="Android_PushManualConflict" xml:space="preserve">
+    <value>Push manual (conflicto resuelto: Local)</value>
+  </data>
+  <data name="Android_PushManualAndroid" xml:space="preserve">
+    <value>Push manual desde Android</value>
+  </data>
+  <data name="Android_PushCompleted" xml:space="preserve">
+    <value>Push completado: nuevo CN #{0}</value>
+  </data>
+  <data name="Android_DiffDetected" xml:space="preserve">
+    <value>Diferencia detectada entre el guardado local y la nube</value>
+  </data>
+  <data name="Android_PushError" xml:space="preserve">
+    <value>Error en push: {0}</value>
+  </data>
+  <data name="Android_ExportError" xml:space="preserve">
+    <value>Error al exportar: {0}</value>
+  </data>
+  <data name="Android_ExportZipDone" xml:space="preserve">
+    <value>¡Exportación ZIP completada!</value>
+  </data>
+  <data name="Android_ExportZipError" xml:space="preserve">
+    <value>Error al crear el ZIP</value>
+  </data>
+  <data name="Android_ImportZipEmpty" xml:space="preserve">
+    <value>Archivo ZIP vacío o no válido</value>
+  </data>
+  <data name="Android_ConflictTitle" xml:space="preserve">
+    <value>Conflicto Local vs Nube</value>
+  </data>
+  <data name="Android_ConflictDesc" xml:space="preserve">
+    <value>La protección anticorrupción detectó una diferencia importante antes de subir:</value>
+  </data>
+  <data name="Android_ConflictChoose" xml:space="preserve">
+    <value>¿Qué versión quieres conservar?</value>
+  </data>
+  <data name="Android_UseLocal" xml:space="preserve">
+    <value>Usar Local</value>
+  </data>
+  <data name="Android_UseCloud" xml:space="preserve">
+    <value>Usar Nube</value>
+  </data>
+  <data name="Android_TabSaves" xml:space="preserve">
+    <value>Partidas</value>
+  </data>
+  <data name="Android_TabAchievements" xml:space="preserve">
+    <value>Logros</value>
+  </data>
+  <data name="Android_TabPlaytime" xml:space="preserve">
+    <value>Tiempo</value>
+  </data>
+  <data name="Android_Pull" xml:space="preserve">
+    <value>Pull</value>
+  </data>
+  <data name="Android_Push" xml:space="preserve">
+    <value>Push</value>
+  </data>
+  <data name="Android_Export" xml:space="preserve">
+    <value>Exportar</value>
+  </data>
+  <data name="Android_Import" xml:space="preserve">
+    <value>Importar</value>
+  </data>
+  <data name="Android_MigrateForSnapshots" xml:space="preserve">
+    <value>Migra a v4 para ver y restaurar instantáneas estilo Git de este juego.</value>
+  </data>
+  <data name="Android_NoSnapshots" xml:space="preserve">
+    <value>No hay instantáneas disponibles.</value>
+  </data>
+  <data name="Android_SnapshotDetail" xml:space="preserve">
+    <value>{0} ({1}) • {2} archivos • {3} KB</value>
+  </data>
+  <data name="Android_Unpin" xml:space="preserve">
+    <value>Desfijar</value>
+  </data>
+  <data name="Android_Pin" xml:space="preserve">
+    <value>Fijar</value>
+  </data>
+  <data name="Android_RestoredCn" xml:space="preserve">
+    <value>Restaurado CN #{0} → nuevo CN #{1}</value>
+  </data>
+  <data name="Android_RollbackError" xml:space="preserve">
+    <value>Error al restaurar: {0}</value>
+  </data>
+  <data name="Android_Restore" xml:space="preserve">
+    <value>Restaurar</value>
+  </data>
+  <data name="Android_NoAchievementsGame" xml:space="preserve">
+    <value>No hay logros registrados para este juego en StatsStore. Si jugaste en PC, usa «Reescanear» en Ajustes → Transferencia para importarlos desde v3.</value>
+  </data>
+  <data name="Android_UnlockedAchievements" xml:space="preserve">
+    <value>Logros desbloqueados</value>
+  </data>
+  <data name="Android_UnlockedAt" xml:space="preserve">
+    <value>Desbloqueado el {0}</value>
+  </data>
+  <data name="Android_Unlocked" xml:space="preserve">
+    <value>Desbloqueado</value>
+  </data>
+  <data name="Android_TotalPlaytime" xml:space="preserve">
+    <value>Tiempo total de juego</value>
+  </data>
+  <data name="Android_PlatformBreakdown" xml:space="preserve">
+    <value>PC: {0}h {1}m • Android: {2}h {3}m</value>
+  </data>
+  <data name="Android_LastTwoWeeks" xml:space="preserve">
+    <value>Últimas 2 semanas: {0}h {1}m</value>
+  </data>
+  <data name="Android_LastPlayed" xml:space="preserve">
+    <value>Última partida: {0}</value>
+  </data>
+  <data name="Android_SessionMin" xml:space="preserve">
+    <value>{0} min</value>
+  </data>
+  <data name="Android_HoursMinutes" xml:space="preserve">
+    <value>{0}h {1}m</value>
+  </data>
+  <data name="Android_TotalHours" xml:space="preserve">
+    <value>Horas totales</value>
+  </data>
+  <data name="Android_ActivityLast12Weeks" xml:space="preserve">
+    <value>Actividad últimas 12 semanas</value>
+  </data>
+  <data name="Android_StatsDeviceFooter" xml:space="preserve">
+    <value>PC: {0}h {1}m • Android: {2}h {3}m • Dispositivo: {4}</value>
+  </data>
+  <data name="Android_RenameProfile" xml:space="preserve">
+    <value>Renombrar perfil</value>
+  </data>
+  <data name="Android_NewName" xml:space="preserve">
+    <value>Nuevo nombre</value>
+  </data>
+  <data name="Android_ProfilesTitle" xml:space="preserve">
+    <value>Perfiles — {0}</value>
+  </data>
+  <data name="Android_NoMappedProfiles" xml:space="preserve">
+    <value>No hay perfiles asignados.</value>
+  </data>
+  <data name="Android_NewSystemProfile" xml:space="preserve">
+    <value>Nuevo perfil de {0}</value>
+  </data>
+  <data name="Android_ProfileName" xml:space="preserve">
+    <value>Nombre del perfil</value>
+  </data>
+  <data name="Android_CloudAndProvider" xml:space="preserve">
+    <value>Nube y proveedor</value>
+  </data>
+  <data name="Android_ConnectedWithFormat" xml:space="preserve">
+    <value>Conectado ({0})</value>
+  </data>
+  <data name="Android_Configure" xml:space="preserve">
+    <value>Configurar</value>
+  </data>
+  <data name="Android_MigrateV3ToV4" xml:space="preserve">
+    <value>Migrar v3 → v4</value>
+  </data>
+  <data name="Android_TransferSection" xml:space="preserve">
+    <value>Transferencia</value>
+  </data>
+  <data name="Android_SwitchCloudProvider" xml:space="preserve">
+    <value>Cambiar proveedor en la nube</value>
+  </data>
+  <data name="Android_SwitchCloudProviderDesc" xml:space="preserve">
+    <value>Cambia a otro proveedor (Google Drive, OneDrive, Cloudflare R2, S3 o WebDAV) o importa juegos v3 faltantes.</value>
+  </data>
+  <data name="Android_Change" xml:space="preserve">
+    <value>Cambiar</value>
+  </data>
+  <data name="Android_Rescan" xml:space="preserve">
+    <value>Reescanear</value>
+  </data>
+  <data name="Android_NetworkAndPolicy" xml:space="preserve">
+    <value>Red y políticas</value>
+  </data>
+  <data name="Android_LargeFilesWifiOnly" xml:space="preserve">
+    <value>Archivos grandes solo por Wi-Fi</value>
+  </data>
+  <data name="Android_LargeFilesWifiDesc" xml:space="preserve">
+    <value>Posponer subidas de más de 10 MB cuando estés en datos móviles.</value>
+  </data>
+  <data name="Android_SystemPermissions" xml:space="preserve">
+    <value>Permisos del sistema</value>
+  </data>
+  <data name="Android_BatteryExemption" xml:space="preserve">
+    <value>Exención de ahorro de batería</value>
+  </data>
+  <data name="Android_BatteryExemptionOn" xml:space="preserve">
+    <value>Activa — Android no interrumpirá las sincronizaciones</value>
+  </data>
+  <data name="Android_BatteryExemptionOff" xml:space="preserve">
+    <value>Recomendada para evitar interrupciones de OAuth y sincronización</value>
+  </data>
+  <data name="Android_Allow" xml:space="preserve">
+    <value>Permitir</value>
+  </data>
+  <data name="Android_NotificationsOn" xml:space="preserve">
+    <value>Activas — recibe avisos de nuevas apps y perfiles Switch</value>
+  </data>
+  <data name="Android_NotificationsOff" xml:space="preserve">
+    <value>Necesarias para alertas de seguridad y Limbo</value>
+  </data>
+  <data name="Android_ProfilesAndEmulators" xml:space="preserve">
+    <value>Perfiles y emuladores</value>
+  </data>
+  <data name="Android_LimboHeader" xml:space="preserve">
+    <value>Limbo: {0} • {1}…</value>
+  </data>
+  <data name="Android_LimboGames" xml:space="preserve">
+    <value>Juegos: {0}</value>
+  </data>
+  <data name="Android_MainProfile" xml:space="preserve">
+    <value>Main</value>
+  </data>
+  <data name="Android_Linking" xml:space="preserve">
+    <value>Vinculando…</value>
+  </data>
+  <data name="Android_LinkToMain" xml:space="preserve">
+    <value>Vincular a Main</value>
+  </data>
+  <data name="Android_NewProfileDots" xml:space="preserve">
+    <value>Nuevo perfil…</value>
+  </data>
+  <data name="Android_NoMappedProfilesYet" xml:space="preserve">
+    <value>Aún no hay perfiles asignados.</value>
+  </data>
+  <data name="Android_OneProfile" xml:space="preserve">
+    <value>1 perfil</value>
+  </data>
+  <data name="Android_NProfiles" xml:space="preserve">
+    <value>{0} perfiles</value>
+  </data>
+  <data name="Android_TapToManageProfiles" xml:space="preserve">
+    <value>{0} • toca para gestionar y renombrar</value>
+  </data>
+  <data name="Android_SecurityAndApprovedApps" xml:space="preserve">
+    <value>Seguridad y apps aprobadas</value>
+  </data>
+  <data name="Android_RequestLabel" xml:space="preserve">
+    <value>Solicitud: {0} ({1})</value>
+  </data>
+  <data name="Android_Approve" xml:space="preserve">
+    <value>Aprobar</value>
+  </data>
+  <data name="Android_Reject" xml:space="preserve">
+    <value>Rechazar</value>
+  </data>
+  <data name="Android_ApprovedAppsCount" xml:space="preserve">
+    <value>Apps aprobadas ({0})</value>
+  </data>
+  <data name="Android_NoApprovedApps" xml:space="preserve">
+    <value>No hay apps aprobadas. Todas las llamadas externas al puente com.cloudredirect.bridge se bloquean hasta que las apruebes.</value>
+  </data>
+  <data name="Android_Block" xml:space="preserve">
+    <value>Bloquear</value>
+  </data>
+  <data name="Android_Revoke" xml:space="preserve">
+    <value>Revocar</value>
+  </data>
+  <data name="Android_BlockedAppsCount" xml:space="preserve">
+    <value>Apps bloqueadas ({0})</value>
+  </data>
+  <data name="Android_NoBlockedApps" xml:space="preserve">
+    <value>No hay apps bloqueadas.</value>
+  </data>
+  <data name="Android_Unblock" xml:space="preserve">
+    <value>Desbloquear</value>
+  </data>
+  <data name="Android_SettingsGDrive" xml:space="preserve">
+    <value>Ajustes de Google Drive</value>
+  </data>
+  <data name="Android_SettingsOneDrive" xml:space="preserve">
+    <value>Ajustes de OneDrive</value>
+  </data>
+  <data name="Android_SettingsR2" xml:space="preserve">
+    <value>Ajustes de Cloudflare R2</value>
+  </data>
+  <data name="Android_SettingsS3" xml:space="preserve">
+    <value>Ajustes de S3</value>
+  </data>
+  <data name="Android_SettingsWebDav" xml:space="preserve">
+    <value>Ajustes de WebDAV</value>
+  </data>
+  <data name="Android_TransferChangeProvider" xml:space="preserve">
+    <value>Transferencia / Cambiar proveedor</value>
+  </data>
+  <data name="Android_ActiveProvider" xml:space="preserve">
+    <value>Activo: {0}</value>
+  </data>
+  <data name="Android_ProviderGDrive" xml:space="preserve">
+    <value>Google Drive (OAuth)</value>
+  </data>
+  <data name="Android_ProviderOneDrive" xml:space="preserve">
+    <value>OneDrive (OAuth)</value>
+  </data>
+  <data name="Android_ProviderR2" xml:space="preserve">
+    <value>Cloudflare R2 (recomendado)</value>
+  </data>
+  <data name="Android_ProviderS3" xml:space="preserve">
+    <value>S3 genérico (AWS / MinIO / B2)</value>
+  </data>
+  <data name="Android_ProviderWebDav" xml:space="preserve">
+    <value>WebDAV</value>
+  </data>
+  <data name="Android_GDriveClaspNote" xml:space="preserve">
+    <value>Nota: la clave compartida predeterminada (clasp) no se recomienda para migraciones v3 → v4 o transferencias pesadas por los límites HTTP 403 de Google.</value>
+  </data>
+  <data name="Android_GDriveCreateClientIdTitle" xml:space="preserve">
+    <value>Cómo crear un Client ID gratuito (elimina límites 403):</value>
+  </data>
+  <data name="Android_GDriveStep1" xml:space="preserve">
+    <value>1. Abre Google Cloud Console y crea un proyecto
+</value>
+  </data>
+  <data name="Android_GDriveStep2" xml:space="preserve">
+    <value>2. Habilita «Google Drive API» en la Biblioteca de APIs
+</value>
+  </data>
+  <data name="Android_GDriveStep3" xml:space="preserve">
+    <value>3. Pantalla de consentimiento OAuth → Externo → añade tu correo en Usuarios de prueba
+</value>
+  </data>
+  <data name="Android_GDriveStep4" xml:space="preserve">
+    <value>4. Credenciales → Crear credenciales → ID de cliente OAuth → App de escritorio
+</value>
+  </data>
+  <data name="Android_GDriveStep5" xml:space="preserve">
+    <value>5. Pega el Client ID y Client Secret abajo</value>
+  </data>
+  <data name="Android_OpenGoogleCloudConsole" xml:space="preserve">
+    <value>Abrir Google Cloud Console</value>
+  </data>
+  <data name="Android_CustomClientIdOpt" xml:space="preserve">
+    <value>Client ID personalizado (opcional)</value>
+  </data>
+  <data name="Android_CustomClientSecretOpt" xml:space="preserve">
+    <value>Client Secret personalizado (opcional)</value>
+  </data>
+  <data name="Android_OneDriveReauthDesc" xml:space="preserve">
+    <value>Vuelve a autenticar tu cuenta de Microsoft OneDrive mediante OAuth.</value>
+  </data>
+  <data name="Android_R2AccountId" xml:space="preserve">
+    <value>Account ID (32 hex)</value>
+  </data>
+  <data name="Android_AccessKeyId" xml:space="preserve">
+    <value>Access Key ID</value>
+  </data>
+  <data name="Android_SecretAccessKey" xml:space="preserve">
+    <value>Secret Access Key</value>
+  </data>
+  <data name="Android_Bucket" xml:space="preserve">
+    <value>Bucket</value>
+  </data>
+  <data name="Android_CustomEndpointOpt" xml:space="preserve">
+    <value>Endpoint personalizado (opcional)</value>
+  </data>
+  <data name="Android_S3EndpointHint" xml:space="preserve">
+    <value>Endpoint (ej. https://s3.eu-central-1.amazonaws.com)</value>
+  </data>
+  <data name="Android_S3RegionHint" xml:space="preserve">
+    <value>Región (ej. us-east-1)</value>
+  </data>
+  <data name="Android_KeyPrefixOpt" xml:space="preserve">
+    <value>Prefijo de clave (opcional)</value>
+  </data>
+  <data name="Android_WebDavUrl" xml:space="preserve">
+    <value>URL de WebDAV</value>
+  </data>
+  <data name="Android_Username" xml:space="preserve">
+    <value>Usuario</value>
+  </data>
+  <data name="Android_Password" xml:space="preserve">
+    <value>Contraseña</value>
+  </data>
+  <data name="Android_SignInGoogle" xml:space="preserve">
+    <value>Iniciar sesión con Google</value>
+  </data>
+  <data name="Android_SignInOneDrive" xml:space="preserve">
+    <value>Iniciar sesión con OneDrive</value>
+  </data>
+  <data name="Android_SaveR2" xml:space="preserve">
+    <value>Guardar R2</value>
+  </data>
+  <data name="Android_SaveS3" xml:space="preserve">
+    <value>Guardar S3</value>
+  </data>
+  <data name="Android_SaveWebDav" xml:space="preserve">
+    <value>Guardar WebDAV</value>
+  </data>
+  <data name="Android_MigPausingAfterGame" xml:space="preserve">
+    <value>Pausando tras el juego actual…</value>
+  </data>
+  <data name="Android_MigPreparing" xml:space="preserve">
+    <value>Preparando migración v3 → v4…</value>
+  </data>
+  <data name="Android_MigInProgress" xml:space="preserve">
+    <value>Migración v3 → v4 en curso…</value>
+  </data>
+  <data name="Android_MigPausingAfterApp" xml:space="preserve">
+    <value>Pausando tras App {0}…</value>
+  </data>
+  <data name="Android_MigFinalizing" xml:space="preserve">
+    <value>Finalizando migración v4 ({0}/{1})…</value>
+  </data>
+  <data name="Android_MigProgress" xml:space="preserve">
+    <value>Migración v3 → v4: {0}/{1} juegos{2}</value>
+  </data>
+  <data name="Android_MigScanning" xml:space="preserve">
+    <value>escaneando…</value>
+  </data>
+  <data name="Android_MigCompleted" xml:space="preserve">
+    <value>¡Migración a v4 completada! ({0} juegos)</value>
+  </data>
+  <data name="Android_MigPaused" xml:space="preserve">
+    <value>Migración en pausa ({0}/{1}). Toca Reanudar cuando quieras.</value>
+  </data>
+  <data name="Android_MigRateLimit" xml:space="preserve">
+    <value>Límite de Google Drive: {0}/{1} migrados ({2} por reintentar). Toca Reanudar.</value>
+  </data>
+  <data name="Android_MigInterrupted" xml:space="preserve">
+    <value>Migración interrumpida ({0}/{1}). El progreso está guardado.</value>
+  </data>
+  <data name="Android_MigError" xml:space="preserve">
+    <value>Error de migración: {0}</value>
+  </data>
+  <data name="Android_OAuthSigningIn" xml:space="preserve">
+    <value>Iniciando sesión en {0}…</value>
+  </data>
+  <data name="Android_OAuthUnsupported" xml:space="preserve">
+    <value>OAuth solo es compatible con gdrive o onedrive</value>
+  </data>
+  <data name="Android_SyncInProgress" xml:space="preserve">
+    <value>Sincronización en curso…</value>
+  </data>
+  <data name="Android_SyncNotifChannel" xml:space="preserve">
+    <value>Actividad de CloudRedirect</value>
+  </data>
+  <data name="Android_ApprovalApprovedToast" xml:space="preserve">
+    <value>{0} aprobada para CloudRedirect</value>
+  </data>
+  <data name="Android_ApprovalBlockedToast" xml:space="preserve">
+    <value>{0} bloqueada</value>
+  </data>
+  <data name="Android_LimboNotifTitle" xml:space="preserve">
+    <value>Nuevo perfil de {0} detectado</value>
+  </data>
+  <data name="Android_LimboNotifBody" xml:space="preserve">
+    <value>Perfil {0}… (juego {1}) pendiente: abre CloudRedirect para vincularlo a Main o crear uno nuevo.</value>
+  </data>
+  <data name="Android_AccessReqBody" xml:space="preserve">
+    <value>{0} ({1}) quiere sincronizar partidas ({2}).</value>
+  </data>
+  <data name="Android_AccessReqTitle" xml:space="preserve">
+    <value>Solicitud de acceso a CloudRedirect</value>
+  </data>
+  <data name="Android_SecurityChannel" xml:space="preserve">
+    <value>Seguridad y perfiles de CloudRedirect</value>
+  </data>
+  <data name="Android_BridgeBlocked" xml:space="preserve">
+    <value>App bloqueada en CloudRedirect</value>
+  </data>
+  <data name="Android_BridgeBlockedByUser" xml:space="preserve">
+    <value>App bloqueada por el usuario</value>
+  </data>
+  <data name="Android_BridgeNotApproved" xml:space="preserve">
+    <value>App aún no aprobada en CloudRedirect</value>
+  </data>
 </root>

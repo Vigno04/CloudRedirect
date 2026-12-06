@@ -451,7 +451,32 @@ public partial class AppsPage : Page
         }
     }
 
-    /// <summary>Per-card Review/Collapse toggle for the orphan detail panel.</summary>
+    /// <summary>Opens the game details/snapshots window when a game card is clicked.</summary>
+    private void AppCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AppInfo app })
+        {
+            e.Handled = true;
+            ShowGameSnapshots(app);
+        }
+    }
+
+    private void ShowGameSnapshots(AppInfo app)
+    {
+        var popup = new Windows.GameSnapshotsWindow(
+            app.DisplayName,
+            app.AppId,
+            app.AccountId,
+            app.HeaderUrl,
+            app.ChangeNumber,
+            app.FileCount,
+            app.TotalSize)
+        {
+            Owner = Window.GetWindow(this)
+        };
+        popup.ShowDialog();
+    }
+
     private void OrphansToggle_Click(object sender, RoutedEventArgs e)
     {
         // Safe under virtualization (no visual-tree walking).

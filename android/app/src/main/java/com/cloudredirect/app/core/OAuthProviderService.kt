@@ -71,11 +71,11 @@ class OAuthProviderService(
         if (getCustomGDriveClientId().isNotBlank()) getCustomGDriveClientSecret() else GDRIVE_CLIENT_SECRET
 
     suspend fun authorizeOAuth(provider: String): Result<String> = withContext(Dispatchers.IO) {
-        SyncKeepAliveService.hold(context, "Accesso ${provider.uppercase()} in corso…") {
+        SyncKeepAliveService.hold(context, context.getString(com.cloudredirect.app.R.string.android_oauth_signing_in, provider.uppercase())) {
             runCatching {
                 val lower = provider.lowercase()
                 require(lower == "gdrive" || lower == "onedrive") {
-                    "OAuth è supportato solo per gdrive o onedrive"
+                    context.getString(com.cloudredirect.app.R.string.android_oauth_unsupported)
                 }
 
             val state = randomUrlSafe(24)

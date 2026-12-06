@@ -297,8 +297,8 @@ object AppApprovalStore {
         postAlertNotification(
             ctx,
             NOTIF_LIMBO_ID,
-            "Nuovo profilo ${system.uppercase()} rilevato",
-            "Profilo $shortId… (gioco $gameId) in attesa: apri CloudRedirect per collegarlo a Main o crearne uno nuovo."
+            ctx.getString(com.cloudredirect.app.R.string.android_limbo_notif_title, system.uppercase()),
+            ctx.getString(com.cloudredirect.app.R.string.android_limbo_notif_body, shortId, gameId)
         )
     }
 
@@ -310,7 +310,7 @@ object AppApprovalStore {
         requestedSystem: String
     ) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        ensureChannel(nm)
+        ensureChannel(ctx, nm)
 
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -345,25 +345,25 @@ object AppApprovalStore {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val message = "$label ($packageName) vuole sincronizzare i salvataggi ($requestedSystem)."
+        val message = ctx.getString(com.cloudredirect.app.R.string.android_access_req_body, label, packageName, requestedSystem)
         val notif = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Richiesta accesso CloudRedirect")
+            .setContentTitle(ctx.getString(com.cloudredirect.app.R.string.android_access_req_title))
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setContentIntent(openPi)
-            .addAction(0, "Approva", approvePi)
-            .addAction(0, "Blocca", blockPi)
+            .addAction(0, ctx.getString(com.cloudredirect.app.R.string.android_approve), approvePi)
+            .addAction(0, ctx.getString(com.cloudredirect.app.R.string.android_block), blockPi)
             .build()
         runCatching { nm.notify(NOTIF_APPROVAL_ID, notif) }
     }
 
-    private fun ensureChannel(nm: NotificationManager) {
+    private fun ensureChannel(ctx: Context, nm: NotificationManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
-                "Sicurezza e Profili CloudRedirect",
+                ctx.getString(com.cloudredirect.app.R.string.android_security_channel),
                 NotificationManager.IMPORTANCE_HIGH
             )
             nm.createNotificationChannel(ch)
@@ -372,7 +372,7 @@ object AppApprovalStore {
 
     private fun postAlertNotification(ctx: Context, id: Int, title: String, message: String) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        ensureChannel(nm)
+        ensureChannel(ctx, nm)
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("open_tab", "settings")

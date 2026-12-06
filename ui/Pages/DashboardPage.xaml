@@ -17,11 +17,15 @@
                     Padding="16"
                     Margin="0,0,0,16">
                 <DockPanel>
-                    <ui:Button Content="{res:Loc Dashboard_UpdateNow}"
-                               Appearance="Success"
-                               DockPanel.Dock="Right"
-                               VerticalAlignment="Center"
-                               Click="UpdateDll_Click" />
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <ui:Button Content="{res:Loc AppUpdate_Skip}"
+                                   Appearance="Secondary"
+                                   Margin="0,0,8,0"
+                                   Click="SkipDllUpdate_Click" />
+                        <ui:Button Content="{res:Loc Dashboard_UpdateNow}"
+                                   Appearance="Success"
+                                   Click="UpdateDll_Click" />
+                    </StackPanel>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock Text="{res:Loc Dashboard_UpdateAvailable}"
                                    FontWeight="SemiBold" FontSize="14"

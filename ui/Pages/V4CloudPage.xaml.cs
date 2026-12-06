@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using CloudRedirect.Resources;
 using CloudRedirect.Services;
 
@@ -14,47 +15,26 @@ namespace CloudRedirect.Pages;
 
 public partial class V4CloudPage : Page
 {
-    private sealed record V4GameItem(string System, string Profile, string GameId, string Title, ulong Cn, int FileCount, string DeviceName)
-    {
-        public override string ToString() =>
-            $"[{System.ToUpperInvariant()}] {(string.IsNullOrWhiteSpace(Title) ? GameId : Title)} — CN #{Cn} ({FileCount} file)";
-    }
-
-    private sealed record V4SnapshotItem(ulong Cn, long Ts, string DeviceName, string Platform, bool Pinned, int FileCount, string Note)
-    {
-        public override string ToString()
-        {
-            var dt = Ts > 0 ? DateTimeOffset.FromUnixTimeSeconds(Ts).LocalDateTime.ToString("dd/MM/yy HH:mm") : "";
-            var pin = Pinned ? " ★" : "";
-            var noteStr = string.IsNullOrWhiteSpace(Note) ? "" : $" — {Note}";
-            return $"CN #{Cn}{pin} • {dt} • {DeviceName} ({Platform}) • {FileCount} file{noteStr}";
-        }
-    }
-
     private sealed record BridgeAppItem(string Status, string AppId, string AppName, string System)
     {
-        public override string ToString() => $"[{Status}] {AppName} ({AppId}) • system: {System}";
+        public override string ToString() => $"[{Status}] {AppName} ({AppId}) \u2022 system: {System}";
     }
 
     private string _provider = "gdrive";
     private string _v3AccountId = "";
-    private List<V4GameItem> _allGames = new();
-    private V4GameItem? _selectedGame;
     private string? _pauseFlagPath;
 
     public V4CloudPage()
     {
         InitializeComponent();
-        Loaded += async (_, _) => await RefreshAsync();
+        Loaded += async (_, _) => await LoadCachedThenRefreshAsync();
     }
 
     private static string DetectConfiguredProvider()
     {
         try
         {
-            string cfgPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "CloudRedirect", "config.json");
+            string cfgPath = SteamDetector.GetConfigFilePath();
             if (File.Exists(cfgPath))
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
@@ -66,60 +46,147 @@ public partial class V4CloudPage : Page
         return "gdrive";
     }
 
+    private async Task LoadCachedThenRefreshAsync()
+    {
+        _provider = DetectConfiguredProvider();
+
+        // Paint cached overview immediately so navigation feels instant
+        var cached = V4CacheService.Load(_provider);
+        if (cached != null)
+            ApplyOverviewToUi(cached);
+
+        await RefreshAsync();
+    }
+
+    private void ApplyOverviewToUi(V4OverviewCache data)
+    {
+        string kind = string.IsNullOrWhiteSpace(data.FormatKind) ? "unknown" : data.FormatKind;
+        StatusSubtitle.Text = S.Format("V4_StatusFormat", data.Provider.ToUpperInvariant(), kind.ToUpperInvariant());
+        _v3AccountId = data.V3AccountId;
+
+        FormatBadge.Visibility = Visibility.Visible;
+        if (kind == "v4")
+        {
+            FormatBadgeText.Text = "v4 Active";
+            FormatBadge.Background = new SolidColorBrush(Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
+            FormatBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
+            FormatBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xDC, 0x6B));
+        }
+        else if (kind is "v3" or "migration_in_progress")
+        {
+            FormatBadgeText.Text = kind == "migration_in_progress" ? "Migration Paused" : "v3 Legacy";
+            FormatBadge.Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xB9, 0x00));
+            FormatBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xB9, 0x00));
+            FormatBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x6B));
+        }
+        else
+        {
+            FormatBadgeText.Text = kind.ToUpperInvariant();
+            FormatBadge.Background = new SolidColorBrush(Color.FromArgb(0x28, 0x80, 0x80, 0x80));
+            FormatBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x99, 0x99, 0x99));
+            FormatBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
+
+        if (kind is "v3" or "migration_in_progress")
+        {
+            MigrationCard.Visibility = Visibility.Visible;
+            StartMigrateBtn.Content = kind == "migration_in_progress"
+                ? S.Get("V4_ResumeMigration")
+                : S.Get("V4_StartMigration");
+        }
+        else
+        {
+            MigrationCard.Visibility = Visibility.Collapsed;
+        }
+
+        if (kind == "v4" && data.Games.Count > 0)
+        {
+            var systems = data.Games
+                .Select(g => g.System)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(s => s.Equals("steam", StringComparison.OrdinalIgnoreCase) ? "Steam"
+                           : s.Equals("switch", StringComparison.OrdinalIgnoreCase) ? "Switch"
+                           : s.ToUpperInvariant())
+                .ToList();
+            string sysText = systems.Count > 0 ? $" across {string.Join(", ", systems)}" : "";
+            OverviewSummaryText.Text =
+                $"{data.Games.Count} game{(data.Games.Count == 1 ? "" : "s")} synced in Cloud v4{sysText}. " +
+                "Open any game in Apps to view its snapshot timeline, pin snapshots, or roll back.";
+        }
+        else
+        {
+            OverviewSummaryText.Text =
+                "Per-game Cloud v4 snapshots, pinning, and rollback are available directly inside Apps when you open a game.";
+        }
+
+        StatsSummaryText.Text = data.HasStats
+            ? S.Format("V4_StatsSummary",
+                data.TotalMinutes / 60, data.TotalMinutes % 60,
+                data.PcMinutes / 60, data.PcMinutes % 60,
+                data.AndroidMinutes / 60, data.AndroidMinutes % 60)
+            : S.Get("V4_NoStats");
+    }
+
     private async Task RefreshAsync()
     {
         _provider = DetectConfiguredProvider();
         RefreshBtn.IsEnabled = false;
-        StatusSubtitle.Text = S.Format("V4_StatusChecking", _provider.ToUpperInvariant());
+        if (V4CacheService.Load(_provider) == null)
+            StatusSubtitle.Text = S.Format("V4_StatusChecking", _provider.ToUpperInvariant());
 
         try
         {
             using var fmtDoc = await V4CliService.DetectFormatAsync(_provider);
-            string kind = fmtDoc?.RootElement.TryGetProperty("kind", out var kp) == true ? (kp.GetString() ?? "error") : "error";
-            StatusSubtitle.Text = S.Format("V4_StatusFormat", _provider.ToUpperInvariant(), kind.ToUpperInvariant());
+            string kind = fmtDoc?.RootElement.TryGetProperty("kind", out var kp) == true
+                ? (kp.GetString() ?? "error")
+                : "error";
 
-            if (kind is "v3" or "migration_in_progress")
+            string v3Acct = "";
+            if (fmtDoc?.RootElement.TryGetProperty("v3_accounts", out var accts) == true &&
+                accts.ValueKind == JsonValueKind.Array && accts.GetArrayLength() > 0)
             {
-                if (fmtDoc!.RootElement.TryGetProperty("v3_accounts", out var accts) && accts.ValueKind == JsonValueKind.Array && accts.GetArrayLength() > 0)
-                    _v3AccountId = accts[0].GetString() ?? "";
-                MigrationCard.Visibility = Visibility.Visible;
-                StartMigrateBtn.Content = kind == "migration_in_progress" ? S.Get("V4_ResumeMigration") : S.Get("V4_StartMigration");
+                v3Acct = accts[0].GetString() ?? "";
             }
-            else
+
+            var overview = new V4OverviewCache
             {
-                MigrationCard.Visibility = Visibility.Collapsed;
-            }
+                Provider = _provider,
+                FormatKind = kind,
+                V3AccountId = v3Acct
+            };
 
             if (kind == "v4")
             {
                 using var lgDoc = await V4CliService.ListGamesAsync(_provider);
-                var list = new List<V4GameItem>();
                 if (lgDoc?.RootElement.TryGetProperty("games", out var gArr) == true && gArr.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var g in gArr.EnumerateArray())
                     {
-                        list.Add(new V4GameItem(
-                            g.TryGetProperty("system", out var sp) ? sp.GetString() ?? "" : "",
-                            g.TryGetProperty("profile", out var pp) ? pp.GetString() ?? "" : "",
-                            g.TryGetProperty("game_id", out var gp) ? gp.GetString() ?? "" : "",
-                            g.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "",
-                            g.TryGetProperty("cn", out var cp) ? cp.GetUInt64() : 0UL,
-                            g.TryGetProperty("file_count", out var fp) ? fp.GetInt32() : 0,
-                            g.TryGetProperty("device_name", out var dp) ? dp.GetString() ?? "" : ""
-                        ));
+                        overview.Games.Add(new V4CachedGame
+                        {
+                            System = g.TryGetProperty("system", out var sp) ? sp.GetString() ?? "" : "",
+                            Profile = g.TryGetProperty("profile", out var pp) ? pp.GetString() ?? "" : "",
+                            GameId = g.TryGetProperty("game_id", out var gp) ? gp.GetString() ?? "" : "",
+                            Title = g.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "",
+                            Cn = g.TryGetProperty("cn", out var cp) ? cp.GetUInt64() : 0UL,
+                            FileCount = g.TryGetProperty("file_count", out var fp) ? fp.GetInt32() : 0,
+                            DeviceName = g.TryGetProperty("device_name", out var dp) ? dp.GetString() ?? "" : ""
+                        });
                     }
                 }
-                _allGames = list;
-                RebuildSystemFilterOptions();
-                ApplyFilter();
 
-                var profilePairs = list
+                var profilePairs = overview.Games
                     .Where(x => !string.IsNullOrWhiteSpace(x.System) && !string.IsNullOrWhiteSpace(x.Profile))
                     .Select(x => (x.System, x.Profile))
                     .Distinct()
                     .ToList();
-                await LoadStatsSummaryAsync(profilePairs);
+
+                await PopulateStatsAsync(overview, profilePairs);
             }
+
+            V4CacheService.Save(overview);
+            ApplyOverviewToUi(overview);
 
             await RefreshBridgeAppsAsync();
         }
@@ -133,43 +200,7 @@ public partial class V4CloudPage : Page
         }
     }
 
-    private void RebuildSystemFilterOptions()
-    {
-        if (SystemFilterBox == null) return;
-        string prevTag = (SystemFilterBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
-        SystemFilterBox.Items.Clear();
-        SystemFilterBox.Items.Add(new ComboBoxItem { Content = S.Get("V4_FilterAll"), Tag = "all" });
-        var systems = _allGames
-            .Select(g => g.System.ToLowerInvariant())
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Distinct()
-            .OrderBy(s => s)
-            .ToList();
-        if (systems.Count == 0)
-        {
-            systems.Add("steam");
-            systems.Add("switch");
-        }
-        int selectIdx = 0;
-        for (int i = 0; i < systems.Count; i++)
-        {
-            string s = systems[i];
-            string label = s switch
-            {
-                "steam" => "Steam",
-                "switch" => "Switch",
-                "switch2" => "Switch 2",
-                "ps2" => "PS2",
-                "psp" => "PSP",
-                _ => char.ToUpperInvariant(s[0]) + s[1..]
-            };
-            SystemFilterBox.Items.Add(new ComboBoxItem { Content = label, Tag = s });
-            if (s.Equals(prevTag, StringComparison.OrdinalIgnoreCase)) selectIdx = i + 1;
-        }
-        SystemFilterBox.SelectedIndex = selectIdx;
-    }
-
-    private async Task LoadStatsSummaryAsync(List<(string System, string Profile)> profilePairs)
+    private async Task PopulateStatsAsync(V4OverviewCache overview, List<(string System, string Profile)> profilePairs)
     {
         long totalMins = 0, pcMins = 0, androidMins = 0;
         bool anyFound = false;
@@ -191,9 +222,10 @@ public partial class V4CloudPage : Page
                 }
             }
         }
-        StatsSummaryText.Text = anyFound
-            ? S.Format("V4_StatsSummary", totalMins / 60, totalMins % 60, pcMins / 60, pcMins % 60, androidMins / 60, androidMins % 60)
-            : S.Get("V4_NoStats");
+        overview.HasStats = anyFound;
+        overview.TotalMinutes = totalMins;
+        overview.PcMinutes = pcMins;
+        overview.AndroidMinutes = androidMins;
     }
 
     private async Task RefreshBridgeAppsAsync()
@@ -222,6 +254,14 @@ public partial class V4CloudPage : Page
             AddBucket("blocked", S.Get("V4_StatusBlocked"));
         }
         BridgeAppsList.ItemsSource = items;
+        BridgeEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        BridgeAppsList.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OpenAppsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow mw)
+            mw.NavigateToApps();
     }
 
     private async void ApproveBridgeAppBtn_Click(object sender, RoutedEventArgs e)
@@ -245,68 +285,7 @@ public partial class V4CloudPage : Page
         await RefreshBridgeAppsAsync();
     }
 
-    private void ApplyFilter()
-    {
-        if (GamesList == null || GamesHeader == null || SystemFilterBox == null) return;
-        string tag = (SystemFilterBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "all";
-        var filtered = tag == "all" ? _allGames : _allGames.Where(g => g.System.Equals(tag, StringComparison.OrdinalIgnoreCase)).ToList();
-        GamesHeader.Text = S.Format("V4_GamesHeader", filtered.Count);
-        GamesList.ItemsSource = filtered;
-    }
-
-    private void SystemFilterBox_SelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();
-
     private async void RefreshBtn_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
-
-    private async void GamesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        _selectedGame = GamesList.SelectedItem as V4GameItem;
-        if (_selectedGame == null)
-        {
-            SnapshotsList.ItemsSource = null;
-            PinBtn.IsEnabled = false;
-            RollbackBtn.IsEnabled = false;
-            return;
-        }
-        TimelineHeader.Text = S.Format("V4_TimelineGame", string.IsNullOrWhiteSpace(_selectedGame.Title) ? _selectedGame.GameId : _selectedGame.Title, _selectedGame.Cn);
-        using var doc = await V4CliService.FetchGameStateAsync(_provider, _selectedGame.System, _selectedGame.Profile, _selectedGame.GameId);
-        var snaps = new List<V4SnapshotItem>();
-        if (doc?.RootElement.TryGetProperty("state", out var st) == true &&
-            st.TryGetProperty("recent_snapshots", out var arr) && arr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var s in arr.EnumerateArray())
-            {
-                snaps.Add(new V4SnapshotItem(
-                    s.TryGetProperty("cn", out var c) ? c.GetUInt64() : 0UL,
-                    s.TryGetProperty("ts", out var t) ? t.GetInt64() : 0L,
-                    s.TryGetProperty("device_name", out var d) ? d.GetString() ?? "" : "",
-                    s.TryGetProperty("platform", out var p) ? p.GetString() ?? "" : "",
-                    s.TryGetProperty("pinned", out var pin) && pin.GetBoolean(),
-                    s.TryGetProperty("file_count", out var fc) ? fc.GetInt32() : 0,
-                    s.TryGetProperty("note", out var n) ? n.GetString() ?? "" : ""
-                ));
-            }
-        }
-        SnapshotsList.ItemsSource = snaps;
-        PinBtn.IsEnabled = snaps.Count > 0;
-        RollbackBtn.IsEnabled = snaps.Count > 0;
-    }
-
-    private async void PinBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selectedGame == null || SnapshotsList.SelectedItem is not V4SnapshotItem snap) return;
-        await V4CliService.PinSnapshotAsync(_provider, _selectedGame.System, _selectedGame.Profile, _selectedGame.GameId, snap.Cn, !snap.Pinned);
-        GamesList_SelectionChanged(sender, null!);
-    }
-
-    private async void RollbackBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selectedGame == null || SnapshotsList.SelectedItem is not V4SnapshotItem snap) return;
-        string tempDir = Path.Combine(V4CliService.LocalV4Root, "rollback_tmp", _selectedGame.GameId);
-        Directory.CreateDirectory(tempDir);
-        await V4CliService.RollbackGameAsync(_provider, _selectedGame.System, _selectedGame.Profile, _selectedGame.GameId, snap.Cn, tempDir);
-        await RefreshAsync();
-    }
 
     private async void StartMigrateBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -356,6 +335,7 @@ public partial class V4CloudPage : Page
         MigrationStatusText.Text = ok ? S.Get("V4_MigrationDone") : S.Get("V4_MigrationPaused");
         StartMigrateBtn.IsEnabled = true;
         PauseMigrateBtn.Visibility = Visibility.Collapsed;
+        V4CacheService.Invalidate();
         await RefreshAsync();
     }
 

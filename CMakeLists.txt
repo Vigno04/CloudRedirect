@@ -22,7 +22,31 @@ endif()
 if(NOT CR_RELEASE_VERSION)
     set(CR_RELEASE_VERSION "0.0.0")
 endif()
+set(CR_NUMERIC_VERSION "${CR_RELEASE_VERSION}")
 set(CR_RELEASE_VERSION "${CR_RELEASE_VERSION}${CR_PRERELEASE}")
+
+string(REGEX MATCH "<WindowsRevision>([^<]*)</WindowsRevision>" _ "${VERSION_PROPS_CONTENT}")
+set(CR_WIN_REV "${CMAKE_MATCH_1}")
+if(NOT CR_WIN_REV MATCHES "^[0-9]+$")
+    set(CR_WIN_REV "0")
+endif()
+string(REPLACE "." ";" _CR_VER_PARTS "${CR_NUMERIC_VERSION}")
+list(LENGTH _CR_VER_PARTS _CR_VER_LEN)
+if(_CR_VER_LEN GREATER 0)
+    list(GET _CR_VER_PARTS 0 CR_VER_MAJOR)
+else()
+    set(CR_VER_MAJOR 0)
+endif()
+if(_CR_VER_LEN GREATER 1)
+    list(GET _CR_VER_PARTS 1 CR_VER_MINOR)
+else()
+    set(CR_VER_MINOR 0)
+endif()
+if(_CR_VER_LEN GREATER 2)
+    list(GET _CR_VER_PARTS 2 CR_VER_PATCH)
+else()
+    set(CR_VER_PATCH 0)
+endif()
 
 # ── Generate version string with git SHA ────────────────────────────────
 # Release builds may pass -DCR_GIT_SHA to pin the build id (e.g. when the build
@@ -109,8 +133,14 @@ set(PROVIDER_SOURCES
 )
 
 if(WIN32)
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/src/platform/win/version.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
+        @ONLY
+    )
     set(PLATFORM_SOURCES
         src/platform/win/dllmain.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
         src/platform/win/cr_api.cpp
         src/platform/win/cloud_intercept.cpp
         src/platform/win/sig_scanner.cpp

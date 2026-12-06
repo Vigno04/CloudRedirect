@@ -39,11 +39,11 @@ class AppApprovalReceiver : BroadcastReceiver() {
                         setOf("*")
                     )
                 }
-                Toast.makeText(context, "$label approvata per CloudRedirect", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(com.cloudredirect.app.R.string.android_approval_approved_toast, label), Toast.LENGTH_SHORT).show()
             }
             ACTION_BLOCK -> {
                 AppApprovalStore.blockApp(context, pkg, label, cert)
-                Toast.makeText(context, "$label bloccata", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(com.cloudredirect.app.R.string.android_approval_blocked_toast, label), Toast.LENGTH_SHORT).show()
             }
         }
 

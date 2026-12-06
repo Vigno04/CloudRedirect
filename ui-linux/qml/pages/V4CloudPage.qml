@@ -6,14 +6,12 @@ Page {
     id: v4Page
     title: "Cloud v4"
 
+    signal openAppsRequested()
+
     property string formatKind: "loading"
-    property var allGames: []
-    property var filteredGames: []
-    property var systemOptions: ["all"]
-    property string selectedSystem: "all"
+    property int v4GameCount: 0
+    property string v4SystemsSummary: ""
     property var v3Accounts: []
-    property var selectedGame: null
-    property var snapshots: []
     property var bridgeApps: []
     property string statusText: "Checking cloud v4 format..."
     property string statsSummary: "No v4 stats loaded yet."
@@ -22,38 +20,22 @@ Page {
         return backend ? (backend.providerName || "gdrive") : "gdrive"
     }
 
-    function applyFilter() {
-        if (selectedSystem === "all") {
-            filteredGames = allGames
-        } else {
-            var out = []
-            for (var i = 0; i < allGames.length; i++) {
-                if ((allGames[i].system || "").toLowerCase() === selectedSystem) out.push(allGames[i])
-            }
-            filteredGames = out
-        }
+    function applyOverview(data) {
+        if (!data) return
+        formatKind = data.formatKind || "error"
+        v3Accounts = data.v3Accounts || []
+        v4GameCount = data.gameCount || 0
+        v4SystemsSummary = data.systemsSummary || ""
+        statusText = (data.provider || activeProv()).toUpperCase() + " • Format: " + formatKind.toUpperCase()
+        statsSummary = data.statsSummary || "No v4 stats available yet."
     }
 
-    function rebuildSystems() {
-        var seen = {}
-        var opts = ["all"]
-        for (var i = 0; i < allGames.length; i++) {
-            var s = (allGames[i].system || "").toLowerCase()
-            if (s && !seen[s]) {
-                seen[s] = true
-                opts.push(s)
-            }
-        }
-        systemOptions = opts
-        if (opts.indexOf(selectedSystem) < 0) selectedSystem = "all"
-    }
-
-    function refreshStats(prov) {
+    function computeStatsSummary(prov, games) {
         var seenProf = {}
         var totalMins = 0, pcMins = 0, androidMins = 0
         var anyFound = false
-        for (var i = 0; i < allGames.length; i++) {
-            var g = allGames[i]
+        for (var i = 0; i < games.length; i++) {
+            var g = games[i]
             var k = g.system + "/" + g.profile
             if (!g.system || !g.profile || seenProf[k]) continue
             seenProf[k] = true
@@ -72,7 +54,7 @@ Page {
                 }
             } catch (e) {}
         }
-        statsSummary = anyFound
+        return anyFound
             ? ("Playtime v4: " + Math.floor(totalMins / 60) + "h " + (totalMins % 60) + "m  •  PC: " +
                Math.floor(pcMins / 60) + "h " + (pcMins % 60) + "m  •  Android: " +
                Math.floor(androidMins / 60) + "h " + (androidMins % 60) + "m")
@@ -104,16 +86,16 @@ Page {
         }
     }
 
-    function loadSnapshots(game) {
-        selectedGame = game
-        snapshots = []
-        if (!game || !backend) return
-        try {
-            var res = JSON.parse(backend.runV4Cli("v4-fetch-state", [activeProv(), game.system, game.profile, game.game_id]))
-            if (res && res.state && res.state.recent_snapshots) {
-                snapshots = res.state.recent_snapshots
+    function loadCachedThenRefresh() {
+        if (!backend) return
+        var prov = activeProv()
+        if (prov && prov !== "local") {
+            var cachedJson = backend.loadV4Cache(prov)
+            if (cachedJson) {
+                try { applyOverview(JSON.parse(cachedJson)) } catch (e) {}
             }
-        } catch (e) {}
+        }
+        refreshV4()
     }
 
     function refreshV4() {
@@ -126,23 +108,47 @@ Page {
         }
         try {
             var fmt = JSON.parse(backend.runV4Cli("v4-detect-format", [prov]))
-            formatKind = fmt.kind || "error"
-            v3Accounts = fmt.v3_accounts || []
-            statusText = prov.toUpperCase() + " • Format: " + formatKind.toUpperCase()
-            if (formatKind === "v4") {
+            var kind = fmt.kind || "error"
+            var accts = fmt.v3_accounts || []
+            var gameCount = 0
+            var sysSummary = ""
+            var stSummary = "No v4 stats available yet."
+
+            if (kind === "v4") {
                 var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
-                allGames = lg.games || []
-                rebuildSystems()
-                applyFilter()
-                refreshStats(prov)
+                var games = lg.games || []
+                gameCount = games.length
+
+                var seenSys = {}
+                var sysNames = []
+                for (var i = 0; i < games.length; i++) {
+                    var s = (games[i].system || "").toLowerCase()
+                    if (s && !seenSys[s]) {
+                        seenSys[s] = true
+                        sysNames.push(s === "steam" ? "Steam" : s === "switch" ? "Switch" : s.toUpperCase())
+                    }
+                }
+                if (sysNames.length > 0) sysSummary = sysNames.join(", ")
+                stSummary = computeStatsSummary(prov, games)
             }
+
+            var overview = {
+                provider: prov,
+                formatKind: kind,
+                v3Accounts: accts,
+                gameCount: gameCount,
+                systemsSummary: sysSummary,
+                statsSummary: stSummary
+            }
+            backend.saveV4Cache(prov, JSON.stringify(overview))
+            applyOverview(overview)
         } catch (e) {
             statusText = "Error loading v4: " + e
         }
         refreshBridgeApps()
     }
 
-    Component.onCompleted: refreshV4()
+    Component.onCompleted: loadCachedThenRefresh()
 
     ScrollView {
         anchors.fill: parent
@@ -165,18 +171,67 @@ Page {
                     elide: Text.ElideRight
                 }
 
-                ComboBox {
-                    id: systemCombo
-                    model: systemOptions
-                    onActivated: {
-                        selectedSystem = currentText
-                        applyFilter()
-                    }
-                }
-
                 Button {
                     text: "Refresh"
                     onClicked: refreshV4()
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+
+                RowLayout {
+                    anchors.fill: parent
+                    spacing: 12
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        RowLayout {
+                            spacing: 8
+                            Label {
+                                text: "Unified Multi-System Sync"
+                                font.bold: true
+                            }
+                            Label {
+                                visible: formatKind !== "loading"
+                                text: formatKind === "v4" ? "v4 Active"
+                                    : formatKind === "migration_in_progress" ? "Migration Paused"
+                                    : formatKind === "v3" ? "v3 Legacy"
+                                    : formatKind.toUpperCase()
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: formatKind === "v4" ? "#8CD15E"
+                                     : (formatKind === "v3" || formatKind === "migration_in_progress") ? "#f59e0b"
+                                     : "#999999"
+                            }
+                        }
+
+                        Label {
+                            text: {
+                                if (formatKind === "v4" && v4GameCount > 0) {
+                                    var sysPart = v4SystemsSummary ? (" across " + v4SystemsSummary) : ""
+                                    return v4GameCount + " game" + (v4GameCount === 1 ? "" : "s") +
+                                           " synced in Cloud v4" + sysPart +
+                                           ". Open any game in Apps to view snapshots, pin, or roll back."
+                                }
+                                return "Per-game Cloud v4 snapshots, pinning, and rollback are available directly inside Apps when you open a game."
+                            }
+                            wrapMode: Text.WordWrap
+                            opacity: 0.75
+                            font.pixelSize: 12
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Button {
+                        text: "Open Apps & Snapshots"
+                        highlighted: true
+                        onClicked: v4Page.openAppsRequested()
+                    }
                 }
             }
 
@@ -198,7 +253,9 @@ Page {
                         highlighted: true
                         onClicked: {
                             if (v3Accounts.length > 0) {
-                                backend.runV4Cli("v4-migrate-v3", [activeProv(), v3Accounts[0], "linux-pc", "Linux PC", "linux"])
+                                var dev = backend.deviceName()
+                                backend.runV4Cli("v4-migrate-v3", [activeProv(), v3Accounts[0], "linux-" + dev.toLowerCase(), dev, "linux"])
+                                backend.invalidateV4Cache()
                                 refreshV4()
                             }
                         }
@@ -210,80 +267,15 @@ Page {
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                Label {
-                    text: statsSummary
-                    wrapMode: Text.WordWrap
-                    width: parent.width
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                spacing: 12
-
-                Frame {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 260
-                    ColumnLayout {
-                        anchors.fill: parent
-                        Label { text: "Games (" + filteredGames.length + ")"; font.bold: true }
-                        ListView {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: filteredGames
-                            spacing: 4
-                            delegate: ItemDelegate {
-                                width: ListView.view.width
-                                highlighted: selectedGame && selectedGame.game_id === modelData.game_id && selectedGame.system === modelData.system
-                                text: "[" + (modelData.system || "").toUpperCase() + "] " +
-                                      (modelData.title || modelData.game_id) + " • CN #" + modelData.cn +
-                                      " (" + (modelData.file_count || 0) + " files)"
-                                onClicked: loadSnapshots(modelData)
-                            }
-                        }
-                    }
-                }
-
-                Frame {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 260
-                    ColumnLayout {
-                        anchors.fill: parent
-                        Label {
-                            text: selectedGame ? ("Snapshots — " + (selectedGame.title || selectedGame.game_id)) : "Snapshots (select a game)"
-                            font.bold: true
-                        }
-                        ListView {
-                            id: snapList
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: snapshots
-                            spacing: 4
-                            delegate: RowLayout {
-                                width: ListView.view.width
-                                spacing: 6
-                                Label {
-                                    text: "CN #" + modelData.cn + (modelData.pinned ? " ★" : "") + " • " +
-                                          (modelData.device_name || "") + " (" + (modelData.platform || "") + ")"
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                }
-                                Button {
-                                    text: modelData.pinned ? "Unpin" : "Pin"
-                                    onClicked: {
-                                        backend.runV4Cli("v4-pin-snapshot", [
-                                            activeProv(), selectedGame.system, selectedGame.profile,
-                                            selectedGame.game_id, String(modelData.cn), modelData.pinned ? "0" : "1"
-                                        ])
-                                        loadSnapshots(selectedGame)
-                                    }
-                                }
-                            }
-                        }
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 4
+                    Label { text: "Cross-Platform Playtime"; font.bold: true }
+                    Label {
+                        text: statsSummary
+                        wrapMode: Text.WordWrap
+                        opacity: 0.8
+                        Layout.fillWidth: true
                     }
                 }
             }
@@ -309,10 +301,17 @@ Page {
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
+                    Label {
+                        visible: bridgeApps.length === 0
+                        text: "No external launchers or emulators have requested access yet."
+                        opacity: 0.55
+                        font.pixelSize: 12
+                    }
 
                     ListView {
+                        visible: bridgeApps.length > 0
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 110
+                        Layout.preferredHeight: 140
                         clip: true
                         model: bridgeApps
                         spacing: 4

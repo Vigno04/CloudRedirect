@@ -52,11 +52,23 @@ qt_add_executable(cloud-redirect-ui
     src/backend.cpp
     src/deployer.cpp
     src/oauthservice.cpp
+    src/i18n.cpp
 )
 
 qt_add_resources(cloud-redirect-ui "appicon"
     PREFIX /icons
     FILES src/cloudredirect.png
+)
+
+qt_add_resources(cloud-redirect-ui "i18n"
+    PREFIX /i18n
+    BASE i18n
+    FILES
+        i18n/en.json
+        i18n/es.json
+        i18n/it.json
+        i18n/pt-BR.json
+        i18n/zh-CN.json
 )
 
 qt_add_qml_module(cloud-redirect-ui

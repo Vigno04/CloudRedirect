@@ -17,7 +17,10 @@ public partial class ReleaseNotesWindow : FluentWindow
     /// <summary>True if the user clicked "Update Now" from inside the dialog.</summary>
     public bool UpdateRequested { get; private set; }
 
-    public ReleaseNotesWindow(ParsedReleaseNotes notes, bool allowUpdate = true)
+    /// <summary>True if the user opted to also update cloud_redirect.dll (which restarts Steam).</summary>
+    public bool UpdateDllRequested { get; private set; }
+
+    public ReleaseNotesWindow(ParsedReleaseNotes notes, bool allowUpdate = true, bool canUpdateDll = false)
     {
         InitializeComponent();
         _notes = notes;
@@ -27,6 +30,10 @@ public partial class ReleaseNotesWindow : FluentWindow
         {
             UpdateNowButton.Visibility = Visibility.Collapsed;
             LaterButton.Content = "Close";
+        }
+        else if (canUpdateDll)
+        {
+            AlsoUpdateDllCheckBox.Visibility = Visibility.Visible;
         }
 
         PopulateHeader();
@@ -257,6 +264,8 @@ public partial class ReleaseNotesWindow : FluentWindow
     private void UpdateNow_Click(object sender, RoutedEventArgs e)
     {
         UpdateRequested = true;
+        UpdateDllRequested = AlsoUpdateDllCheckBox.Visibility == Visibility.Visible
+                             && AlsoUpdateDllCheckBox.IsChecked == true;
         DialogResult = true;
         Close();
     }

@@ -6,6 +6,7 @@
 #include "backend.h"
 #include "deployer.h"
 #include "oauthservice.h"
+#include "i18n.h"
 
 using namespace Qt::StringLiterals;
 
@@ -39,10 +40,12 @@ int main(int argc, char *argv[])
     Backend backend;
     Deployer deployer;
     OAuthService oauthService;
+    I18n i18n;
 
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("deployer", &deployer);
     engine.rootContext()->setContextProperty("oauth", &oauthService);
+    engine.rootContext()->setContextProperty("i18n", &i18n);
 
     // Wire OAuth signals to backend
     QObject::connect(&oauthService, &OAuthService::authSucceeded, &backend, &Backend::refreshStatus);

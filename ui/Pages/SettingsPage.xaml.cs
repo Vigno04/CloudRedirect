@@ -17,6 +17,7 @@ public partial class SettingsPage : Page
 
     private bool _languageLoading;
     private bool _syncLoading;
+    private bool _protectDllLoading;
     private bool _dllBusy;
     private string? _steamPath;
     /// <summary>
@@ -52,6 +53,7 @@ public partial class SettingsPage : Page
     /// <summary>Off-thread snapshot of settings.json + config.json state.</summary>
     private sealed record SettingsSnapshot(
         string Language,
+        bool ProtectDllOverwrite,
         bool? SyncAchievements,
         bool? SyncPlaytime,
         bool? SyncLuas,
@@ -66,11 +68,12 @@ public partial class SettingsPage : Page
         var snapshot = await Task.Run(() =>
         {
             var lang = ReadLanguageSetting();
+            var protectDll = DllProtectionService.IsEnabled();
 
             bool? a = null, p = null, l = null, u = null, nsg = null, pip = null, pbp = null;
             ReadSyncTogglesInto(ref a, ref p, ref l, ref u, ref nsg, ref pip, ref pbp);
 
-            return new SettingsSnapshot(lang, a, p, l, u, nsg, pip, pbp);
+            return new SettingsSnapshot(lang, protectDll, a, p, l, u, nsg, pip, pbp);
         });
 
         ApplySettingsSnapshot(snapshot);
@@ -79,6 +82,16 @@ public partial class SettingsPage : Page
     private void ApplySettingsSnapshot(SettingsSnapshot snap)
     {
         ApplyLanguageSelector(snap.Language);
+
+        _protectDllLoading = true;
+        try
+        {
+            ProtectDllCheckBox.IsChecked = snap.ProtectDllOverwrite;
+        }
+        finally
+        {
+            _protectDllLoading = false;
+        }
 
         ShowNonSteamGameCard.Visibility = Visibility.Collapsed;
         SyncLuasCard.Visibility = Visibility.Collapsed;
@@ -524,6 +537,24 @@ public partial class SettingsPage : Page
             UninstallDllButton.IsEnabled = true;
             await RefreshDllStatusAsync();
         }
+    }
+
+    private async void ProtectDllCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_protectDllLoading) return;
+
+        bool enabled = ProtectDllCheckBox.IsChecked == true;
+        var steamPath = _steamPath;
+        await Task.Run(() =>
+        {
+            DllProtectionService.SetEnabled(enabled);
+            if (!string.IsNullOrEmpty(steamPath))
+            {
+                var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
+                if (File.Exists(dllPath))
+                    DllProtectionService.SyncProtection(dllPath);
+            }
+        });
     }
 
     private void OpenGitHub_Click(object sender, RoutedEventArgs e)

@@ -220,7 +220,9 @@ internal static class EmbeddedDll
 
         try
         {
+            DllProtectionService.RemoveProtection(destPath);
             FileUtils.AtomicWriteAllBytes(destPath, payload);
+            DllProtectionService.SyncProtection(destPath);
             try { if (File.Exists(SkipMarkerPath)) File.Delete(SkipMarkerPath); } catch { }
             return null;
         }

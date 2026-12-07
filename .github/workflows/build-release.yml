@@ -188,25 +188,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_name.outputs.tag }}
-          name: CloudRedirect ${{ steps.tag_name.outputs.tag }} — Multi-Language Android, Game Details & Release Notes
+          name: CloudRedirect ${{ steps.tag_name.outputs.tag }} — DLL Overwrite Protection, App+DLL Update & i18n Fixes
           body: |
-            <!-- type: minor -->
-            Multi-language Android support, per-game Details & Snapshots on desktop, structured in-app release notes, and Windows UI fixes.
+            <!-- type: patch -->
+            Optional DLL update during app updates, NTFS overwrite protection for `cloud_redirect.dll`, and localization fixes across Windows, Android, and Linux.
 
             ### Highlights
-            - **Universal i18n & Android Localization:** Shared `i18n` catalog (`en`, `es`, `it`, `pt-BR`, `zh-CN`) with `sync_i18n.py` and full Android 13+ per-app language support.
-            - **Game Details Window:** Clicking any game in **Apps** opens **Playtime**, **Achievements**, and **Snapshots** (pin/restore).
-            - **In-App Release Notes:** Structured **What's New** popup with `Major` / `Minor` / `Patch` badges.
-            - **Google Drive OAuth Setup:** In-app wizard for configuring a personal Client ID/Secret.
+            - **DLL Overwrite Protection:** New **Protect DLL from external overwrites** setting (enabled by default) locks `cloud_redirect.dll` with an NTFS `Write | Delete` deny ACL so external tools (such as LuaTools) cannot silently overwrite or rename it, while Steam loads it normally and CloudRedirect can still update/uninstall it.
+            - **Optional DLL Update on App Update:** Updating `CloudRedirect.exe` now offers an option to also update `cloud_redirect.dll` after restart (explicitly noting that it restarts Steam), both from the update banner and the What's New dialog.
 
-            ### Improvements
-            - **Windows Localization:** Localized Game Details, Release Notes, Cloud v4, Settings, Migration, and 760 Clean Up across all 5 languages.
-            - **Apps Search & Buttons:** Full-width search bar above wrapping action buttons with shorter button labels.
-            - **Desktop & Linux Polish:** Updated app icons and Windows version metadata (`version.rc.in`).
-
-            ### Bug Fixes
-            - **Game Card Clicks:** Fixed clicking games in **Apps** not opening the Game Details dialog (`CardControl.Click`).
-            - **Apps Page Width:** Removed `HorizontalAlignment="Left"` so the page stretches cleanly to `800px`.
+            ### Bug Fixes & Localization
+            - **Android i18n:** Replaced remaining hardcoded Italian strings (`Stato:`, `Connesso`, Pull/Push messages) and tab labels with localized resources.
+            - **Windows i18n:** Extracted remaining hardcoded XAML placeholders and dialog strings into the shared 5-language catalog.
+            - **Linux i18n:** Wired runtime JSON translation loading (`I18n` QObject + embedded `:/i18n/*.json` resources) into the Qt/QML UI.
 
             ### Included Files
             - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).

@@ -2840,4 +2840,60 @@ Los archivos v3 antiguos permanecerán intactos como respaldo.</value>
   <data name="Android_BridgeNotApproved" xml:space="preserve">
     <value>App aún no aprobada en CloudRedirect</value>
   </data>
+  <data name="CloudProvider_Configure" xml:space="preserve">
+    <value>Configurar...</value>
+  </data>
+  <data name="CloudProvider_DefaultSharedKey" xml:space="preserve">
+    <value>Clave compartida predeterminada (clasp)</value>
+  </data>
+  <data name="CloudProvider_R2EndpointPlaceholder" xml:space="preserve">
+    <value>dejar vacío para &lt;account&gt;.r2.cloudflarestorage.com</value>
+  </data>
+  <data name="CloudProvider_S3AccessKeyPlaceholder" xml:space="preserve">
+    <value>ID de clave de acceso</value>
+  </data>
+  <data name="CloudProvider_S3BucketPlaceholder" xml:space="preserve">
+    <value>nombre del bucket</value>
+  </data>
+  <data name="GDriveOAuth_HowToHeader" xml:space="preserve">
+    <value>Cómo crear un Client ID personal gratuito (5 pasos)</value>
+  </data>
+  <data name="GDriveOAuth_ReauthNotice" xml:space="preserve">
+    <value>Cambiar tu clave OAuth requiere iniciar sesión nuevamente en Google Drive para que tu token coincida con la nueva clave.</value>
+  </data>
+  <data name="GDriveOAuth_UseDefaultKey" xml:space="preserve">
+    <value>Usar clave predeterminada</value>
+  </data>
+  <data name="GDriveOAuth_VerifyAndSave" xml:space="preserve">
+    <value>Verificar y guardar</value>
+  </data>
+  <data name="Setup_Subtitle" xml:space="preserve">
+    <value>Implementa la DLL de CloudRedirect junto a tu solución compatible de Steam.</value>
+  </data>
+  <data name="Settings_ProtectDllTitle" xml:space="preserve">
+    <value>Proteger DLL contra sobrescrituras externas</value>
+  </data>
+  <data name="Settings_ProtectDllDesc" xml:space="preserve">
+    <value>Impide que otras aplicaciones (como LuaTools) modifiquen, renombren o reemplacen cloud_redirect.dll. CloudRedirect seguirá pudiendo actualizarla o desinstalarla normalmente.</value>
+  </data>
+  <data name="AppUpdate_AlsoUpdateDll" xml:space="preserve">
+    <value>Actualizar también cloud_redirect.dll tras reiniciar (reinicia Steam)</value>
+  </data>
+  <data name="AppUpdate_DialogTitle" xml:space="preserve">
+    <value>Actualizar CloudRedirect</value>
+  </data>
+  <data name="AppUpdate_DialogPrompt" xml:space="preserve">
+    <value>¿También deseas actualizar cloud_redirect.dll en Steam después de que CloudRedirect se reinicie?
+
+Nota: Actualizar la DLL cerrará y reiniciará Steam automáticamente.</value>
+  </data>
+  <data name="AppUpdate_UpdateAppAndDll" xml:space="preserve">
+    <value>Actualizar App + DLL</value>
+  </data>
+  <data name="AppUpdate_AppOnly" xml:space="preserve">
+    <value>Solo App</value>
+  </data>
+  <data name="AppUpdate_DllUpdateFailed" xml:space="preserve">
+    <value>Error al actualizar DLL</value>
+  </data>
 </root>

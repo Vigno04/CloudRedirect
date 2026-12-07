@@ -111,7 +111,11 @@ internal static class DllInstallerService
         bool steamWasRunning = await EnsureSteamClosedAsync(steamPath);
         try
         {
-            await Task.Run(() => File.Delete(dllPath));
+            await Task.Run(() =>
+            {
+                DllProtectionService.RemoveProtection(dllPath);
+                File.Delete(dllPath);
+            });
             return new InstallResult(true, "cloud_redirect.dll removed.", steamWasRunning);
         }
         catch (Exception ex)

@@ -739,7 +739,13 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.android_provider_label, activeProvider.uppercase()), fontWeight = FontWeight.SemiBold)
-                    Text("Stato: " + if (isAuthenticated) "Connesso" else stringResource(R.string.android_status_disconnected))
+                    Text(
+                        stringResource(
+                            R.string.android_status_line,
+                            if (isAuthenticated) stringResource(R.string.android_status_connected)
+                            else stringResource(R.string.android_status_disconnected)
+                        )
+                    )
                     Text(stringResource(R.string.android_format_line, formatKind.uppercase()))
                     Text(stringResource(R.string.android_device_line, client.deviceName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
@@ -1569,7 +1575,12 @@ private fun GameDetailScreen(
             busy = true
             val r = client.pullGame(game.system, game.profile, game.gameId, localManualDir, activeProvider)
             msg = if (r.optBoolean("success")) {
-                "Pull completato (CN #${r.optLong("cloud_cn")}, ${r.optInt("downloaded_blobs")} scaricati, ${r.optInt("skipped_unchanged")} invariati)"
+                ctx.getString(
+                    R.string.android_pull_completed,
+                    r.optLong("cloud_cn").toString(),
+                    r.optInt("downloaded_blobs").toString(),
+                    r.optInt("skipped_unchanged").toString()
+                )
             } else {
                 ctx.getString(R.string.android_pull_error, r.optString("error"))
             }
@@ -1593,7 +1604,7 @@ private fun GameDetailScreen(
             )
             if (r.optBoolean("success")) {
                 conflictReason = null
-                msg = "Push completato: nuovo CN #${r.optLong("new_cn")}"
+                msg = ctx.getString(R.string.android_push_completed, r.optLong("new_cn").toString())
                 loadTimeline()
             } else if (r.optBoolean("guardrail_triggered", false)) {
                 conflictReason = r.optString("error", ctx.getString(R.string.android_diff_detected))
@@ -1743,8 +1754,8 @@ private fun GameDetailScreen(
             }
             TabRow(selectedTabIndex = subTab, containerColor = MaterialTheme.colorScheme.surface) {
                 Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text(stringResource(R.string.android_tab_saves)) })
-                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Achievement") })
-                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Playtime") })
+                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text(stringResource(R.string.android_tab_achievements)) })
+                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text(stringResource(R.string.android_tab_playtime)) })
             }
             if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             if (msg.isNotBlank()) {
@@ -2001,7 +2012,7 @@ private fun StatsTab(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 KpiCard(stringResource(R.string.android_total_hours), stringResource(R.string.android_hours_minutes, (totalMinutes / 60).toString(), (totalMinutes % 60).toString()), Modifier.weight(1f))
                 KpiCard("Giochi", gameCount.toString(), Modifier.weight(1f))
-                KpiCard("Achievement", totalAchievements.toString(), Modifier.weight(1f))
+                KpiCard(stringResource(R.string.android_tab_achievements), totalAchievements.toString(), Modifier.weight(1f))
             }
         }
 
@@ -2196,7 +2207,7 @@ private fun SettingsTab(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "${activeProvider.uppercase()} • " + if (isAuthenticated) "Connesso ($formatKind)" else stringResource(R.string.android_status_disconnected),
+                        "${activeProvider.uppercase()} • " + if (isAuthenticated) stringResource(R.string.android_connected_with_format, formatKind) else stringResource(R.string.android_status_disconnected),
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -210,8 +210,13 @@ internal static class AppUpdater
     /// Downloads the update, validates it, swaps the running exe, and relaunches.
     /// Returns an error message on failure, or null on success (the process will exit).
     /// <paramref name="onProgress"/> receives values 0-100 for download progress, or -1 for non-download steps.
+    /// When <paramref name="updateDllAfterRelaunch"/> is true, the relaunched executable is invoked
+    /// with <c>--update-dll</c> so it deploys the newly bundled cloud_redirect.dll and restarts Steam.
     /// </summary>
-    internal static async Task<string?> DownloadAndApplyAsync(string downloadUrl, Action<int, string>? onProgress = null)
+    internal static async Task<string?> DownloadAndApplyAsync(
+        string downloadUrl,
+        Action<int, string>? onProgress = null,
+        bool updateDllAfterRelaunch = false)
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"CloudRedirect_{Guid.NewGuid():N}.exe");
         try
@@ -289,7 +294,10 @@ internal static class AppUpdater
 
             // Relaunch
             onProgress?.Invoke(100, "Relaunching...");
-            Process.Start(new ProcessStartInfo(currentExe) { UseShellExecute = true });
+            var psi = new ProcessStartInfo(currentExe) { UseShellExecute = true };
+            if (updateDllAfterRelaunch)
+                psi.Arguments = "--update-dll";
+            Process.Start(psi);
             Environment.Exit(0);
 
             return null; // unreachable, but satisfies compiler

@@ -38,8 +38,12 @@ public partial class MainWindow : FluentWindow
                 else
                     RootNavigation.Navigate(typeof(Pages.DashboardPage));
 
+                // If relaunched after an app update with --update-dll, deploy the new DLL and restart Steam.
+                bool updatedDllOnStartup = await ApplyPostUpdateDllIfRequestedAsync();
+
                 // If cloud_redirect.dll is missing from Steam, offer a popup to install it immediately.
-                await PromptInstallMissingDllAsync();
+                if (!updatedDllOnStartup)
+                    await PromptInstallMissingDllAsync();
             }
             catch { }
         };
@@ -180,10 +184,37 @@ public partial class MainWindow : FluentWindow
 
     private async void UpdateNow_Click(object sender, RoutedEventArgs e)
     {
-        await StartPendingUpdateAsync();
+        if (_pendingUpdate?.DownloadUrl == null) return;
+
+        bool alsoUpdateDll = false;
+        var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
+        if (!string.IsNullOrEmpty(steamPath))
+        {
+            var box = new Wpf.Ui.Controls.MessageBox
+            {
+                Title = CloudRedirect.Resources.S.Get("AppUpdate_DialogTitle"),
+                Content = new TextBlock
+                {
+                    Text = CloudRedirect.Resources.S.Get("AppUpdate_DialogPrompt"),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_UpdateAppAndDll"),
+                PrimaryButtonAppearance = ControlAppearance.Primary,
+                SecondaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_AppOnly"),
+                CloseButtonText = CloudRedirect.Resources.S.Get("Common_Cancel")
+            };
+
+            var choice = await box.ShowDialogAsync();
+            if (choice == Wpf.Ui.Controls.MessageBoxResult.None)
+                return; // Cancelled
+
+            alsoUpdateDll = choice == Wpf.Ui.Controls.MessageBoxResult.Primary;
+        }
+
+        await StartPendingUpdateAsync(alsoUpdateDll);
     }
 
-    private async Task StartPendingUpdateAsync()
+    private async Task StartPendingUpdateAsync(bool alsoUpdateDll = false)
     {
         if (_pendingUpdate?.DownloadUrl == null) return;
 
@@ -211,7 +242,8 @@ public partial class MainWindow : FluentWindow
                 {
                     UpdateProgressBar.IsIndeterminate = true;
                 }
-            }));
+            }),
+            updateDllAfterRelaunch: alsoUpdateDll);
 
         if (error != null)
         {
@@ -234,14 +266,18 @@ public partial class MainWindow : FluentWindow
     {
         if (_parsedReleaseNotes == null) return;
 
-        var popup = new Windows.ReleaseNotesWindow(_parsedReleaseNotes, allowUpdate: _pendingUpdate?.DownloadUrl != null)
+        bool canUpdateDll = await Task.Run(() => Services.SteamDetector.FindSteamPath() != null);
+        var popup = new Windows.ReleaseNotesWindow(
+            _parsedReleaseNotes,
+            allowUpdate: _pendingUpdate?.DownloadUrl != null,
+            canUpdateDll: canUpdateDll)
         {
             Owner = this
         };
         popup.ShowDialog();
 
         if (popup.UpdateRequested)
-            await StartPendingUpdateAsync();
+            await StartPendingUpdateAsync(alsoUpdateDll: popup.UpdateDllRequested);
     }
 
     private void UpdateSkip_Click(object sender, RoutedEventArgs e)
@@ -251,13 +287,54 @@ public partial class MainWindow : FluentWindow
         _parsedReleaseNotes = null;
     }
 
+    private async Task<bool> ApplyPostUpdateDllIfRequestedAsync()
+    {
+        var args = Environment.GetCommandLineArgs();
+        bool requested = false;
+        for (int i = 1; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--update-dll", StringComparison.OrdinalIgnoreCase))
+            {
+                requested = true;
+                break;
+            }
+        }
+        if (!requested) return false;
+
+        var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
+        if (string.IsNullOrEmpty(steamPath)) return false;
+
+        var res = await Services.DllInstallerService.InstallOrReinstallAsync(steamPath);
+        if (!res.Success)
+        {
+            await Services.Dialog.ShowErrorAsync(CloudRedirect.Resources.S.Get("AppUpdate_DllUpdateFailed"), res.Message);
+            return true;
+        }
+
+        if (res.SteamWasRunning)
+            Services.DllInstallerService.LaunchSteam(steamPath);
+
+        RootNavigation.Navigate(typeof(Pages.DashboardPage));
+        return true;
+    }
+
     private async Task PromptInstallMissingDllAsync()
     {
         var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
         if (string.IsNullOrEmpty(steamPath)) return;
 
         var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
-        if (File.Exists(dllPath)) return;
+        if (File.Exists(dllPath))
+        {
+            // Keep NTFS overwrite protection in sync with the user's setting
+            // (only lock when the deployed DLL is actually up to date).
+            await Task.Run(() =>
+            {
+                if (Services.EmbeddedDll.IsDeployedCurrent(dllPath) == true)
+                    Services.DllProtectionService.SyncProtection(dllPath);
+            });
+            return;
+        }
 
         bool installNow = await Services.Dialog.ChoiceAsync(
             "CloudRedirect DLL Not Installed",

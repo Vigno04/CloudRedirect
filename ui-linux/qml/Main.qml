@@ -70,12 +70,12 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Later"
+                    text: i18n.t("ReleaseNotes_Later", "Later")
                     onClicked: installHookDialog.close()
                 }
 
                 Button {
-                    text: "Install Now"
+                    text: i18n.t("Settings_InstallDll", "Install Now")
                     highlighted: true
                     onClicked: {
                         installHookDialog.close()
@@ -271,7 +271,7 @@ ApplicationWindow {
 
                 Button {
                     visible: !!(updateAvailableDialog.info && updateAvailableDialog.info.htmlUrl)
-                    text: "View on GitHub"
+                    text: i18n.t("ReleaseNotes_ViewOnGitHub", "View on GitHub")
                     flat: true
                     onClicked: {
                         if (backend && updateAvailableDialog.info.htmlUrl)
@@ -282,12 +282,12 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Later"
+                    text: i18n.t("ReleaseNotes_Later", "Later")
                     onClicked: updateAvailableDialog.close()
                 }
 
                 Button {
-                    text: "Update Now"
+                    text: i18n.t("AppUpdate_UpdateNow", "Update Now")
                     highlighted: true
                     onClicked: {
                         if (backend) backend.applyFlatpakUpdate()
@@ -374,14 +374,14 @@ ApplicationWindow {
             Layout.fillWidth: true
 
             // Size each tab to its label so wider labels aren't truncated.
-            TabButton { text: "Dashboard";      width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Apps";           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Backups";        width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Cloud Provider"; width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Settings";       width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Stats Sync";     width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Migration";      width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: "Cloud v4";       width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Dashboard", "Dashboard");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Apps", "Apps");                     width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Backups", "Backups");               width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_CloudProvider", "Cloud Provider");  width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Settings", "Settings");             width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Stats", "Stats Sync");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_Migration", "Migration");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: i18n.t("Nav_CloudV4", "Cloud v4");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
         }
 
         StackLayout {

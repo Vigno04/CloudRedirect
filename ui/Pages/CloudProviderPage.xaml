@@ -118,7 +118,7 @@
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                            Margin="0,0,0,4" />
                 <ui:TextBox x:Name="R2EndpointBox"
-                            PlaceholderText="leave blank for &lt;account&gt;.r2.cloudflarestorage.com"
+                            PlaceholderText="{res:Loc CloudProvider_R2EndpointPlaceholder}"
                             Margin="0,0,0,16" />
 
                 <ui:Button x:Name="R2SaveCredsButton"
@@ -150,7 +150,7 @@
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                            Margin="0,0,0,4" />
                 <ui:TextBox x:Name="S3AccessKeyBox"
-                            PlaceholderText="access key id"
+                            PlaceholderText="{res:Loc CloudProvider_S3AccessKeyPlaceholder}"
                             Margin="0,0,0,12" />
 
                 <TextBlock Text="{res:Loc CloudProvider_S3SecretKey}"
@@ -163,7 +163,7 @@
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                            Margin="0,0,0,4" />
                 <ui:TextBox x:Name="S3BucketBox"
-                            PlaceholderText="bucket name"
+                            PlaceholderText="{res:Loc CloudProvider_S3BucketPlaceholder}"
                             Margin="0,0,0,12" />
 
                 <TextBlock Text="{res:Loc CloudProvider_S3Region}"
@@ -258,7 +258,7 @@
                 <DockPanel>
                     <ui:Button x:Name="ConfigureGDriveOAuthButton"
                                DockPanel.Dock="Right"
-                               Content="Configure..."
+                               Content="{res:Loc CloudProvider_Configure}"
                                Icon="{ui:SymbolIcon Key20}"
                                Appearance="Secondary"
                                VerticalAlignment="Center"
@@ -266,7 +266,7 @@
                     <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
                             <TextBlock x:Name="GDriveOAuthStatusTitle"
-                                       Text="Default Shared Key (clasp)"
+                                       Text="{res:Loc CloudProvider_DefaultSharedKey}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                        VerticalAlignment="Center" />

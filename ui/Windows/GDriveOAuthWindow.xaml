@@ -59,7 +59,7 @@
                                  IsExpanded="True"
                                  Margin="0,0,0,16">
                     <ui:CardExpander.Header>
-                        <TextBlock Text="How to create a free personal Client ID (5 steps)"
+                        <TextBlock Text="{res:Loc GDriveOAuth_HowToHeader}"
                                    FontWeight="SemiBold"
                                    FontSize="13.5"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
@@ -98,7 +98,7 @@
                                 Margin="0,0,0,6"
                                 PasswordChanged="SecretInput_Changed" />
 
-                <TextBlock Text="Changing your OAuth key requires signing in to Google Drive again so your token matches the new key."
+                <TextBlock Text="{res:Loc GDriveOAuth_ReauthNotice}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -148,7 +148,7 @@
             <DockPanel>
                 <ui:Button x:Name="ResetDefaultButton"
                            DockPanel.Dock="Left"
-                           Content="Use Default Key"
+                           Content="{res:Loc GDriveOAuth_UseDefaultKey}"
                            Appearance="Secondary"
                            Visibility="Collapsed"
                            Click="ResetDefault_Click" />
@@ -160,7 +160,7 @@
                                Margin="0,0,8,0"
                                Click="Cancel_Click" />
                     <ui:Button x:Name="VerifyAndSaveButton"
-                               Content="Verify &amp; Save"
+                               Content="{res:Loc GDriveOAuth_VerifyAndSave}"
                                Appearance="Primary"
                                Icon="{ui:SymbolIcon Checkmark20}"
                                Click="VerifyAndSave_Click" />

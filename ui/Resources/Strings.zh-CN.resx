@@ -2838,4 +2838,60 @@
   <data name="Android_BridgeNotApproved" xml:space="preserve">
     <value>应用尚未在 CloudRedirect 中获得批准</value>
   </data>
+  <data name="CloudProvider_Configure" xml:space="preserve">
+    <value>配置...</value>
+  </data>
+  <data name="CloudProvider_DefaultSharedKey" xml:space="preserve">
+    <value>默认共享密钥 (clasp)</value>
+  </data>
+  <data name="CloudProvider_R2EndpointPlaceholder" xml:space="preserve">
+    <value>留空以使用 &lt;account&gt;.r2.cloudflarestorage.com</value>
+  </data>
+  <data name="CloudProvider_S3AccessKeyPlaceholder" xml:space="preserve">
+    <value>访问密钥 ID</value>
+  </data>
+  <data name="CloudProvider_S3BucketPlaceholder" xml:space="preserve">
+    <value>存储桶名称</value>
+  </data>
+  <data name="GDriveOAuth_HowToHeader" xml:space="preserve">
+    <value>如何创建免费个人客户端 ID（5 步）</value>
+  </data>
+  <data name="GDriveOAuth_ReauthNotice" xml:space="preserve">
+    <value>更改 OAuth 密钥后需要重新登录 Google Drive，以确保令牌与新密钥匹配。</value>
+  </data>
+  <data name="GDriveOAuth_UseDefaultKey" xml:space="preserve">
+    <value>使用默认密钥</value>
+  </data>
+  <data name="GDriveOAuth_VerifyAndSave" xml:space="preserve">
+    <value>验证并保存</value>
+  </data>
+  <data name="Setup_Subtitle" xml:space="preserve">
+    <value>将 CloudRedirect DLL 部署到兼容的 Steam 方案中。</value>
+  </data>
+  <data name="Settings_ProtectDllTitle" xml:space="preserve">
+    <value>防止外部程序覆盖 DLL</value>
+  </data>
+  <data name="Settings_ProtectDllDesc" xml:space="preserve">
+    <value>阻止其他应用（如 LuaTools）修改、重命名或替换 cloud_redirect.dll。CloudRedirect 仍可正常更新或卸载它。</value>
+  </data>
+  <data name="AppUpdate_AlsoUpdateDll" xml:space="preserve">
+    <value>重启后同时更新 cloud_redirect.dll（会重启 Steam）</value>
+  </data>
+  <data name="AppUpdate_DialogTitle" xml:space="preserve">
+    <value>更新 CloudRedirect</value>
+  </data>
+  <data name="AppUpdate_DialogPrompt" xml:space="preserve">
+    <value>是否要在 CloudRedirect 重启后同时更新 Steam 中的 cloud_redirect.dll？
+
+注意：更新 DLL 将自动关闭并重启 Steam。</value>
+  </data>
+  <data name="AppUpdate_UpdateAppAndDll" xml:space="preserve">
+    <value>更新应用 + DLL</value>
+  </data>
+  <data name="AppUpdate_AppOnly" xml:space="preserve">
+    <value>仅更新应用</value>
+  </data>
+  <data name="AppUpdate_DllUpdateFailed" xml:space="preserve">
+    <value>DLL 更新失败</value>
+  </data>
 </root>

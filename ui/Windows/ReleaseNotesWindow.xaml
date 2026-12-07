@@ -72,26 +72,32 @@
         </Border>
 
         <!-- Footer actions -->
-        <DockPanel Grid.Row="3" Margin="24,14,24,18">
-            <ui:Button x:Name="GitHubButton"
-                       DockPanel.Dock="Left"
-                       Content="{res:Loc ReleaseNotes_ViewOnGitHub}"
-                       Icon="{ui:SymbolIcon Open20}"
-                       Appearance="Secondary"
-                       Visibility="Collapsed"
-                       Click="GitHub_Click" />
-
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <ui:Button x:Name="LaterButton"
-                           Content="{res:Loc ReleaseNotes_Later}"
+        <StackPanel Grid.Row="3" Margin="24,12,24,18">
+            <CheckBox x:Name="AlsoUpdateDllCheckBox"
+                      Content="{res:Loc AppUpdate_AlsoUpdateDll}"
+                      Margin="0,0,0,10"
+                      Visibility="Collapsed" />
+            <DockPanel>
+                <ui:Button x:Name="GitHubButton"
+                           DockPanel.Dock="Left"
+                           Content="{res:Loc ReleaseNotes_ViewOnGitHub}"
+                           Icon="{ui:SymbolIcon Open20}"
                            Appearance="Secondary"
-                           Margin="0,0,8,0"
-                           Click="Later_Click" />
-                <ui:Button x:Name="UpdateNowButton"
-                           Content="{res:Loc AppUpdate_UpdateNow}"
-                           Appearance="Success"
-                           Click="UpdateNow_Click" />
-            </StackPanel>
-        </DockPanel>
+                           Visibility="Collapsed"
+                           Click="GitHub_Click" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ui:Button x:Name="LaterButton"
+                               Content="{res:Loc ReleaseNotes_Later}"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0"
+                               Click="Later_Click" />
+                    <ui:Button x:Name="UpdateNowButton"
+                               Content="{res:Loc AppUpdate_UpdateNow}"
+                               Appearance="Success"
+                               Click="UpdateNow_Click" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
     </Grid>
 </ui:FluentWindow>

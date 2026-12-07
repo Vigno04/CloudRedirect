@@ -191,16 +191,16 @@ jobs:
           name: CloudRedirect ${{ steps.tag_name.outputs.tag }} — DLL Overwrite Protection, App+DLL Update & i18n Fixes
           body: |
             <!-- type: patch -->
-            Optional DLL update during app updates, NTFS overwrite protection for `cloud_redirect.dll`, and localization fixes across Windows, Android, and Linux.
+            Optional DLL update during app updates, NTFS overwrite protection for `cloud_redirect.dll`, and full i18n fixes across Android, Windows, and Linux.
 
             ### Highlights
-            - **DLL Overwrite Protection:** New **Protect DLL from external overwrites** setting (enabled by default) locks `cloud_redirect.dll` with an NTFS `Write | Delete` deny ACL so external tools (such as LuaTools) cannot silently overwrite or rename it, while Steam loads it normally and CloudRedirect can still update/uninstall it.
-            - **Optional DLL Update on App Update:** Updating `CloudRedirect.exe` now offers an option to also update `cloud_redirect.dll` after restart (explicitly noting that it restarts Steam), both from the update banner and the What's New dialog.
+            - **App + DLL Update Option:** Updating `CloudRedirect.exe` now offers an option to also update `cloud_redirect.dll` after restart (clearly noting that it restarts Steam), both from the update banner and the What's New dialog.
+            - **DLL Overwrite Protection:** New **Protect DLL from external overwrites** setting (enabled by default) locks `cloud_redirect.dll` against external overwrites/renames (such as LuaTools) while allowing Steam to load it and CloudRedirect to update or uninstall it cleanly.
+            - **Linux i18n Runtime:** Embedded `ui-linux/i18n/*.json` as Qt resources and wired up the `I18n` QObject so Linux QML loads translations at runtime.
 
-            ### Bug Fixes & Localization
-            - **Android i18n:** Replaced remaining hardcoded Italian strings (`Stato:`, `Connesso`, Pull/Push messages) and tab labels with localized resources.
-            - **Windows i18n:** Extracted remaining hardcoded XAML placeholders and dialog strings into the shared 5-language catalog.
-            - **Linux i18n:** Wired runtime JSON translation loading (`I18n` QObject + embedded `:/i18n/*.json` resources) into the Qt/QML UI.
+            ### Bug Fixes
+            - **Android Localization:** Replaced leftover hardcoded Italian strings (`Stato:`, `Connesso`, `Pull/Push completato`) and tab labels with `R.string.*` resources.
+            - **Windows Localization:** Extracted remaining hardcoded XAML placeholders and dialog strings into the unified 5-language i18n catalog (`en`, `es`, `it`, `pt-BR`, `zh-CN`).
 
             ### Included Files
             - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).

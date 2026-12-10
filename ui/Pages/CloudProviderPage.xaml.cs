@@ -46,8 +46,7 @@ public partial class CloudProviderPage : Page
         Services.CloudConfig? Config,
         string DefaultLocalPath,
         string PathTextOverride,
-        Services.TokenStatus? TokenStatus,
-        int UploadInFlightMb);
+        Services.TokenStatus? TokenStatus);
 
     // M14: Read config + token status off UI thread to avoid disk/DPAPI stall.
     private async Task LoadCurrentConfigAsync()
@@ -75,9 +74,11 @@ public partial class CloudProviderPage : Page
 
                 Services.TokenStatus? tokenStatus = null;
                 if (config?.TokenPath != null && config.Provider is not "r2" and not "s3")
-                    tokenStatus = Services.OAuthService.CheckTokenStatus(config.TokenPath);
+                    tokenStatus = Services.OAuthService.CheckTokenStatus(
+                        config.TokenPath,
+                        config.Provider == "gdrive" ? config.GDriveClientId : null);
 
-                return new LoadedConfigSnapshot(config, defaultLocal, pathOverride, tokenStatus, ReadUploadInFlightMb());
+                return new LoadedConfigSnapshot(config, defaultLocal, pathOverride, tokenStatus);
             });
 
             ApplyLoadedSnapshot(snapshot);
@@ -94,7 +95,7 @@ public partial class CloudProviderPage : Page
 
     private void ApplyLoadedSnapshot(LoadedConfigSnapshot snap)
     {
-        ApplyUploadInFlight(snap.UploadInFlightMb);
+        // Sync UI from loaded snapshot
 
         if (snap.Config == null)
         {
@@ -218,8 +219,6 @@ public partial class CloudProviderPage : Page
 
         // R2 uses static credentials (no OAuth sign-in flow).
         SignInButton.Visibility = needsOAuth ? Visibility.Visible : Visibility.Collapsed;
-        // Upload in-flight cap is a Google Drive-only throttle.
-        UploadInFlightSection.Visibility = tag == "gdrive" ? Visibility.Visible : Visibility.Collapsed;
         // Google Drive custom OAuth credentials + tutorial panel.
         GDriveCustomOAuthPanel.Visibility = tag == "gdrive" ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "gdrive") LoadGDriveCustomOAuthFields();
@@ -428,21 +427,46 @@ public partial class CloudProviderPage : Page
         RefreshGDriveOAuthCard();
     }
 
-    private void RefreshGDriveOAuthCard()
+    private void RefreshGDriveOAuthCard(Services.TokenStatus? tokenStatus = null)
     {
         bool hasCustom = !string.IsNullOrEmpty(_gdriveClientId) && !string.IsNullOrEmpty(_gdriveClientSecret);
         if (hasCustom)
         {
+            bool needsRelogin = tokenStatus?.ClientIdMismatch == true;
+            if (tokenStatus == null)
+            {
+                var tokenPath = TokenPathBox?.Text?.Trim();
+                if (!string.IsNullOrEmpty(tokenPath))
+                    needsRelogin = Services.OAuthService.CheckTokenStatus(tokenPath, _gdriveClientId).ClientIdMismatch;
+            }
+
             GDriveOAuthStatusTitle.Text = "Personal OAuth Key";
-            GDriveOAuthBadgeText.Text = "Active";
-            GDriveOAuthBadge.Background = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
-            GDriveOAuthBadge.BorderBrush = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
-            GDriveOAuthBadgeText.Foreground = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0x9A, 0xDC, 0x6B));
-            GDriveOAuthStatusDetail.Text = $"Client ID: {Services.GDriveOAuthValidator.MaskClientId(_gdriveClientId)}";
-            GDriveOAuthStatusDetail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            if (needsRelogin)
+            {
+                GDriveOAuthBadgeText.Text = "Sign In Required";
+                GDriveOAuthBadge.Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(0x26, 0xFF, 0xB9, 0x00));
+                GDriveOAuthBadge.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(0x88, 0xFF, 0xB9, 0x00));
+                GDriveOAuthBadgeText.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xFF, 0xD7, 0x6B));
+                GDriveOAuthStatusDetail.Text =
+                    $"Client ID: {Services.GDriveOAuthValidator.MaskClientId(_gdriveClientId)} — Sign in below to activate this key.";
+                GDriveOAuthStatusDetail.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+            }
+            else
+            {
+                GDriveOAuthBadgeText.Text = "Active";
+                GDriveOAuthBadge.Background = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
+                GDriveOAuthBadge.BorderBrush = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
+                GDriveOAuthBadgeText.Foreground = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x9A, 0xDC, 0x6B));
+                GDriveOAuthStatusDetail.Text = $"Client ID: {Services.GDriveOAuthValidator.MaskClientId(_gdriveClientId)}";
+                GDriveOAuthStatusDetail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            }
             ConfigureGDriveOAuthButton.Content = "Change Key...";
         }
         else
@@ -498,26 +522,11 @@ public partial class CloudProviderPage : Page
         _gdriveClientId = popup.ClientId;
         _gdriveClientSecret = popup.ClientSecret;
         SaveGDriveCustomOAuthToConfig();
-        RefreshGDriveOAuthCard();
+        UpdateAuthStatus();
 
-        if (popup.CredentialsChanged)
+        if (popup.SignInRequested)
         {
-            bool reloginNow = await Services.Dialog.ChoiceAsync(
-                "Sign in required",
-                "Your Google Drive OAuth credentials have changed. You must sign in again so your token uses the new key.\n\nSign in now?",
-                "Sign In Now",
-                "Later");
-
-            if (reloginNow)
-            {
-                await RunSignInAsync();
-            }
-            else
-            {
-                AuthStatus.Text = "OAuth key changed — click Sign In to re-authenticate with the new key.";
-                AuthStatus.Foreground = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
-            }
+            await RunSignInAsync();
         }
     }
 
@@ -680,11 +689,40 @@ public partial class CloudProviderPage : Page
         }
 
         // preCheckedStatus avoids sync DPAPI/file I/O on Loaded; user-gesture callers accept sync cost.
-        var status = preCheckedStatus ?? Services.OAuthService.CheckTokenStatus(tokenPath);
+        var expectedClientId = tag == "gdrive" ? _gdriveClientId : null;
+        var status = preCheckedStatus ?? Services.OAuthService.CheckTokenStatus(tokenPath, expectedClientId);
         AuthStatus.Text = status.Message;
+        if (status.ClientIdMismatch)
+        {
+            AuthStatus.Foreground = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+        }
+        else
+        {
+            AuthStatus.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
         AuthIcon.Symbol = status.IsAuthenticated
             ? Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24
             : Wpf.Ui.Controls.SymbolRegular.ShieldKeyhole24;
+
+        if (tag is "gdrive" or "onedrive")
+        {
+            if (status.IsAuthenticated)
+            {
+                SignInButton.Content = S.Get("CloudProvider_SwitchAccount");
+                SignInButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
+                SignInButton.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.PersonSwap20);
+            }
+            else
+            {
+                SignInButton.Content = S.Get("CloudProvider_SignIn");
+                SignInButton.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
+                SignInButton.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.PersonKey20);
+            }
+        }
+
+        if (tag == "gdrive")
+            RefreshGDriveOAuthCard(status);
     }
 
     /// <summary>
@@ -956,56 +994,6 @@ public partial class CloudProviderPage : Page
         UpdateAuthStatus();
         AuthStatus.Text = S.Get("CloudProvider_S3CredSaved");
         AuthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24;
-    }
-
-    /// <summary>Reads upload_inflight_mb from config.json, clamped 24..64.
-    /// Absent/invalid -> the 24 MB default. Off the UI thread.</summary>
-    private static int ReadUploadInFlightMb()
-    {
-        try
-        {
-            var path = Services.SteamDetector.GetConfigFilePath();
-            if (!File.Exists(path)) return InFlightDefaultMb;
-
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            if (doc.RootElement.TryGetProperty("upload_inflight_mb", out var inf) && inf.TryGetInt32(out var mb))
-                return Math.Clamp(mb, InFlightMinMb, InFlightMaxMb);
-        }
-        catch { }
-        return InFlightDefaultMb;
-    }
-
-    private void ApplyUploadInFlight(int mb)
-    {
-        _inFlightLoading = true;
-        try
-        {
-            UploadInFlightSlider.Value = Math.Clamp(mb, InFlightMinMb, InFlightMaxMb);
-            UpdateUploadInFlightValueLabel();
-        }
-        finally { _inFlightLoading = false; }
-    }
-
-    private void UploadInFlightSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        UpdateUploadInFlightValueLabel();
-        if (_inFlightLoading) return;
-        SaveUploadInFlight();
-    }
-
-    private void UpdateUploadInFlightValueLabel()
-    {
-        if (UploadInFlightValue != null)
-            UploadInFlightValue.Text = S.Format("CloudProvider_UploadInFlightValue", (int)UploadInFlightSlider.Value);
-    }
-
-    /// <summary>Persists upload_inflight_mb (clamped 24..64) into config.json.</summary>
-    private void SaveUploadInFlight()
-    {
-        int mb = Math.Clamp((int)Math.Round(UploadInFlightSlider.Value), InFlightMinMb, InFlightMaxMb);
-        Services.ConfigHelper.SaveConfig(Services.SteamDetector.GetConfigFilePath(),
-            new[] { "upload_inflight_mb" },
-            writer => writer.WriteNumber("upload_inflight_mb", mb));
     }
 
     private void AppendLog(string message)

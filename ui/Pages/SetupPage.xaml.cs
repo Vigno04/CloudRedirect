@@ -460,7 +460,9 @@ public partial class SetupPage : Page
                 existingConfig.Provider is "gdrive" or "onedrive" &&
                 !string.IsNullOrEmpty(existingConfig.TokenPath))
             {
-                var tokenStatus = Services.OAuthService.CheckTokenStatus(existingConfig.TokenPath);
+                var tokenStatus = Services.OAuthService.CheckTokenStatus(
+                    existingConfig.TokenPath,
+                    existingConfig.Provider == "gdrive" ? existingConfig.GDriveClientId : null);
                 providerReady = tokenStatus.IsAuthenticated;
             }
             else if (existingConfig != null &&

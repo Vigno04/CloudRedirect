@@ -3068,4 +3068,22 @@ Reiniciar o Steam agora?</value>
   <data name="Nav_Backups" xml:space="preserve">
     <value>Backups</value>
   </data>
+  <data name="Nav_LiveActivity" xml:space="preserve">
+    <value>Atividade ao vivo</value>
+  </data>
+  <data name="CloudProvider_SwitchAccount" xml:space="preserve">
+    <value>Trocar conta</value>
+  </data>
+  <data name="Android_SwitchAccount" xml:space="preserve">
+    <value>Trocar conta</value>
+  </data>
+  <data name="Settings_CleanupTitle" xml:space="preserve">
+    <value>Limpeza de saves e Cloud 760</value>
+  </data>
+  <data name="Settings_CleanupDesc" xml:space="preserve">
+    <value>Verifique saves contaminados, restaure backups ou limpe dados do Cloud 760.</value>
+  </data>
+  <data name="Settings_OpenCleanup" xml:space="preserve">
+    <value>Abrir Limpeza</value>
+  </data>
 </root>

@@ -5,372 +5,407 @@
       xmlns:res="clr-namespace:CloudRedirect.Resources"
       ScrollViewer.CanContentScroll="False">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24">
-        <StackPanel MaxWidth="800">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="24,18,24,28">
+        <StackPanel MaxWidth="820">
+
+            <!-- Header -->
             <TextBlock Text="{res:Loc CloudProvider_Title}"
                        FontSize="28" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Margin="0,0,0,8" />
-
+                       Margin="0,0,0,6" />
             <TextBlock Text="{res:Loc CloudProvider_Description}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap"
-                       Margin="0,0,0,24" />
+                       Margin="0,0,0,20" />
 
-            <TextBlock Text="{res:Loc CloudProvider_Provider}"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Margin="0,0,0,8" />
-
-            <ComboBox x:Name="ProviderCombo"
-                      Width="300"
-                      HorizontalAlignment="Left"
-                      Margin="0,0,0,24"
-                      SelectionChanged="ProviderCombo_SelectionChanged">
-                <ComboBoxItem Content="{res:Loc CloudProvider_GoogleDrive}" Tag="gdrive" />
-                <ComboBoxItem Content="{res:Loc CloudProvider_OneDrive}" Tag="onedrive" />
-                <ComboBoxItem Content="{res:Loc CloudProvider_R2}" Tag="r2" />
-                <ComboBoxItem Content="{res:Loc CloudProvider_S3}" Tag="s3" />
-                <ComboBoxItem Content="{res:Loc CloudProvider_FolderMappedDrive}" Tag="folder" />
-            </ComboBox>
-
-            <TextBlock x:Name="PathLabel"
-                       Text="{res:Loc CloudProvider_TokenFilePath}"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Margin="0,0,0,8" />
-
-            <Grid x:Name="TokenPathGrid" Margin="0,0,0,24">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <ui:TextBox x:Name="TokenPathBox"
-                            Grid.Column="0"
-                            PlaceholderText="{res:Loc CloudProvider_TokenPlaceholder}"
-                            LostFocus="TokenPathBox_LostFocus" />
-                <ui:Button x:Name="BrowseButton"
-                           Grid.Column="1"
-                           Content="{res:Loc CloudProvider_Browse}"
-                           Margin="8,0,0,0"
-                           Click="BrowseToken_Click" />
-            </Grid>
-
-            <TextBlock x:Name="PathHint"
-                       Text=""
-                       FontSize="11"
-                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                       TextWrapping="Wrap"
-                       Visibility="Collapsed"
-                       Margin="0,-16,0,24" />
-
-            <!-- R2 Credential Entry (visible only when R2 is selected) -->
-            <StackPanel x:Name="R2CredentialsPanel" Visibility="Collapsed" Margin="0,0,0,24">
-                <TextBlock Text="{res:Loc CloudProvider_R2CredTitle}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,8" />
-                <TextBlock Text="{res:Loc CloudProvider_R2CredDescription}"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,16" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2AccountId}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="R2AccountIdBox"
-                            PlaceholderText="e.g. a1b2c3d4e5f6..."
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2AccessKeyId}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="R2AccessKeyBox"
-                            PlaceholderText="e.g. AKIAIOSFODNN7EXAMPLE"
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2SecretKey}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <PasswordBox x:Name="R2SecretKeyBox"
-                             Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2Bucket}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="R2BucketBox"
-                            PlaceholderText="e.g. my-saves"
-                            Margin="0,0,0,16" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2Advanced}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,8" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2KeyPrefix}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="R2KeyPrefixBox"
-                            PlaceholderText="e.g. cloudredirect/"
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2Endpoint}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="R2EndpointBox"
-                            PlaceholderText="{res:Loc CloudProvider_R2EndpointPlaceholder}"
-                            Margin="0,0,0,16" />
-
-                <ui:Button x:Name="R2SaveCredsButton"
-                           Content="{res:Loc CloudProvider_R2SaveCreds}"
-                           Appearance="Primary"
-                           Icon="{ui:SymbolIcon Save24}"
-                           Click="R2SaveCreds_Click" />
-            </StackPanel>
-
-            <!-- S3-Compatible Credential Entry (visible only when S3 is selected) -->
-            <StackPanel x:Name="S3CredentialsPanel" Visibility="Collapsed" Margin="0,0,0,24">
-                <TextBlock Text="{res:Loc CloudProvider_S3CredTitle}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,8" />
-                <TextBlock Text="{res:Loc CloudProvider_S3CredDescription}"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,16" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3Endpoint}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="S3EndpointBox"
-                            PlaceholderText="e.g. s3.us-east-1.amazonaws.com or minio.example.com:9000"
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3AccessKeyId}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="S3AccessKeyBox"
-                            PlaceholderText="{res:Loc CloudProvider_S3AccessKeyPlaceholder}"
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3SecretKey}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <PasswordBox x:Name="S3SecretKeyBox"
-                             Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3Bucket}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="S3BucketBox"
-                            PlaceholderText="{res:Loc CloudProvider_S3BucketPlaceholder}"
-                            Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3Region}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="S3RegionBox"
-                            PlaceholderText="e.g. us-east-1"
-                            Margin="0,0,0,16" />
-
-                <TextBlock Text="{res:Loc CloudProvider_R2Advanced}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,8" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3KeyPrefix}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <ui:TextBox x:Name="S3KeyPrefixBox"
-                            PlaceholderText="e.g. cloudredirect/"
-                            Margin="0,0,0,12" />
-
-                <CheckBox x:Name="S3SignPayloadCheck"
-                          Content="{res:Loc CloudProvider_S3SignPayload}"
-                          Margin="0,0,0,4" />
-                <CheckBox x:Name="S3InsecureHttpCheck"
-                          Content="{res:Loc CloudProvider_S3AllowInsecureHttp}"
-                          Margin="0,0,0,4" />
-                <CheckBox x:Name="S3InsecureTlsCheck"
-                          Content="{res:Loc CloudProvider_S3AllowInsecureTls}"
-                          Margin="0,0,0,12" />
-
-                <TextBlock Text="{res:Loc CloudProvider_S3CaCertPath}"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,4" />
-                <Grid Margin="0,0,0,16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <ui:TextBox x:Name="S3CaCertBox"
-                                Grid.Column="0"
-                                PlaceholderText="e.g. C:\path\to\ca.pem" />
-                    <ui:Button x:Name="S3BrowseCaCertButton"
-                               Grid.Column="1"
-                               Content="{res:Loc CloudProvider_Browse}"
-                               Margin="8,0,0,0"
-                               Click="S3BrowseCaCert_Click" />
-                </Grid>
-
-                <ui:Button x:Name="S3SaveCredsButton"
-                           Content="{res:Loc CloudProvider_R2SaveCreds}"
-                           Appearance="Primary"
-                           Icon="{ui:SymbolIcon Save24}"
-                           Click="S3SaveCreds_Click" />
-            </StackPanel>
-
-            <TextBlock Text="{res:Loc CloudProvider_Authentication}"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Margin="0,0,0,8" />
-
-            <ui:CardControl Margin="0,0,0,16">
-                <ui:CardControl.Header>
-                    <StackPanel>
-                        <TextBlock Text="{res:Loc CloudProvider_AuthenticationStatus}" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                        <TextBlock x:Name="AuthStatus"
-                                   Text="{res:Loc CloudProvider_NoTokensLoaded}"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                </ui:CardControl.Header>
-                <ui:SymbolIcon x:Name="AuthIcon" Symbol="ShieldKeyhole24" FontSize="24" />
-            </ui:CardControl>
-
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,24">
-                <ui:Button x:Name="SignInButton"
-                           Content="{res:Loc CloudProvider_SignIn}"
-                           Appearance="Primary"
-                           Icon="{ui:SymbolIcon PersonKey20}"
-                           Click="SignIn_Click"
-                           Margin="0,0,8,0" />
-                <ui:Button x:Name="CancelAuthButton"
-                           Content="{res:Loc CloudProvider_Cancel}"
-                           Icon="{ui:SymbolIcon Dismiss24}"
-                           Click="CancelAuth_Click"
-                           Visibility="Collapsed" />
-            </StackPanel>
-
-            <!-- Google Drive Personal OAuth Key compact card (opens popup dialog, visible only when gdrive is selected) -->
-            <ui:Card x:Name="GDriveCustomOAuthPanel" Visibility="Collapsed" Margin="0,0,0,24" Padding="14,12">
-                <DockPanel>
-                    <ui:Button x:Name="ConfigureGDriveOAuthButton"
-                               DockPanel.Dock="Right"
-                               Content="{res:Loc CloudProvider_Configure}"
-                               Icon="{ui:SymbolIcon Key20}"
-                               Appearance="Secondary"
-                               VerticalAlignment="Center"
-                               Click="ConfigureGDriveOAuth_Click" />
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                            <TextBlock x:Name="GDriveOAuthStatusTitle"
-                                       Text="{res:Loc CloudProvider_DefaultSharedKey}"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       VerticalAlignment="Center" />
-                            <Border x:Name="GDriveOAuthBadge"
-                                    CornerRadius="4"
-                                    BorderThickness="1"
-                                    Padding="6,1"
-                                    Margin="8,0,0,0"
-                                    VerticalAlignment="Center">
-                                <TextBlock x:Name="GDriveOAuthBadgeText"
-                                           FontSize="10.5"
-                                           FontWeight="SemiBold" />
-                            </Border>
+            <!-- Card 1: Provider Selection & Storage Path -->
+            <ui:Card Margin="0,0,0,14" Padding="18,16">
+                <StackPanel>
+                    <DockPanel>
+                        <ComboBox x:Name="ProviderCombo"
+                                  DockPanel.Dock="Right"
+                                  Width="250"
+                                  VerticalAlignment="Center"
+                                  SelectionChanged="ProviderCombo_SelectionChanged">
+                            <ComboBoxItem Content="{res:Loc CloudProvider_GoogleDrive}" Tag="gdrive" />
+                            <ComboBoxItem Content="{res:Loc CloudProvider_OneDrive}" Tag="onedrive" />
+                            <ComboBoxItem Content="{res:Loc CloudProvider_R2}" Tag="r2" />
+                            <ComboBoxItem Content="{res:Loc CloudProvider_S3}" Tag="s3" />
+                            <ComboBoxItem Content="{res:Loc CloudProvider_FolderMappedDrive}" Tag="folder" />
+                        </ComboBox>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:SymbolIcon Symbol="Cloud24" FontSize="20" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{res:Loc CloudProvider_Provider}"
+                                           FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Text="Choose where CloudRedirect stores your encrypted cloud saves."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Margin="30,2,0,0" />
                         </StackPanel>
-                        <TextBlock x:Name="GDriveOAuthStatusDetail"
+                    </DockPanel>
+
+                    <!-- Token / Sync Folder Path -->
+                    <StackPanel Margin="0,14,0,0">
+                        <TextBlock x:Name="PathLabel"
+                                   Text="{res:Loc CloudProvider_TokenFilePath}"
+                                   FontSize="12.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Margin="0,0,0,6" />
+
+                        <Grid x:Name="TokenPathGrid">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ui:TextBox x:Name="TokenPathBox"
+                                        Grid.Column="0"
+                                        PlaceholderText="{res:Loc CloudProvider_TokenPlaceholder}"
+                                        LostFocus="TokenPathBox_LostFocus" />
+                            <ui:Button x:Name="BrowseButton"
+                                       Grid.Column="1"
+                                       Content="{res:Loc CloudProvider_Browse}"
+                                       Icon="{ui:SymbolIcon FolderOpen20}"
+                                       Margin="8,0,0,0"
+                                       Click="BrowseToken_Click" />
+                        </Grid>
+
+                        <TextBlock x:Name="PathHint"
                                    Text=""
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                    TextWrapping="Wrap"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                   Visibility="Collapsed"
+                                   Margin="0,6,0,0" />
                     </StackPanel>
-                </DockPanel>
+                </StackPanel>
             </ui:Card>
 
-            <Border x:Name="LogBorder"
-                    Background="{DynamicResource ControlFillColorDefaultBrush}"
-                    CornerRadius="4"
-                    Padding="12"
-                    Margin="0,0,0,24"
-                    Visibility="Collapsed"
-                    MaxHeight="200">
-                <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
-                    <TextBox x:Name="LogOutput"
-                             FontFamily="Cascadia Mono,Consolas,monospace"
-                             FontSize="12"
-                             Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             IsReadOnly="True"
-                             TextWrapping="Wrap"
-                             AcceptsReturn="True" />
-                </ScrollViewer>
-            </Border>
+            <!-- Card 2: Account & Connection (Unified Auth Status + Single Sign-In + GDrive Key) -->
+            <ui:Card Margin="0,0,0,14" Padding="18,16">
+                <StackPanel>
+                    <DockPanel>
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <ui:Button x:Name="CancelAuthButton"
+                                       Content="{res:Loc CloudProvider_Cancel}"
+                                       Icon="{ui:SymbolIcon Dismiss20}"
+                                       Appearance="Secondary"
+                                       Click="CancelAuth_Click"
+                                       Visibility="Collapsed"
+                                       Margin="0,0,8,0" />
+                            <ui:Button x:Name="SignInButton"
+                                       Content="{res:Loc CloudProvider_SignIn}"
+                                       Appearance="Primary"
+                                       Icon="{ui:SymbolIcon PersonKey20}"
+                                       Click="SignIn_Click" />
+                        </StackPanel>
 
-            <StackPanel x:Name="UploadInFlightSection" Margin="0,0,0,24" Visibility="Collapsed">
-                <TextBlock Text="{res:Loc CloudProvider_UploadInFlight}"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Margin="0,0,0,8" />
-                <TextBlock Text="{res:Loc CloudProvider_UploadInFlightHint}"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,12" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                            <Border CornerRadius="8"
+                                    Width="40" Height="40"
+                                    Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                    Margin="0,0,14,0"
+                                    VerticalAlignment="Center">
+                                <ui:SymbolIcon x:Name="AuthIcon" Symbol="ShieldKeyhole24" FontSize="22"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{res:Loc CloudProvider_AuthenticationStatus}"
+                                           FontSize="15" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBlock x:Name="AuthStatus"
+                                           Text="{res:Loc CloudProvider_NoTokensLoaded}"
+                                           FontSize="12.5"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </DockPanel>
 
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                    <!-- Google Drive Personal OAuth Key (seamlessly integrated inside the connection card) -->
+                    <Border x:Name="GDriveCustomOAuthPanel"
+                            Visibility="Collapsed"
+                            BorderThickness="0,1,0,0"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            Margin="0,14,0,0"
+                            Padding="0,14,0,0">
+                        <DockPanel>
+                            <ui:Button x:Name="ConfigureGDriveOAuthButton"
+                                       DockPanel.Dock="Right"
+                                       Content="{res:Loc CloudProvider_Configure}"
+                                       Icon="{ui:SymbolIcon Key20}"
+                                       Appearance="Secondary"
+                                       VerticalAlignment="Center"
+                                       Click="ConfigureGDriveOAuth_Click" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                                <Border CornerRadius="8"
+                                        Width="40" Height="40"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                        Margin="0,0,14,0"
+                                        VerticalAlignment="Center">
+                                    <ui:SymbolIcon Symbol="Key24" FontSize="20"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                        <TextBlock x:Name="GDriveOAuthStatusTitle"
+                                                   Text="{res:Loc CloudProvider_DefaultSharedKey}"
+                                                   FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <Border x:Name="GDriveOAuthBadge"
+                                                CornerRadius="4"
+                                                BorderThickness="1"
+                                                Padding="7,1"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="GDriveOAuthBadgeText"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="GDriveOAuthStatusDetail"
+                                               Text=""
+                                               TextWrapping="Wrap"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
 
-                    <!-- Slider + its tick labels share column 0 so the labels
-                         track the slider width exactly. Ticks every 5 MB
-                         (24..64); 24/44/64 fall on ticks at 0% / 50% / 100%.
-                         Two equal label columns split at 50%; Safe
-                         left-anchored, Balanced straddles the centre,
-                         Aggressive right-anchored. -->
-                    <StackPanel Grid.Column="0">
-                        <Slider x:Name="UploadInFlightSlider"
-                                Minimum="24" Maximum="64"
-                                TickFrequency="5" IsSnapToTickEnabled="True"
-                                TickPlacement="BottomRight"
-                                ValueChanged="UploadInFlightSlider_Changed" />
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="1*" />
-                                <ColumnDefinition Width="1*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0"
-                                       HorizontalAlignment="Left"
-                                       Text="{res:Loc CloudProvider_UploadInFlightConservative}"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                            <TextBlock Grid.Column="0" Grid.ColumnSpan="2"
-                                       HorizontalAlignment="Center"
-                                       Text="{res:Loc CloudProvider_UploadInFlightBalanced}"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                            <TextBlock Grid.Column="1"
-                                       HorizontalAlignment="Right"
-                                       Text="{res:Loc CloudProvider_UploadInFlightAggressive}"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                        </Grid>
-                    </StackPanel>
+                    <!-- Live Auth Log (visible during sign-in) -->
+                    <Border x:Name="LogBorder"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            CornerRadius="6"
+                            Padding="12"
+                            Margin="0,14,0,0"
+                            Visibility="Collapsed"
+                            MaxHeight="180">
+                        <ScrollViewer x:Name="LogScroll" VerticalScrollBarVisibility="Auto">
+                            <TextBox x:Name="LogOutput"
+                                     FontFamily="Cascadia Mono,Consolas,monospace"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     IsReadOnly="True"
+                                     TextWrapping="Wrap"
+                                     AcceptsReturn="True" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+            </ui:Card>
 
-                    <TextBlock x:Name="UploadInFlightValue"
-                               Grid.Column="1"
-                               MinWidth="64"
-                               TextAlignment="Right"
-                               VerticalAlignment="Top"
-                               Margin="12,0,0,0"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                </Grid>
-            </StackPanel>
+            <!-- Card 3A: R2 Credentials (visible only when R2 is selected) -->
+            <ui:Card x:Name="R2CredentialsPanel" Visibility="Collapsed" Margin="0,0,0,14" Padding="18,16">
+                <StackPanel>
+                    <TextBlock Text="{res:Loc CloudProvider_R2CredTitle}"
+                               FontSize="15" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Margin="0,0,0,4" />
+                    <TextBlock Text="{res:Loc CloudProvider_R2CredDescription}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,16" />
+
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{res:Loc CloudProvider_R2AccountId}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="R2AccountIdBox" PlaceholderText="e.g. a1b2c3d4e5f6..." />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{res:Loc CloudProvider_R2Bucket}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="R2BucketBox" PlaceholderText="e.g. my-saves" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{res:Loc CloudProvider_R2AccessKeyId}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="R2AccessKeyBox" PlaceholderText="e.g. AKIAIOSFODNN7EXAMPLE" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{res:Loc CloudProvider_R2SecretKey}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <PasswordBox x:Name="R2SecretKeyBox" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Expander Header="{res:Loc CloudProvider_R2Advanced}" Margin="0,0,0,14">
+                        <StackPanel Margin="0,10,0,0">
+                            <TextBlock Text="{res:Loc CloudProvider_R2KeyPrefix}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="R2KeyPrefixBox"
+                                        PlaceholderText="e.g. cloudredirect/"
+                                        Margin="0,0,0,12" />
+
+                            <TextBlock Text="{res:Loc CloudProvider_R2Endpoint}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="R2EndpointBox"
+                                        PlaceholderText="{res:Loc CloudProvider_R2EndpointPlaceholder}" />
+                        </StackPanel>
+                    </Expander>
+
+                    <ui:Button x:Name="R2SaveCredsButton"
+                               Content="{res:Loc CloudProvider_R2SaveCreds}"
+                               Appearance="Primary"
+                               Icon="{ui:SymbolIcon Save24}"
+                               HorizontalAlignment="Left"
+                               Click="R2SaveCreds_Click" />
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Card 3B: S3-Compatible Credentials (visible only when S3 is selected) -->
+            <ui:Card x:Name="S3CredentialsPanel" Visibility="Collapsed" Margin="0,0,0,14" Padding="18,16">
+                <StackPanel>
+                    <TextBlock Text="{res:Loc CloudProvider_S3CredTitle}"
+                               FontSize="15" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Margin="0,0,0,4" />
+                    <TextBlock Text="{res:Loc CloudProvider_S3CredDescription}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,16" />
+
+                    <TextBlock Text="{res:Loc CloudProvider_S3Endpoint}"
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Margin="0,0,0,4" />
+                    <ui:TextBox x:Name="S3EndpointBox"
+                                PlaceholderText="e.g. s3.us-east-1.amazonaws.com or minio.example.com:9000"
+                                Margin="0,0,0,12" />
+
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{res:Loc CloudProvider_S3AccessKeyId}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="S3AccessKeyBox"
+                                        PlaceholderText="{res:Loc CloudProvider_S3AccessKeyPlaceholder}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{res:Loc CloudProvider_S3SecretKey}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <PasswordBox x:Name="S3SecretKeyBox" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="{res:Loc CloudProvider_S3Bucket}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="S3BucketBox"
+                                        PlaceholderText="{res:Loc CloudProvider_S3BucketPlaceholder}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="{res:Loc CloudProvider_S3Region}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="S3RegionBox" PlaceholderText="e.g. us-east-1" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Expander Header="{res:Loc CloudProvider_R2Advanced}" Margin="0,0,0,14">
+                        <StackPanel Margin="0,10,0,0">
+                            <TextBlock Text="{res:Loc CloudProvider_S3KeyPrefix}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <ui:TextBox x:Name="S3KeyPrefixBox"
+                                        PlaceholderText="e.g. cloudredirect/"
+                                        Margin="0,0,0,12" />
+
+                            <CheckBox x:Name="S3SignPayloadCheck"
+                                      Content="{res:Loc CloudProvider_S3SignPayload}"
+                                      Margin="0,0,0,4" />
+                            <CheckBox x:Name="S3InsecureHttpCheck"
+                                      Content="{res:Loc CloudProvider_S3AllowInsecureHttp}"
+                                      Margin="0,0,0,4" />
+                            <CheckBox x:Name="S3InsecureTlsCheck"
+                                      Content="{res:Loc CloudProvider_S3AllowInsecureTls}"
+                                      Margin="0,0,0,12" />
+
+                            <TextBlock Text="{res:Loc CloudProvider_S3CaCertPath}"
+                                       FontSize="12.5"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Margin="0,0,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBox x:Name="S3CaCertBox"
+                                            Grid.Column="0"
+                                            PlaceholderText="e.g. C:\path\to\ca.pem" />
+                                <ui:Button x:Name="S3BrowseCaCertButton"
+                                           Grid.Column="1"
+                                           Content="{res:Loc CloudProvider_Browse}"
+                                           Margin="8,0,0,0"
+                                           Click="S3BrowseCaCert_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Expander>
+
+                    <ui:Button x:Name="S3SaveCredsButton"
+                               Content="{res:Loc CloudProvider_R2SaveCreds}"
+                               Appearance="Primary"
+                               Icon="{ui:SymbolIcon Save24}"
+                               HorizontalAlignment="Left"
+                               Click="S3SaveCreds_Click" />
+                </StackPanel>
+            </ui:Card>
+
         </StackPanel>
     </ScrollViewer>
 </Page>

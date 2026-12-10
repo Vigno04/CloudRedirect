@@ -1543,7 +1543,19 @@ bool GoogleDriveProvider::UploadBatch(const std::vector<UploadItem>& items) {
     for (size_t t = 0; t < workerCount; ++t) pool.emplace_back(worker);
     for (auto& th : pool) th.join();
 
+    static constexpr uint64_t kAdaptiveMinBytes = 16ULL * 1024 * 1024;
+    static constexpr uint64_t kAdaptiveMaxBytes = 64ULL * 1024 * 1024;
+    static constexpr uint64_t kAdaptiveStepBytes = 8ULL * 1024 * 1024;
+
     if (failed.load(std::memory_order_relaxed)) {
+        // Multiplicative decrease on upload failure so slower uplinks back off automatically.
+        uint64_t cur = g_uploadInFlightCapBytes.load(std::memory_order_relaxed);
+        uint64_t nextCap = (std::max)(kAdaptiveMinBytes, cur / 2);
+        if (nextCap != cur) {
+            g_uploadInFlightCapBytes.store(nextCap, std::memory_order_relaxed);
+            LOG("[GDriveProvider] Adaptive in-flight cap decreased: %llu MB -> %llu MB (batch failed)",
+                (unsigned long long)(cur / (1024 * 1024)), (unsigned long long)(nextCap / (1024 * 1024)));
+        }
         LOG("[GDriveProvider] UploadBatch: a parallel upload failed; rolling back %zu uploaded blob(s)",
             uploadedPaths.size());
         for (const auto& path : uploadedPaths) Remove(path);
@@ -1552,11 +1564,34 @@ bool GoogleDriveProvider::UploadBatch(const std::vector<UploadItem>& items) {
     double elapsedSec = std::chrono::duration<double>(
         std::chrono::steady_clock::now() - batchStart).count();
     uint64_t rlHits = g_rateLimitHits.load(std::memory_order_relaxed) - rlBefore;
+    size_t uploadedCount = items.size() - dedupSkips.load();
     double filesPerSec = elapsedSec > 0 ? items.size() / elapsedSec : 0.0;
     double mbPerSec = elapsedSec > 0 ? (totalBytes / (1024.0 * 1024.0)) / elapsedSec : 0.0;
+
+    // Adaptive AIMD in-flight cap: back off on rate limits, ramp up on clean fast batches.
+    if (rlHits > 0) {
+        uint64_t cur = g_uploadInFlightCapBytes.load(std::memory_order_relaxed);
+        uint64_t nextCap = (std::max)(kAdaptiveMinBytes, cur / 2);
+        if (nextCap != cur) {
+            g_uploadInFlightCapBytes.store(nextCap, std::memory_order_relaxed);
+            LOG("[GDriveProvider] Adaptive in-flight cap decreased: %llu MB -> %llu MB (%llu rate-limit hits)",
+                (unsigned long long)(cur / (1024 * 1024)), (unsigned long long)(nextCap / (1024 * 1024)),
+                (unsigned long long)rlHits);
+        }
+    } else if (uploadedCount >= 2 && mbPerSec >= 1.5) {
+        uint64_t cur = g_uploadInFlightCapBytes.load(std::memory_order_relaxed);
+        uint64_t nextCap = (std::min)(kAdaptiveMaxBytes, cur + kAdaptiveStepBytes);
+        if (nextCap != cur) {
+            g_uploadInFlightCapBytes.store(nextCap, std::memory_order_relaxed);
+            LOG("[GDriveProvider] Adaptive in-flight cap increased: %llu MB -> %llu MB (%.2f MB/s)",
+                (unsigned long long)(cur / (1024 * 1024)), (unsigned long long)(nextCap / (1024 * 1024)),
+                mbPerSec);
+        }
+    }
+
     LOG("[GDriveProvider] UploadBatch: %zu file(s) (%zu uploaded, %zu CAS-skipped) "
         "with %zu parallel worker(s) in %.1fs (%.2f files/s, %.2f MB/s, %llu rate-limit hits)",
-        items.size(), items.size() - dedupSkips.load(), dedupSkips.load(),
+        items.size(), uploadedCount, dedupSkips.load(),
         workerCount, elapsedSec, filesPerSec, mbPerSec,
         (unsigned long long)rlHits);
     return true;

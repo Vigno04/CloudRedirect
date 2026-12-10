@@ -1,5 +1,6 @@
 #include "cloud_storage.h"
 #include "app_state.h"
+#include "telemetry.h"
 #include "local_storage.h"
 #include "local_disk_provider.h"
 #include "google_drive_provider.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <limits>
 #include <unordered_set>
+#include <condition_variable>
 #ifdef _WIN32
 #include <Windows.h>
 #else
@@ -145,6 +147,8 @@ struct BlobIndex {
     bool populated = false;
 };
 static std::unordered_map<uint64_t, BlobIndex> g_blobIndex; // key = (accountId<<32)|appId
+static std::condition_variable                 g_blobIndexCv;
+static std::unordered_set<uint64_t>            g_blobIndexInflight; // guarded by g_blobIndexMutex
 
 // Session-scoped durable CAS hashes (skip slow blob listing if already verified this session).
 static std::mutex                                            g_durableBlobsMutex;
@@ -1004,6 +1008,8 @@ void Init(const std::string& localRoot, std::unique_ptr<ICloudProvider> provider
 
     LOG("[CloudStorage] Initialized. localRoot=%s provider=%s",
         g_localRoot.c_str(), g_provider ? g_provider->Name() : "none (local-only)");
+    Telemetry::SetProviderName(g_provider ? g_provider->Name() : "Local Only");
+    Telemetry::RecordEvent("info", std::string("Initialized provider: ") + (g_provider ? g_provider->Name() : "Local Only"));
 
     // Prune stale conflict copies once per process launch (best-effort).
     PruneStaleConflictCopies(g_localRoot);
@@ -1229,13 +1235,19 @@ static bool TryReadCachedBlob(const std::string& localPath,
 }
 
 // Resolve the actual cloud path for a blob by consulting the per-app index.
-// Populates the index with a single ListChecked on first call per app.
+// Populates the index with a single ListChecked on first call per app
+// (coalescing concurrent callers so only one listing runs at a time).
 // Returns empty string if the blob is not found in the listing.
 static std::string ResolveBlobCloudPath(uint32_t accountId, uint32_t appId,
                                         const std::string& filename) {
     uint64_t key = (static_cast<uint64_t>(accountId) << 32) | appId;
+    bool waited = false;
     {
-        std::lock_guard<std::mutex> lk(g_blobIndexMutex);
+        std::unique_lock<std::mutex> lk(g_blobIndexMutex);
+        while (g_blobIndexInflight.count(key) > 0) {
+            waited = true;
+            g_blobIndexCv.wait(lk);
+        }
         auto it = g_blobIndex.find(key);
         if (it != g_blobIndex.end() && it->second.populated) {
             auto fit = it->second.filenameToPath.find(filename);
@@ -1243,7 +1255,28 @@ static std::string ResolveBlobCloudPath(uint32_t accountId, uint32_t appId,
                 return fit->second;
             return {};
         }
+        if (waited) {
+            // Leader's ListChecked just failed; fall through to direct path download
+            // instead of hammering the provider with duplicate listings.
+            return {};
+        }
+        g_blobIndexInflight.insert(key);
     }
+
+    struct InflightGuard {
+        uint64_t key;
+        bool done = false;
+        void release() {
+            if (done) return;
+            done = true;
+            {
+                std::lock_guard<std::mutex> lk(g_blobIndexMutex);
+                g_blobIndexInflight.erase(key);
+            }
+            g_blobIndexCv.notify_all();
+        }
+        ~InflightGuard() { release(); }
+    } inflightGuard{key};
 
     // Not populated yet -- list all blobs for this app.
     std::string blobPrefix = std::to_string(accountId) + "/" +
@@ -1305,7 +1338,10 @@ static std::string ResolveBlobCloudPath(uint32_t accountId, uint32_t appId,
         auto existing = g_blobIndex.find(key);
         if (existing == g_blobIndex.end() || !existing->second.populated)
             g_blobIndex[key] = std::move(idx);
+        g_blobIndexInflight.erase(key);
+        inflightGuard.done = true;
     }
+    g_blobIndexCv.notify_all();
     return result;
 }
 
@@ -1384,11 +1420,14 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
         // the local manifest is a cache and goes stale before a download. Priority:
         // cloud state -> local manifest (offline) -> caller's expectedShaHex.
         std::string shaHex;
+        bool shaIsCloudAuthoritative = false;
         auto cloud = FetchCloudStateForServe(accountId, appId);
         if (cloud.status == StateFetchStatus::Ok) {
             auto cit = cloud.state.files.find(filename);
-            if (cit != cloud.state.files.end() && !cit->second.sha.empty())
+            if (cit != cloud.state.files.end() && !cit->second.sha.empty()) {
                 shaHex = ShaToHex(cit->second.sha);
+                shaIsCloudAuthoritative = true;
+            }
         }
         if (shaHex.empty()) {
             // Cloud state unavailable -> fall back to the local manifest cache.
@@ -1402,15 +1441,20 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
         }
         if (shaHex.empty() && !expectedShaHex.empty()) {
             shaHex = expectedShaHex;
+            shaIsCloudAuthoritative = true;
             LOG("[CloudStorage] RetrieveBlob: using caller expectedShaHex for %s", filename.c_str());
+        } else if (!expectedShaHex.empty() && expectedShaHex == shaHex) {
+            shaIsCloudAuthoritative = true;
         }
 
-        // Cache-first: caller supplied cloud-authoritative SHA (from FetchCloudState).
-        // If local blob matches, skip network entirely.
-        if (!expectedShaHex.empty() && expectedShaHex == shaHex) {
+        // Cache-first: when we have a cloud-authoritative SHA (from FetchCloudStateForServe
+        // or caller), serve the local cached blob directly if its SHA-1 matches, skipping
+        // all cloud network I/O (including blob folder listings).
+        if (shaIsCloudAuthoritative && !shaHex.empty()) {
             std::vector<uint8_t> cached;
             if (TryReadCachedBlob(localPath, filename, cached) &&
-                ShaToHex(FileUtil::SHA1(cached.data(), cached.size())) == expectedShaHex) {
+                ShaToHex(FileUtil::SHA1(cached.data(), cached.size())) == shaHex) {
+                Telemetry::IncCacheHit();
                 LOG("[CloudStorage] RetrieveBlob: cache hit (cloud SHA match): %s (%zu bytes)",
                     filename.c_str(), cached.size());
                 if (found) *found = true;
@@ -1419,6 +1463,7 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
         }
 
         if (!shaHex.empty()) {
+            Telemetry::ScopedDownload dlScope(appId, filename);
             std::vector<uint8_t> data;
             std::string canonicalPath = CloudBlobPathByNameAndSHA(accountId, appId, filename, shaHex);
 
@@ -1433,6 +1478,7 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
                     data.clear();
                     // Fall through to the manual fallback paths below.
                 } else {
+                Telemetry::IncCloudFetch();
                 bool isCanonical = (resolved == canonicalPath);
                 LOG("[CloudStorage] RetrieveBlob: fetched via index (%s): %s (%zu bytes)",
                     isCanonical ? "CAS" : "legacy", filename.c_str(), data.size());

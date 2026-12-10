@@ -1,6 +1,8 @@
 #include "http_server.h"
 #include "file_util.h"
 #include "cloud_storage.h"
+#include "telemetry.h"
+#include "xdg.h"
 #include "log.h"
 #include "miniz.h"
 
@@ -241,8 +243,6 @@ static bool IsConnectionFromSteam(int clientFd) {
     }
     
     if (ownerPid != myPid) {
-        LOG("[HttpServer] BLOCKED connection from PID %d (expected %d) on port %u",
-            ownerPid, myPid, peerPort);
         return false;
     }
     
@@ -265,7 +265,30 @@ static bool ParseRequestLine(const char* buf, size_t len, std::string& method, s
     return true;
 }
 
-static void HandleConnection(int clientFd) {
+static std::filesystem::path GetRuntimeInfoPath() {
+    return std::filesystem::path(XdgConfigHome()) / "CloudRedirect" / "runtime.json";
+}
+
+static void WriteRuntimeInfo(uint16_t port) {
+    try {
+        auto p = GetRuntimeInfoPath();
+        std::error_code ec;
+        std::filesystem::create_directories(p.parent_path(), ec);
+        std::ofstream f(p, std::ios::trunc);
+        if (f) {
+            f << "{\"pid\":" << getpid() << ",\"port\":" << port << "}";
+        }
+    } catch (...) {}
+}
+
+static void RemoveRuntimeInfo() {
+    try {
+        std::error_code ec;
+        std::filesystem::remove(GetRuntimeInfoPath(), ec);
+    } catch (...) {}
+}
+
+static void HandleConnection(int clientFd, bool isSteam) {
     char buf[8192];
     ssize_t totalRead = 0;
     
@@ -289,6 +312,32 @@ static void HandleConnection(int clientFd) {
     std::string method, path;
     if (!ParseRequestLine(buf, totalRead, method, path)) {
         const char* resp = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+        send(clientFd, resp, strlen(resp), 0);
+        close(clientFd);
+        return;
+    }
+
+    // Read-only telemetry endpoint (loopback-only, safe for CloudRedirect UI).
+    if (method == "GET" && path == "/telemetry") {
+        std::string json = Telemetry::SerializeJson();
+        std::ostringstream hdr;
+        hdr << "HTTP/1.1 200 OK\r\n"
+            << "Content-Type: application/json\r\n"
+            << "Cache-Control: no-store\r\n"
+            << "Content-Length: " << json.size() << "\r\n"
+            << "Connection: close\r\n\r\n";
+        std::string hdrStr = hdr.str();
+        send(clientFd, hdrStr.c_str(), hdrStr.size(), 0);
+        if (!json.empty())
+            send(clientFd, json.c_str(), json.size(), 0);
+        close(clientFd);
+        return;
+    }
+
+    // All other endpoints (/upload/, /download/) are strictly Steam-only.
+    if (!isSteam) {
+        LOG("[HttpServer] BLOCKED non-Steam request: %s %s", method.c_str(), path.c_str());
+        const char* resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
         send(clientFd, resp, strlen(resp), 0);
         close(clientFd);
         return;
@@ -595,11 +644,9 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
                 if (g_running) LOG("[HttpServer] accept() failed");
                 continue;
             }
-            // Reject connections from other processes
-            if (!IsConnectionFromSteam(clientFd)) {
-                close(clientFd);
-                continue;
-            }
+            // Track whether peer is Steam itself; non-Steam local processes are
+            // restricted to read-only GET /telemetry inside HandleConnection.
+            bool isSteam = IsConnectionFromSteam(clientFd);
             // Set socket timeouts to prevent stalled clients from blocking threads
             struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
             setsockopt(clientFd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -635,9 +682,9 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
                 auto done = std::make_shared<std::atomic<bool>>(false);
                 try {
                     RegisterClientFd(clientFd);
-                    g_clientThreads.push_back(ClientThread{std::thread([clientFd, done]() {
+                    g_clientThreads.push_back(ClientThread{std::thread([clientFd, isSteam, done]() {
                         g_activeConnections.fetch_add(1);
-                        HandleConnection(clientFd);
+                        HandleConnection(clientFd, isSteam);
                         UnregisterClientFd(clientFd);
                         g_activeConnections.fetch_sub(1);
                         done->store(true, std::memory_order_release);
@@ -651,6 +698,7 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
         }
     });
 
+    WriteRuntimeInfo(g_port);
     LOG("[HttpServer] Started on 127.0.0.1:%u, blobRoot=%s", g_port, blobRoot.c_str());
     return true;
 }
@@ -688,6 +736,7 @@ void Stop() {
         }
         g_clientThreads.clear();
     }
+    RemoveRuntimeInfo();
     g_port = 0;
 }
 

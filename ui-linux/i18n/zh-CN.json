@@ -962,5 +962,11 @@
   "Android_UpdateAvailable": "有可用更新：v{0}",
   "Android_DownloadUpdate": "下载更新",
   "Android_UpdateCheckFailed": "检查更新失败：{0}",
-  "Nav_Backups": "备份"
+  "Nav_Backups": "备份",
+  "Nav_LiveActivity": "实时活动",
+  "CloudProvider_SwitchAccount": "切换账号",
+  "Android_SwitchAccount": "切换账号",
+  "Settings_CleanupTitle": "存档清理与 Cloud 760",
+  "Settings_CleanupDesc": "扫描受污染的存档、恢复备份或清理 Cloud 760 数据。",
+  "Settings_OpenCleanup": "打开清理"
 }

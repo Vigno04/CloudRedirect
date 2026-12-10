@@ -307,7 +307,11 @@ public static class SteamDetector
             if (root.TryGetProperty("sync_path", out var sp))
                 syncPath = sp.GetString();
 
-            return new CloudConfig(provider, tokenPath, syncPath);
+            string? gdriveClientId = null;
+            if (root.TryGetProperty("gdrive_client_id", out var cid))
+                gdriveClientId = cid.GetString()?.Trim();
+
+            return new CloudConfig(provider, tokenPath, syncPath, gdriveClientId);
         }
         catch
         {
@@ -319,7 +323,7 @@ public static class SteamDetector
 /// <summary>
 /// Parsed contents of cloud_redirect/config.json.
 /// </summary>
-public record CloudConfig(string Provider, string? TokenPath, string? SyncPath)
+public record CloudConfig(string Provider, string? TokenPath, string? SyncPath, string? GDriveClientId = null)
 {
     public string DisplayName => Provider switch
     {

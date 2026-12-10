@@ -3066,4 +3066,22 @@
   <data name="Nav_Backups" xml:space="preserve">
     <value>备份</value>
   </data>
+  <data name="Nav_LiveActivity" xml:space="preserve">
+    <value>实时活动</value>
+  </data>
+  <data name="CloudProvider_SwitchAccount" xml:space="preserve">
+    <value>切换账号</value>
+  </data>
+  <data name="Android_SwitchAccount" xml:space="preserve">
+    <value>切换账号</value>
+  </data>
+  <data name="Settings_CleanupTitle" xml:space="preserve">
+    <value>存档清理与 Cloud 760</value>
+  </data>
+  <data name="Settings_CleanupDesc" xml:space="preserve">
+    <value>扫描受污染的存档、恢复备份或清理 Cloud 760 数据。</value>
+  </data>
+  <data name="Settings_OpenCleanup" xml:space="preserve">
+    <value>打开清理</value>
+  </data>
 </root>

@@ -1,6 +1,7 @@
 // Shared OAuth2 provider logic.
 
 #include "cloud_provider_base.h"
+#include "telemetry.h"
 #include "json.h"
 #include "log.h"
 
@@ -301,7 +302,12 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
         std::vector<std::string> hdrs = {"Authorization: Bearer " + token};
         if (!contentType.empty())
             hdrs.push_back("Content-Type: " + contentType);
-        lastResp = Request(method, ApiHost(), path, body, hdrs);
+        {
+            Telemetry::ScopedRequest reqScope;
+            lastResp = Request(method, ApiHost(), path, body, hdrs);
+        }
+        if (!body.empty()) Telemetry::AddBytesUploaded(body.size());
+        if (!lastResp.body.empty()) Telemetry::AddBytesDownloaded(lastResp.body.size());
         // A rejected TLS handshake or untrusted certificate fails identically on every attempt.
         if (lastResp.tlsFailure) {
             LOG("%s TLS failure for %s %s, not retrying", LogTag(), method, path.c_str());
@@ -313,12 +319,16 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
         if (!rateLimited && !timedOut) return lastResp;
         if (rateLimited) {
             g_rateLimitHits.fetch_add(1, std::memory_order_relaxed);
+            Telemetry::IncRateLimitHit();
+            Telemetry::RecordEvent("warn", std::string(LogTag()) + " Rate limited (" + method + " HTTP " + std::to_string(lastResp.status) + "), retrying");
             NoteRateLimit(lastResp, attempt);
         }
         LOG("%s %s (%s attempt %d, HTTP %d), retrying",
             LogTag(), rateLimited ? "Rate limited" : "Timeout",
             method, attempt + 1, lastResp.status);
     }
+    Telemetry::IncRetriesExhausted();
+    Telemetry::RecordEvent("error", std::string(LogTag()) + " Retries exhausted (" + method + " HTTP " + std::to_string(lastResp.status) + ")");
     LOG("%s Retries exhausted for %s %s (HTTP %d)", LogTag(), method, path.c_str(), lastResp.status);
     return lastResp;
 }

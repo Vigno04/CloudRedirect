@@ -567,6 +567,12 @@ public partial class SettingsPage : Page
         });
     }
 
+    private void OpenCleanup_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow mw)
+            mw.RootNavigation.Navigate(typeof(CleanupPage));
+    }
+
     private void OpenGitHub_Click(object sender, RoutedEventArgs e)
     {
         Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true })?.Dispose();

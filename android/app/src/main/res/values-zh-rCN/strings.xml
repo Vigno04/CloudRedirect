@@ -211,6 +211,7 @@
     <string name="android_status_disconnected">未连接</string>
     <string name="android_status_line">状态：%1$s</string>
     <string name="android_steam_app_title">Steam 应用 %1$s</string>
+    <string name="android_switch_account">切换账号</string>
     <string name="android_switch_cloud_provider">切换云提供商</string>
     <string name="android_switch_cloud_provider_desc">切换到其他提供商（Google Drive、OneDrive、Cloudflare R2、S3 或 WebDAV）或导入缺失的 v3 游戏。</string>
     <string name="android_sync_in_progress">正在同步…</string>

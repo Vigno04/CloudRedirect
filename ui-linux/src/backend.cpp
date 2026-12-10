@@ -1677,7 +1677,22 @@ bool Backend::isProviderAuthenticated(const QString &provider) const
         return s3CredentialsValid(s3CredentialPath());
 
     QString tokenPath = defaultTokenPath(provider);
-    return QFile::exists(tokenPath);
+    QFile f(tokenPath);
+    if (!f.open(QIODevice::ReadOnly))
+        return false;
+    QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    f.close();
+    if (!doc.isObject())
+        return false;
+    QJsonObject obj = doc.object();
+    if (obj.value("refresh_token").toString().isEmpty())
+        return false;
+    if (provider == "gdrive" && !m_gdriveClientId.isEmpty()) {
+        const QString tokenCid = obj.value("client_id").toString().trimmed();
+        if (tokenCid != m_gdriveClientId)
+            return false;
+    }
+    return true;
 }
 
 QString Backend::r2CredentialPath() const
@@ -3060,4 +3075,94 @@ QString Backend::deviceName() const
 {
     QString host = QSysInfo::machineHostName().trimmed();
     return host.isEmpty() ? QStringLiteral("Linux PC") : host;
+}
+
+void Backend::pollLiveTelemetry()
+{
+    if (m_telemetryPolling || !m_nam) return;
+
+    auto setDisconnected = [this]() {
+        m_hasPrevTelemetry = false;
+        m_prevBytesDown = 0;
+        m_prevBytesUp = 0;
+        m_prevTelemetryMs = 0;
+        QVariantMap m;
+        m["connected"] = false;
+        m["provider"] = QStringLiteral("—");
+        m["active_requests"] = 0;
+        m["active_downloads"] = 0;
+        m["active_uploads"] = 0;
+        m["bytes_downloaded"] = 0;
+        m["bytes_uploaded"] = 0;
+        m["down_bps"] = 0.0;
+        m["up_bps"] = 0.0;
+        m["cache_hits"] = 0;
+        m["cloud_fetches"] = 0;
+        m["rate_limit_hits"] = 0;
+        m["retries_exhausted"] = 0;
+        m["active_ops"] = QVariantList{};
+        m["events"] = QVariantList{};
+        m_liveTelemetry = m;
+        emit liveTelemetryChanged();
+    };
+
+    QFile rf(crConfigDir() + "/runtime.json");
+    if (!rf.open(QIODevice::ReadOnly)) {
+        setDisconnected();
+        return;
+    }
+    QJsonDocument rdoc = QJsonDocument::fromJson(rf.readAll());
+    rf.close();
+    if (!rdoc.isObject()) {
+        setDisconnected();
+        return;
+    }
+    const int pid = rdoc.object().value("pid").toInt();
+    const int port = rdoc.object().value("port").toInt();
+    if (port <= 0 || port > 65535 || (pid > 0 && !QFile::exists(QStringLiteral("/proc/%1").arg(pid)))) {
+        setDisconnected();
+        return;
+    }
+
+    m_telemetryPolling = true;
+    QNetworkRequest req(QUrl(QStringLiteral("http://127.0.0.1:%1/telemetry").arg(port)));
+    req.setTransferTimeout(1500);
+    QNetworkReply *reply = m_nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, pid, port, setDisconnected]() {
+        m_telemetryPolling = false;
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            setDisconnected();
+            return;
+        }
+        QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+        if (!doc.isObject()) {
+            setDisconnected();
+            return;
+        }
+        QJsonObject o = doc.object();
+        const quint64 bytesDown = static_cast<quint64>(std::max(0.0, o.value("bytes_downloaded").toDouble()));
+        const quint64 bytesUp   = static_cast<quint64>(std::max(0.0, o.value("bytes_uploaded").toDouble()));
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        double downBps = 0.0;
+        double upBps = 0.0;
+        if (m_hasPrevTelemetry && nowMs > m_prevTelemetryMs) {
+            const double dt = (nowMs - m_prevTelemetryMs) / 1000.0;
+            if (bytesDown >= m_prevBytesDown) downBps = (bytesDown - m_prevBytesDown) / dt;
+            if (bytesUp >= m_prevBytesUp)     upBps   = (bytesUp - m_prevBytesUp) / dt;
+        }
+        m_prevBytesDown = bytesDown;
+        m_prevBytesUp = bytesUp;
+        m_prevTelemetryMs = nowMs;
+        m_hasPrevTelemetry = true;
+
+        QVariantMap m = o.toVariantMap();
+        m["connected"] = true;
+        m["pid"] = pid;
+        m["port"] = port;
+        m["down_bps"] = downBps;
+        m["up_bps"] = upBps;
+        m_liveTelemetry = m;
+        emit liveTelemetryChanged();
+    });
 }

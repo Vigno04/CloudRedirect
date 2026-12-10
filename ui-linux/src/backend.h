@@ -32,6 +32,7 @@ class Backend : public QObject
     Q_PROPERTY(QVariantMap pendingUpdateInfo READ pendingUpdateInfo NOTIFY flatpakUpdateAvailable)
     Q_PROPERTY(QString gdriveClientId READ gdriveClientId NOTIFY settingsChanged)
     Q_PROPERTY(QString gdriveClientSecret READ gdriveClientSecret NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantMap liveTelemetry READ liveTelemetry NOTIFY liveTelemetryChanged)
 
 public:
     explicit Backend(QObject *parent = nullptr);
@@ -47,6 +48,8 @@ public:
     QVariantMap pendingUpdateInfo() const { return m_pendingUpdateInfo; }
     QString gdriveClientId() const { return m_gdriveClientId; }
     QString gdriveClientSecret() const { return m_gdriveClientSecret; }
+    QVariantMap liveTelemetry() const { return m_liveTelemetry; }
+    Q_INVOKABLE void pollLiveTelemetry();
 
     QString providerName() const;
     void setProviderName(const QString &name);
@@ -158,6 +161,7 @@ signals:
     void migrationFinished(const QVariantMap &result);
 
     void providerTestFinished(const QString &provider, bool ok, const QString &error);
+    void liveTelemetryChanged();
 
 private:
     QString resolveTokenPath(const QString &provider) const;
@@ -238,4 +242,10 @@ private:
     QVariantMap m_pendingUpdateInfo;
     QString m_gdriveClientId;
     QString m_gdriveClientSecret;
+    QVariantMap m_liveTelemetry;
+    bool m_telemetryPolling = false;
+    bool m_hasPrevTelemetry = false;
+    qint64 m_prevTelemetryMs = 0;
+    quint64 m_prevBytesDown = 0;
+    quint64 m_prevBytesUp = 0;
 };

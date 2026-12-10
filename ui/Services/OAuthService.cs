@@ -304,10 +304,11 @@ public sealed class OAuthService : IDisposable
     }
 
     /// <summary>
-    /// Check if a token file exists and contains a refresh token.
+    /// Check if a token file exists, contains a refresh token, and (when
+    /// <paramref name="expectedClientId"/> is specified) was issued for that OAuth client ID.
     /// Returns a status string for display.
     /// </summary>
-    public static TokenStatus CheckTokenStatus(string tokenPath)
+    public static TokenStatus CheckTokenStatus(string tokenPath, string? expectedClientId = null)
     {
         if (string.IsNullOrEmpty(tokenPath) || !File.Exists(tokenPath))
             return new TokenStatus(false, "No token file found");
@@ -326,6 +327,21 @@ public sealed class OAuthService : IDisposable
 
             if (!hasRefresh)
                 return new TokenStatus(false, "Token file exists but missing refresh token");
+
+            if (!string.IsNullOrWhiteSpace(expectedClientId))
+            {
+                string? tokenClientId = root.TryGetProperty("client_id", out var cid)
+                    ? cid.GetString()?.Trim()
+                    : null;
+
+                if (!string.Equals(tokenClientId, expectedClientId.Trim(), StringComparison.Ordinal))
+                {
+                    return new TokenStatus(
+                        false,
+                        "Not authenticated with your personal OAuth key — click Sign In to re-authenticate.",
+                        ClientIdMismatch: true);
+                }
+            }
 
             return new TokenStatus(true, S.Get("OAuth_Authenticated"));
         }
@@ -547,7 +563,7 @@ public sealed class OAuthService : IDisposable
     }
 }
 
-public record TokenStatus(bool IsAuthenticated, string Message);
+public record TokenStatus(bool IsAuthenticated, string Message, bool ClientIdMismatch = false);
 
 public record TokenResult
 {

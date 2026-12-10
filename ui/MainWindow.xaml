@@ -87,7 +87,37 @@
                            PaneDisplayMode="Left"
                            IsBackButtonVisible="Collapsed"
                            Transition="None"
-                           TransitionDuration="0">
+                           TransitionDuration="0"
+                           PaneOpened="RootNavigation_PaneChanged"
+                           PaneClosed="RootNavigation_PaneChanged">
+
+            <ui:NavigationView.PaneHeader>
+                <Border x:Name="GlobalLiveStatusCard"
+                        Margin="8,2,8,6"
+                        Padding="10,6"
+                        CornerRadius="6"
+                        BorderThickness="1"
+                        Background="{DynamicResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                        Cursor="Hand"
+                        ToolTip="Offline — Steam / DLL not running (click for Live Activity)"
+                        MouseLeftButtonUp="GlobalLiveStatusCard_Click">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left" x:Name="GlobalLiveRow">
+                        <Ellipse x:Name="GlobalLiveDot"
+                                 Width="8" Height="8"
+                                 Fill="#FF888888"
+                                 VerticalAlignment="Center" />
+                        <TextBlock x:Name="GlobalLiveLineText"
+                                   Text="Offline"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"
+                                   Margin="8,0,0,0" />
+                    </StackPanel>
+                </Border>
+            </ui:NavigationView.PaneHeader>
 
             <ui:NavigationView.MenuItems>
                 <!-- <ui:NavigationViewItem x:Name="NavNews"
@@ -97,6 +127,10 @@
                 <ui:NavigationViewItem Content="{res:Loc Nav_Dashboard}"
                                         Icon="{ui:SymbolIcon Home24}"
                                         TargetPageType="{x:Type pages:DashboardPage}" />
+                <ui:NavigationViewItem x:Name="NavActivity"
+                                       Content="{res:Loc Nav_LiveActivity}"
+                                       Icon="{ui:SymbolIcon Pulse24}"
+                                       TargetPageType="{x:Type pages:ActivityPage}" />
                 <ui:NavigationViewItem x:Name="NavChoiceMode"
                                        Content="{res:Loc Nav_ChoiceMode}"
                                        Icon="{ui:SymbolIcon Options24}"
@@ -112,6 +146,7 @@
                 <ui:NavigationViewItem x:Name="NavCleanup"
                                          Icon="{ui:SymbolIcon Delete24}"
                                          Content="{res:Loc Nav_Cleanup}"
+                                         Visibility="Collapsed"
                                          TargetPageType="{x:Type pages:CleanupPage}" />
                 <ui:NavigationViewItem x:Name="NavV4Cloud"
                                          Content="{res:Loc Nav_CloudV4}"

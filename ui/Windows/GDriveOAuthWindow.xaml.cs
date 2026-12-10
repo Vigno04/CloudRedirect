@@ -16,6 +16,7 @@ public partial class GDriveOAuthWindow : FluentWindow
 
     public bool Saved { get; private set; }
     public bool CredentialsChanged { get; private set; }
+    public bool SignInRequested { get; private set; }
     public string ClientId { get; private set; }
     public string ClientSecret { get; private set; }
 
@@ -171,6 +172,7 @@ public partial class GDriveOAuthWindow : FluentWindow
         CredentialsChanged =
             !string.Equals(cid, _initialClientId, StringComparison.Ordinal) ||
             !string.Equals(csec, _initialClientSecret, StringComparison.Ordinal);
+        SignInRequested = true;
         Saved = true;
         DialogResult = true;
         Close();

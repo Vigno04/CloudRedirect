@@ -3068,4 +3068,22 @@ Nota: Actualizar la DLL cerrará y reiniciará Steam automáticamente.</value>
   <data name="Nav_Backups" xml:space="preserve">
     <value>Copias de seguridad</value>
   </data>
+  <data name="Nav_LiveActivity" xml:space="preserve">
+    <value>Actividad en vivo</value>
+  </data>
+  <data name="CloudProvider_SwitchAccount" xml:space="preserve">
+    <value>Cambiar de cuenta</value>
+  </data>
+  <data name="Android_SwitchAccount" xml:space="preserve">
+    <value>Cambiar de cuenta</value>
+  </data>
+  <data name="Settings_CleanupTitle" xml:space="preserve">
+    <value>Limpieza de guardados y Cloud 760</value>
+  </data>
+  <data name="Settings_CleanupDesc" xml:space="preserve">
+    <value>Escanea guardados contaminados, restaura copias de seguridad o limpia datos de Cloud 760.</value>
+  </data>
+  <data name="Settings_OpenCleanup" xml:space="preserve">
+    <value>Abrir Limpieza</value>
+  </data>
 </root>

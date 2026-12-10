@@ -278,7 +278,9 @@ public partial class AppsPage : Page
                         var gid = g.TryGetProperty("game_id", out var gp) ? (gp.GetString() ?? "") : "";
                         var prof = g.TryGetProperty("profile", out var pp) ? (pp.GetString() ?? "default") : "default";
                         var title = g.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "") : "";
-                        var cn = g.TryGetProperty("head_cn", out var cp) ? cp.ToString() : "0";
+                        var cn = g.TryGetProperty("cn", out var cp) ? cp.ToString()
+                               : (g.TryGetProperty("head_cn", out var hcp) ? hcp.ToString() : "0");
+                        var fileCount = g.TryGetProperty("file_count", out var fcp) && fcp.TryGetInt32(out var fc) ? fc : 0;
                         if (string.IsNullOrEmpty(gid)) continue;
 
                         v4Items.Add(new AppInfo
@@ -287,7 +289,8 @@ public partial class AppsPage : Page
                             AppId = gid,
                             AccountId = prof,
                             Name = title,
-                            ChangeNumber = cn
+                            ChangeNumber = cn,
+                            FileCount = fileCount
                         });
                     }
                 }

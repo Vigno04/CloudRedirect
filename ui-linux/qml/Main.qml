@@ -377,22 +377,87 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: globalTelemetryTimer
+        interval: 1000
+        repeat: true
+        running: true
+        triggeredOnStart: true
+        onTriggered: if (backend) backend.pollLiveTelemetry()
+    }
+
+    function fmtBps(b) {
+        if (!b || b < 1024) return Math.round(b || 0) + " B/s"
+        if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB/s"
+        return (b / (1024 * 1024)).toFixed(2) + " MB/s"
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        TabBar {
-            id: tabBar
+        RowLayout {
             Layout.fillWidth: true
+            spacing: 0
 
-            // Size each tab to its label so wider labels aren't truncated.
-            TabButton { text: root.tr("Nav_Dashboard", "Dashboard");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_Apps", "Games");                    width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_Backups", "Backups");               width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_CloudProvider", "Cloud Provider");  width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_Settings", "Settings");             width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_Migration", "Migration");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: root.tr("Nav_CloudV4", "Cloud v4");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabBar {
+                id: tabBar
+                Layout.fillWidth: true
+
+                // Size each tab to its label so wider labels aren't truncated.
+                TabButton { text: root.tr("Nav_Dashboard", "Dashboard");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_LiveActivity", "Live Activity");     width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_Apps", "Games");                    width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_Backups", "Backups");               width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_CloudProvider", "Cloud Provider");  width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_Settings", "Settings");             width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_Migration", "Migration");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+                TabButton { text: root.tr("Nav_CloudV4", "Cloud v4");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            }
+
+            // Global 1-line live status pill (clickable -> Live Activity)
+            Rectangle {
+                id: globalLivePill
+                property var t: backend ? backend.liveTelemetry : ({})
+                property bool conn: !!(t && t.connected)
+                property int activeCnt: Math.max(t.active_requests || 0, (t.active_ops ? t.active_ops.length : 0))
+                Layout.rightMargin: 8
+                Layout.alignment: Qt.AlignVCenter
+                implicitHeight: 26
+                implicitWidth: pillRow.implicitWidth + 16
+                radius: 6
+                color: "#1A808080"
+                border.width: 1
+                border.color: "#33808080"
+
+                RowLayout {
+                    id: pillRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Rectangle {
+                        width: 8; height: 8; radius: 4
+                        color: !globalLivePill.conn ? "#888888"
+                             : globalLivePill.activeCnt > 0 ? "#4CC2FF"
+                             : (globalLivePill.t.rate_limit_hits || 0) > 0 ? "#F59E0B"
+                             : "#6ACC5B"
+                    }
+                    Label {
+                        font.pixelSize: 11
+                        font.bold: true
+                        text: !globalLivePill.conn
+                            ? "Offline"
+                            : (globalLivePill.activeCnt > 0
+                                ? ("Sync (" + globalLivePill.activeCnt + ") • ↓ " + root.fmtBps(globalLivePill.t.down_bps) + " ↑ " + root.fmtBps(globalLivePill.t.up_bps))
+                                : ("Live • ↓ " + root.fmtBps(globalLivePill.t.down_bps) + " ↑ " + root.fmtBps(globalLivePill.t.up_bps)))
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: tabBar.currentIndex = 1
+                }
+            }
         }
 
         StackLayout {
@@ -401,13 +466,14 @@ ApplicationWindow {
             currentIndex: tabBar.currentIndex
 
             DashboardPage {}
+            ActivityPage {}
             AppsPage {}
             BackupsPage {}
             CloudProviderPage {}
             SetupPage {}
             MigrationPage {}
             V4CloudPage {
-                onOpenAppsRequested: tabBar.currentIndex = 1
+                onOpenAppsRequested: tabBar.currentIndex = 2
             }
         }
     }

@@ -163,8 +163,10 @@ Page {
             gdriveVerifyStatus.text = message
             if (ok) {
                 gdriveOAuthDialog.close()
-                if (changed) {
-                    reloginPromptDialog.open()
+                refreshAuthState()
+                if (backend && oauth) {
+                    let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
+                    oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
                 }
             }
         }
@@ -561,10 +563,10 @@ Page {
                             }
                             Label {
                                 property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
-                                text: hasCustom ? "Active" : "Rate-Limited"
+                                text: !hasCustom ? "Rate-Limited" : (gdriveAuth ? "Active" : "Sign In Required")
                                 font.pixelSize: 11
                                 font.bold: true
-                                color: hasCustom ? "#8CD15E" : "#f59e0b"
+                                color: (hasCustom && gdriveAuth) ? "#8CD15E" : "#f59e0b"
                             }
                         }
 
@@ -606,7 +608,7 @@ Page {
             Button {
                 visible: currentProvider().value === "gdrive"
                 Layout.leftMargin: 20
-                text: gdriveAuth ? root.tr("CloudProvider_SignIn", "Sign In") : root.tr("Android_SignInGoogle", "Sign in with Google")
+                text: gdriveAuth ? root.tr("CloudProvider_SwitchAccount", "Switch Account") : root.tr("Android_SignInGoogle", "Sign in with Google")
                 highlighted: !gdriveAuth
                 onClicked: {
                     if (backend && oauth) {
@@ -836,7 +838,7 @@ Page {
                 }
 
                 Button {
-                    text: gdriveVerifying ? "Verifying..." : root.tr("GDriveOAuth_VerifyAndSave", "Verify & Save")
+                    text: gdriveVerifying ? "Verifying..." : "Verify & Sign In"
                     highlighted: true
                     enabled: !gdriveVerifying
                     onClicked: {

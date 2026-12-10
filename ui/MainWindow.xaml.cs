@@ -16,12 +16,23 @@ public partial class MainWindow : FluentWindow
 {
     private Services.AppUpdater.CheckResult? _pendingUpdate;
     private Services.ParsedReleaseNotes? _parsedReleaseNotes;
+    private readonly Services.LiveTelemetryService _globalTelemetry = new();
+    private readonly System.Windows.Threading.DispatcherTimer _globalTelemetryTimer;
+    private bool _globalTelemetryPolling;
     public bool AppUpdateAvailable { get; private set; }
     public Task AppUpdateCheckTask { get; private set; } = Task.CompletedTask;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        _globalTelemetryTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(1000)
+        };
+        _globalTelemetryTimer.Tick += async (_, _) => await PollGlobalLiveStatusAsync();
+
+        Closed += (_, _) => _globalTelemetryTimer.Stop();
 
         Loaded += async (_, _) =>
         {
@@ -30,17 +41,21 @@ public partial class MainWindow : FluentWindow
                 SystemThemeWatcher.Watch(this);
 
                 AppUpdateCheckTask = CheckForAutoUpdateAsync();
+                UpdateGlobalLivePaneLayout();
+                _ = PollGlobalLiveStatusAsync();
+                _globalTelemetryTimer.Start();
 
                 var mode = await Task.Run(() => MigrateLegacyMode());
                 ApplyMode(mode);
+
+                // If relaunched after an app update with --update-dll, deploy the new DLL and restart Steam
+                // before navigating to DashboardPage so it doesn't check the old DLL and show a stale update banner.
+                bool updatedDllOnStartup = await ApplyPostUpdateDllIfRequestedAsync();
 
                 if (mode == null)
                     RootNavigation.Navigate(typeof(Pages.ChoiceModePage));
                 else
                     RootNavigation.Navigate(typeof(Pages.DashboardPage));
-
-                // If relaunched after an app update with --update-dll, deploy the new DLL and restart Steam.
-                bool updatedDllOnStartup = await ApplyPostUpdateDllIfRequestedAsync();
 
                 // If cloud_redirect.dll is missing from Steam, offer a popup to install it immediately.
                 if (!updatedDllOnStartup)
@@ -48,6 +63,74 @@ public partial class MainWindow : FluentWindow
             }
             catch { }
         };
+    }
+
+    private void RootNavigation_PaneChanged(Wpf.Ui.Controls.NavigationView sender, RoutedEventArgs args)
+    {
+        UpdateGlobalLivePaneLayout();
+    }
+
+    private void UpdateGlobalLivePaneLayout()
+    {
+        bool open = RootNavigation.IsPaneOpen;
+        GlobalLiveLineText.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        GlobalLiveRow.HorizontalAlignment = open ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        GlobalLiveStatusCard.Padding = open ? new Thickness(10, 6, 10, 6) : new Thickness(0, 7, 0, 7);
+        GlobalLiveStatusCard.Margin = open ? new Thickness(8, 2, 8, 6) : new Thickness(6, 2, 6, 6);
+    }
+
+    private void GlobalLiveStatusCard_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        RootNavigation.Navigate(typeof(Pages.ActivityPage));
+    }
+
+    private async Task PollGlobalLiveStatusAsync()
+    {
+        if (_globalTelemetryPolling) return;
+        _globalTelemetryPolling = true;
+        try
+        {
+            var snap = await _globalTelemetry.PollAsync();
+            if (!snap.Connected)
+            {
+                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x88, 0x88, 0x88));
+                GlobalLiveLineText.Text = "Offline • Steam not running";
+                GlobalLiveStatusCard.ToolTip = "Offline — Steam / DLL not running (click for Live Activity)";
+                return;
+            }
+
+            string down = Services.LiveTelemetryService.FormatBytes(snap.DownloadBytesPerSec);
+            string up = Services.LiveTelemetryService.FormatBytes(snap.UploadBytesPerSec);
+
+            if (snap.ActiveRequests > 0 || snap.ActiveOps.Count > 0)
+            {
+                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x4C, 0xC2, 0xFF));
+                int active = Math.Max(snap.ActiveRequests, snap.ActiveOps.Count);
+                GlobalLiveLineText.Text = $"Sync ({active}) • ↓ {down}/s ↑ {up}/s";
+                GlobalLiveStatusCard.ToolTip = $"Syncing ({active} active) • {snap.Provider}\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits  •  {snap.RateLimitHits} 403s";
+            }
+            else if (snap.RateLimitHits > 0)
+            {
+                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+                GlobalLiveLineText.Text = $"Live • ↓ {down}/s ↑ {up}/s • {snap.RateLimitHits} 403s";
+                GlobalLiveStatusCard.ToolTip = $"Live • {snap.Provider} ({snap.RateLimitHits} rate-limit hits)\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits";
+            }
+            else
+            {
+                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
+                    System.Windows.Media.Color.FromRgb(0x6A, 0xCC, 0x5B));
+                GlobalLiveLineText.Text = $"Live • ↓ {down}/s ↑ {up}/s";
+                GlobalLiveStatusCard.ToolTip = $"Live • {snap.Provider}\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits";
+            }
+        }
+        catch { }
+        finally
+        {
+            _globalTelemetryPolling = false;
+        }
     }
 
     private static string? MigrateLegacyMode()
@@ -78,7 +161,7 @@ public partial class MainWindow : FluentWindow
         var vis = configured ? Visibility.Visible : Visibility.Collapsed;
         NavCloudProvider.Visibility = vis;
         NavApps.Visibility = vis;
-        NavCleanup.Visibility = vis;
+        NavCleanup.Visibility = Visibility.Collapsed;
 
         NavManifestPinning.Visibility = Visibility.Collapsed;
         NavChoiceMode.Visibility = Visibility.Collapsed;
@@ -316,7 +399,6 @@ public partial class MainWindow : FluentWindow
         if (res.SteamWasRunning)
             Services.DllInstallerService.LaunchSteam(steamPath);
 
-        RootNavigation.Navigate(typeof(Pages.DashboardPage));
         return true;
     }
 

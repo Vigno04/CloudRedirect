@@ -962,5 +962,11 @@
   "Android_UpdateAvailable": "Atualização disponível: v{0}",
   "Android_DownloadUpdate": "Baixar atualização",
   "Android_UpdateCheckFailed": "Falha ao verificar atualizações: {0}",
-  "Nav_Backups": "Backups"
+  "Nav_Backups": "Backups",
+  "Nav_LiveActivity": "Atividade ao vivo",
+  "CloudProvider_SwitchAccount": "Trocar conta",
+  "Android_SwitchAccount": "Trocar conta",
+  "Settings_CleanupTitle": "Limpeza de saves e Cloud 760",
+  "Settings_CleanupDesc": "Verifique saves contaminados, restaure backups ou limpe dados do Cloud 760.",
+  "Settings_OpenCleanup": "Abrir Limpeza"
 }

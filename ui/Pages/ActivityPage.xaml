@@ -1,0 +1,198 @@
+<Page x:Class="CloudRedirect.Pages.ActivityPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:res="clr-namespace:CloudRedirect.Resources"
+      Title="Live Activity"
+      ScrollViewer.CanContentScroll="False">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  HorizontalScrollBarVisibility="Disabled"
+                  Padding="24,18,24,28">
+        <StackPanel MaxWidth="860">
+
+            <!-- Header -->
+            <DockPanel Margin="0,0,0,18">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <ui:Button x:Name="PauseButton"
+                               Content="Pause"
+                               Icon="{ui:SymbolIcon Pause20}"
+                               Appearance="Secondary"
+                               Margin="0,0,8,0"
+                               Click="PauseButton_Click" />
+                    <ui:Button Content="{res:Loc Dashboard_OpenLogFile}"
+                               Icon="{ui:SymbolIcon Document20}"
+                               Appearance="Secondary"
+                               Click="OpenLog_Click" />
+                </StackPanel>
+
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Live Activity"
+                                   FontSize="28" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <Border x:Name="ConnectionBadge"
+                                CornerRadius="4"
+                                BorderThickness="1"
+                                Padding="8,2"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                Background="#22888888"
+                                BorderBrush="#66888888">
+                            <TextBlock x:Name="ConnectionBadgeText"
+                                       Text="Connecting..."
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="SubtitleText"
+                               Text="Real-time throughput, concurrency, cache hits, and debug telemetry from cloud_redirect.dll."
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- KPI Row -->
+            <UniformGrid Columns="4" Margin="0,0,0,14">
+                <ui:Card Margin="0,0,10,0" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="Download Speed" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="DownSpeedText" Text="0 B/s" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="#FF4CC2FF" Margin="0,2,0,2" />
+                        <TextBlock x:Name="DownTotalText" Text="Total: 0 B" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </ui:Card>
+
+                <ui:Card Margin="0,0,10,0" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="Upload Speed" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="UpSpeedText" Text="0 B/s" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="#FF6ACC5B" Margin="0,2,0,2" />
+                        <TextBlock x:Name="UpTotalText" Text="Total: 0 B" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </ui:Card>
+
+                <ui:Card Margin="0,0,10,0" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="Concurrency" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ConcurrencyText" Text="0 active" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,2" />
+                        <TextBlock x:Name="ConcurrencyDetailText" Text="0 DL • 0 UL" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </ui:Card>
+
+                <ui:Card Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="Cache &amp; Rate Limits" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="CacheHitsText" Text="0 hits" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,2" />
+                        <TextBlock x:Name="RateLimitText" Text="0 cloud • 0 403s" FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                </ui:Card>
+            </UniformGrid>
+
+            <!-- Active Operations -->
+            <ui:Card Margin="0,0,0,14" Padding="16,14">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock x:Name="ProviderLabel"
+                                   DockPanel.Dock="Right"
+                                   Text="Provider: —"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="Active Operations"
+                                   FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </DockPanel>
+
+                    <TextBlock x:Name="IdleText"
+                               Text="Idle — no cloud transfers in progress."
+                               FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                               Margin="0,2,0,2" />
+
+                    <ItemsControl x:Name="ActiveOpsList" Visibility="Collapsed">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                        CornerRadius="6"
+                                        Padding="10,7"
+                                        Margin="0,0,0,6">
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding ElapsedDisplay}"
+                                                   FontFamily="Cascadia Mono,Consolas,monospace"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="12,0,0,0" />
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border CornerRadius="4"
+                                                    Padding="6,1"
+                                                    Margin="0,0,8,0"
+                                                    Background="#263898FF">
+                                                <TextBlock Text="{Binding OpLabel}"
+                                                           FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="#FF64B5F6" />
+                                            </Border>
+                                            <TextBlock Text="{Binding AppLabel}"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                       Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding Target}"
+                                                       FontSize="12"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Recent Telemetry Events (Debug) -->
+            <ui:Card Padding="16,14">
+                <StackPanel>
+                    <TextBlock Text="Recent Events (Debug)"
+                               FontSize="15" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Margin="0,0,0,10" />
+
+                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            CornerRadius="6"
+                            Padding="12"
+                            MinHeight="160"
+                            MaxHeight="280">
+                        <ScrollViewer x:Name="EventsScroll" VerticalScrollBarVisibility="Auto">
+                            <TextBox x:Name="EventsBox"
+                                     Text="Waiting for cloud_redirect.dll telemetry..."
+                                     FontFamily="Cascadia Mono,Consolas,monospace"
+                                     FontSize="12"
+                                     Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     IsReadOnly="True"
+                                     TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+            </ui:Card>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -66,7 +66,9 @@ public partial class DashboardPage : Page
                 // M9: Check OAuth token status off the UI thread (DPAPI + file I/O).
                 // R2/S3 use static credentials, not OAuth tokens.
                 if (config?.TokenPath != null && config.Provider is not "r2" and not "s3")
-                    tokenStatus = Services.OAuthService.CheckTokenStatus(config.TokenPath);
+                    tokenStatus = Services.OAuthService.CheckTokenStatus(
+                        config.TokenPath,
+                        config.Provider == "gdrive" ? config.GDriveClientId : null);
             }
 
             return (steamPath, dllExists, dllCurrent, dllSkipped, config, appCount, tokenStatus, tamper);

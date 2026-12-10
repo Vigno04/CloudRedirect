@@ -2,6 +2,7 @@
 #include "http_util.h"
 #include "file_util.h"
 #include "cloud_storage.h"
+#include "telemetry.h"
 #include "log.h"
 
 #include "miniz.h"
@@ -180,8 +181,37 @@ static bool ParseBlobPath(const char* path, const char* prefix,
     return true;
 }
 
+static std::filesystem::path GetRuntimeInfoPath() {
+    wchar_t appData[MAX_PATH] = {};
+    DWORD len = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return {};
+    return std::filesystem::path(appData) / L"CloudRedirect" / L"runtime.json";
+}
+
+static void WriteRuntimeInfo(uint16_t port) {
+    try {
+        auto p = GetRuntimeInfoPath();
+        if (p.empty()) return;
+        std::error_code ec;
+        std::filesystem::create_directories(p.parent_path(), ec);
+        std::ofstream f(p, std::ios::trunc);
+        if (f) {
+            f << "{\"pid\":" << GetCurrentProcessId() << ",\"port\":" << port << "}";
+        }
+    } catch (...) {}
+}
+
+static void RemoveRuntimeInfo() {
+    try {
+        auto p = GetRuntimeInfoPath();
+        if (p.empty()) return;
+        std::error_code ec;
+        std::filesystem::remove(p, ec);
+    } catch (...) {}
+}
+
 // handle one accepted connection: parse request line, dispatch GET or PUT
-static void HandleClient(SOCKET client) {
+static void HandleClient(SOCKET client, bool isSteam) {
     // Read headers until \r\n\r\n; cap at 64KB.
     static constexpr int MAX_HEADER_SIZE = 65536;
     std::vector<char> bufVec(MAX_HEADER_SIZE + 1);
@@ -211,6 +241,37 @@ static void HandleClient(SOCKET client) {
     char method[16] = {};
     char path[2048] = {};
     if (sscanf(buf, "%15s %2047s", method, path) != 2) {
+        closesocket(client);
+        return;
+    }
+
+    // Read-only telemetry endpoint (loopback-only, safe for CloudRedirect UI).
+    if (_stricmp(method, "GET") == 0 && strcmp(path, "/telemetry") == 0) {
+        std::string json = Telemetry::SerializeJson();
+        char respHeader[256];
+        snprintf(respHeader, sizeof(respHeader),
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: application/json\r\n"
+            "Cache-Control: no-store\r\n"
+            "Content-Length: %zu\r\n"
+            "Connection: close\r\n"
+            "\r\n", json.size());
+        send(client, respHeader, (int)strlen(respHeader), 0);
+        if (!json.empty())
+            send(client, json.data(), (int)json.size(), 0);
+        closesocket(client);
+        return;
+    }
+
+    // All other endpoints (/upload/, /download/) are strictly Steam-only.
+    if (!isSteam) {
+        LOG("[HTTP] BLOCKED non-Steam request: %s %s", method, path);
+        const char* resp403 =
+            "HTTP/1.1 403 Forbidden\r\n"
+            "Content-Length: 0\r\n"
+            "Connection: close\r\n"
+            "\r\n";
+        send(client, resp403, (int)strlen(resp403), 0);
         closesocket(client);
         return;
     }
@@ -466,10 +527,7 @@ static bool IsConnectionFromSteam(SOCKET client) {
         // Match: local port (peer's source port) and established state
         if (ntohs((uint16_t)row.dwLocalPort) == peerPort &&
             row.dwState == MIB_TCP_STATE_ESTAB) {
-            if (row.dwOwningPid == myPid) return true;
-            LOG("[HTTP] BLOCKED connection from PID %u (expected %u) on port %u",
-                row.dwOwningPid, myPid, peerPort);
-            return false;
+            return row.dwOwningPid == myPid;
         }
     }
 
@@ -495,11 +553,9 @@ static void AcceptLoop() {
         SOCKET client = accept(g_listenSock, nullptr, nullptr);
         if (client == INVALID_SOCKET) continue;
 
-        // Reject connections from other processes
-        if (!IsConnectionFromSteam(client)) {
-            closesocket(client);
-            continue;
-        }
+        // Track whether peer is Steam itself; non-Steam local processes are
+        // restricted to read-only GET /telemetry inside HandleClient.
+        bool isSteam = IsConnectionFromSteam(client);
 
         // SO_SNDTIMEO matters too: a stalled final send() can wedge a slot and saturate the thread cap.
         DWORD rcvTimeout = 30000; // 30s
@@ -529,8 +585,8 @@ static void AcceptLoop() {
             }
 
             auto doneFlag = std::make_shared<std::atomic<bool>>(false);
-            auto wrapper = [doneFlag](SOCKET s) {
-                HandleClient(s);
+            auto wrapper = [doneFlag, isSteam](SOCKET s) {
+                HandleClient(s, isSteam);
                 doneFlag->store(true);
             };
             try {
@@ -597,6 +653,7 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
 
     g_running.store(true);
     g_acceptThread = std::thread(AcceptLoop);
+    WriteRuntimeInfo(g_port.load());
 
     LOG("[HTTP] Server started on 127.0.0.1:%u", g_port.load());
     return true;
@@ -624,6 +681,7 @@ void Stop() {
         g_clientSlots.clear();
     }
 
+    RemoveRuntimeInfo();
     WSACleanup();
     LOG("[HTTP] Server stopped");
 }

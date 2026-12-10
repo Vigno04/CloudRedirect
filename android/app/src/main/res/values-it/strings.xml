@@ -211,6 +211,7 @@
     <string name="android_status_disconnected">Non connesso</string>
     <string name="android_status_line">Stato: %1$s</string>
     <string name="android_steam_app_title">Steam App %1$s</string>
+    <string name="android_switch_account">Cambia account</string>
     <string name="android_switch_cloud_provider">Cambia Provider Cloud</string>
     <string name="android_switch_cloud_provider_desc">Passa a un altro provider (Google Drive, OneDrive, Cloudflare R2, S3 o WebDAV) oppure importa eventuali giochi v3 mancanti.</string>
     <string name="android_sync_in_progress">Sincronizzazione in corso…</string>

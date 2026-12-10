@@ -508,9 +508,10 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
             }
             limboProfiles = parsedLimbo
 
-            // 2. Auth check
+            // 2. Auth check (also verify google_tokens.json matches any configured personal OAuth key)
             val authRes = client.authStatus(activeProvider)
-            val authed = authRes.optBoolean("authenticated", false)
+            val authed = authRes.optBoolean("authenticated", false) &&
+                (activeProvider != "gdrive" || oauth.isGDriveTokenMatchingCustomKey())
             isAuthenticated = authed
             if (!authed) {
                 formatKind = "not_logged_in"
@@ -815,6 +816,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
     if (showProviderDialog) {
         ProviderSetupDialog(
             currentProvider = activeProvider,
+            isAuthenticated = isAuthenticated,
             initialMode = providerDialogInitialMode,
             lockedToSingleProvider = providerDialogLocked,
             initialGDriveClientId = oauth.getCustomGDriveClientId(),
@@ -2740,6 +2742,7 @@ private fun SectionHeader(title: String) {
 @Composable
 private fun ProviderSetupDialog(
     currentProvider: String,
+    isAuthenticated: Boolean = false,
     initialMode: String = "menu",
     lockedToSingleProvider: Boolean = false,
     initialGDriveClientId: String,
@@ -2904,9 +2907,21 @@ private fun ProviderSetupDialog(
         },
         confirmButton = {
             when (mode) {
-                "gdrive" -> Button(
-                    onClick = { onSelectGDrive(gdClientId, gdClientSecret) }
-                ) { Text(stringResource(R.string.android_sign_in_google)) }
+                "gdrive" -> {
+                    val alreadyAuthedSameKey = isAuthenticated &&
+                        currentProvider == "gdrive" &&
+                        gdClientId.trim() == initialGDriveClientId.trim() &&
+                        gdClientSecret.trim() == initialGDriveClientSecret.trim()
+                    if (alreadyAuthedSameKey) {
+                        OutlinedButton(
+                            onClick = { onSelectGDrive(gdClientId, gdClientSecret) }
+                        ) { Text(stringResource(R.string.android_switch_account)) }
+                    } else {
+                        Button(
+                            onClick = { onSelectGDrive(gdClientId, gdClientSecret) }
+                        ) { Text(stringResource(R.string.android_sign_in_google)) }
+                    }
+                }
                 "onedrive" -> Button(
                     onClick = { onSelectOAuth("onedrive") }
                 ) { Text(stringResource(R.string.android_sign_in_one_drive)) }

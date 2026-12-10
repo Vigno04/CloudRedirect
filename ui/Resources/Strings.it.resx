@@ -387,10 +387,10 @@ Se salti questo passaggio, i salvataggi verranno memorizzati localmente nella tu
     <value>Non configurata</value>
   </data>
   <data name="Dashboard_SteamInstallation" xml:space="preserve">
-    <value>Installazione del vapore</value>
+    <value>Installazione di Steam</value>
   </data>
   <data name="Dashboard_Detecting" xml:space="preserve">
-    <value>Sensore</value>
+    <value>Rilevamento...</value>
   </data>
   <data name="Dashboard_AppsSyncing" xml:space="preserve">
     <value>Sincronizzazione delle app in corso</value>
@@ -408,7 +408,7 @@ Se salti questo passaggio, i salvataggi verranno memorizzati localmente nella tu
     <value>Azioni rapide</value>
   </data>
   <data name="Dashboard_OpenLogFile" xml:space="preserve">
-    <value>Nella cartella</value>
+    <value>Apri file di log</value>
   </data>
   <data name="Dashboard_RestartSteam" xml:space="preserve">
     <value>Riavvia Steam</value>
@@ -480,7 +480,7 @@ Continuare?</value>
     <value>Chiusura di Steam in corso...</value>
   </data>
   <data name="Dashboard_SteamStillRunning" xml:space="preserve">
-    <value>Il vapore è ancora in funzione</value>
+    <value>Steam è ancora in esecuzione</value>
   </data>
   <data name="Dashboard_SteamStillRunningPrompt" xml:space="preserve">
     <value>Steam non si è chiuso entro 15 secondi.
@@ -508,7 +508,7 @@ Vuoi forzare l'arresto?</value>
     <value>Configura il tuo provider Steam Cloud. Google Drive, OneDrive, Cloudflare R2, provider S3 generici o una cartella locale.</value>
   </data>
   <data name="CloudProvider_Provider" xml:space="preserve">
-    <value>Specialista</value>
+    <value>Provider cloud</value>
   </data>
   <data name="CloudProvider_GoogleDrive" xml:space="preserve">
     <value>Google Drive</value>
@@ -538,7 +538,7 @@ Vuoi forzare l'arresto?</value>
     <value>Inserisci le tue credenziali API di Cloudflare R2. Puoi generarle nella dashboard di Cloudflare in R2 &gt; Gestisci token API R2.</value>
   </data>
   <data name="CloudProvider_R2AccountId" xml:space="preserve">
-    <value>ID conto</value>
+    <value>ID account</value>
   </data>
   <data name="CloudProvider_R2AccessKeyId" xml:space="preserve">
     <value>ID Chiave di accesso</value>
@@ -547,7 +547,7 @@ Vuoi forzare l'arresto?</value>
     <value>Chiave di accesso segreta</value>
   </data>
   <data name="CloudProvider_R2Bucket" xml:space="preserve">
-    <value>Secchiello</value>
+    <value>Bucket</value>
   </data>
   <data name="CloudProvider_R2Advanced" xml:space="preserve">
     <value>Avanzato</value>
@@ -1556,7 +1556,7 @@ Confermi?</value>
     <value>Funzioni sperimentali</value>
   </data>
   <data name="Settings_ExperimentalHint" xml:space="preserve">
-    <value>SEGNAPOSTO LOREM IPSUM</value>
+    <value>Funzionalità sperimentali in fase di test.</value>
   </data>
   <data name="Settings_CloudRedirectEnabled" xml:space="preserve">
     <value>Abilita il reindirizzamento del salvataggio nel cloud</value>
@@ -3042,5 +3042,23 @@ Riavviare Steam ora?</value>
   </data>
   <data name="Nav_Backups" xml:space="preserve">
     <value>Backup</value>
+  </data>
+  <data name="Nav_LiveActivity" xml:space="preserve">
+    <value>Attività live</value>
+  </data>
+  <data name="CloudProvider_SwitchAccount" xml:space="preserve">
+    <value>Cambia account</value>
+  </data>
+  <data name="Settings_CleanupTitle" xml:space="preserve">
+    <value>Pulizia salvataggi e Cloud 760</value>
+  </data>
+  <data name="Settings_CleanupDesc" xml:space="preserve">
+    <value>Scansiona salvataggi contaminati, ripristina backup o ripulisci i dati Cloud 760.</value>
+  </data>
+  <data name="Settings_OpenCleanup" xml:space="preserve">
+    <value>Apri Pulizia</value>
+  </data>
+  <data name="Android_SwitchAccount" xml:space="preserve">
+    <value>Cambia account</value>
   </data>
 </root>

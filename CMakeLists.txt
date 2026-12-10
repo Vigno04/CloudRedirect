@@ -90,6 +90,7 @@ set(COMMON_SOURCES
     src/common/remotecache_repair.cpp
     src/common/manifest_store.cpp
     src/common/app_state.cpp
+    src/common/telemetry.cpp
     src/common/token_store.cpp
     src/common/batch_tracker.cpp
     src/common/cloud_staging.cpp
@@ -426,6 +427,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/tests/autocloud_native_tests.cpp)
         src/common/legacy_metadata_cleanup.cpp
         src/common/manifest_store.cpp
         src/common/app_state.cpp
+    src/common/telemetry.cpp
         src/common/coop_yield.cpp
         src/common/token_store.cpp
         src/common/cloud_staging.cpp
@@ -590,6 +592,7 @@ if(NOT ANDROID)
             src/common/sigv4.cpp
             src/common/sha256_hmac.cpp
             src/common/cloud_provider_base.cpp
+            src/common/telemetry.cpp
             src/common/json.cpp
         )
         target_include_directories(r2_provider_tests PRIVATE src/common src/providers)

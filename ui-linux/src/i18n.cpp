@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "utils.h"
 
 #include <QDir>
 #include <QFile>
@@ -11,14 +12,27 @@ I18n::I18n(QObject *parent)
     : QObject(parent)
 {
     m_fallback = loadCatalog(QStringLiteral("en"));
-    setLanguage(readConfiguredLanguage());
+    m_configuredLanguage = readConfiguredLanguage();
+    setLanguage(m_configuredLanguage);
+}
+
+QString I18n::settingsFilePath()
+{
+    return crConfigDir() + QStringLiteral("/settings.json");
 }
 
 QString I18n::readConfiguredLanguage()
 {
-    const QString configDir = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
-                              + QStringLiteral("/CloudRedirect");
-    QFile file(configDir + QStringLiteral("/settings.json"));
+    QString path = settingsFilePath();
+    if (!QFile::exists(path))
+    {
+        const QString fallbackPath = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation)
+                                     + QStringLiteral("/CloudRedirect/settings.json");
+        if (QFile::exists(fallbackPath))
+            path = fallbackPath;
+    }
+
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return QStringLiteral("system");
 
@@ -26,8 +40,47 @@ QString I18n::readConfiguredLanguage()
     if (!doc.isObject())
         return QStringLiteral("system");
 
-    const QString lang = doc.object().value(QStringLiteral("language")).toString();
+    const QString lang = doc.object().value(QStringLiteral("language")).toString().trimmed();
     return lang.isEmpty() ? QStringLiteral("system") : lang;
+}
+
+bool I18n::writeConfiguredLanguage(const QString &lang)
+{
+    const QString configDir = crConfigDir();
+    QDir().mkpath(configDir);
+
+    const QString path = settingsFilePath();
+    QJsonObject obj;
+    QFile existing(path);
+    if (existing.open(QIODevice::ReadOnly))
+    {
+        const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
+        existing.close();
+        if (doc.isObject())
+            obj = doc.object();
+    }
+
+    obj.insert(QStringLiteral("language"), lang);
+
+    const QString tempPath = path + QStringLiteral(".tmp");
+    QFile out(tempPath);
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+
+    out.write(QJsonDocument(obj).toJson());
+    out.close();
+
+    if (!QFile::rename(tempPath, path))
+    {
+        QFile::remove(path);
+        if (!QFile::rename(tempPath, path))
+        {
+            const bool copied = QFile::copy(tempPath, path);
+            QFile::remove(tempPath);
+            return copied;
+        }
+    }
+    return true;
 }
 
 QString I18n::resolveLanguage(const QString &requested)
@@ -81,6 +134,30 @@ void I18n::setLanguage(const QString &lang)
     m_strings = (resolved == QStringLiteral("en")) ? m_fallback : loadCatalog(resolved);
     ++m_revision;
     emit languageChanged();
+}
+
+void I18n::setConfiguredLanguage(const QString &lang)
+{
+    QString normalized = lang.trimmed();
+    if (normalized.isEmpty())
+        normalized = QStringLiteral("system");
+
+    const bool configChanged = (normalized != m_configuredLanguage);
+    m_configuredLanguage = normalized;
+    writeConfiguredLanguage(normalized);
+
+    const QString resolved = resolveLanguage(normalized);
+    if (resolved != m_language || m_strings.isEmpty())
+    {
+        m_language = resolved;
+        m_strings = (resolved == QStringLiteral("en")) ? m_fallback : loadCatalog(resolved);
+        ++m_revision;
+        emit languageChanged();
+    }
+    else if (configChanged)
+    {
+        emit languageChanged();
+    }
 }
 
 QString I18n::t(const QString &key, const QString &fallback) const

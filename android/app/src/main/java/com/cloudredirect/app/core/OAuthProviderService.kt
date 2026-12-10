@@ -121,16 +121,79 @@ class OAuthProviderService(
                 context.startActivity(intent)
 
                 val code = waitForCallback(server, state)
-                    ?: throw IllegalStateException("Autorizzazione annullata o scaduta")
+                    ?: throw IllegalStateException(
+                        context.getString(com.cloudredirect.app.R.string.android_oauth_cancelled_or_expired)
+                    )
 
                 val tokenJson = exchangeCode(lower, code, redirectUri, verifier)
                 saveCredentialsAndConfig(lower, "tokens_$lower.json", tokenJson)
-                "Accesso a ${lower.uppercase()} completato"
+                context.getString(com.cloudredirect.app.R.string.android_oauth_login_completed, lower.uppercase())
             } finally {
                 runCatching { server.close() }
             }
             }
         }
+    }
+
+    data class R2Credentials(
+        val accountId: String = "",
+        val accessKeyId: String = "",
+        val secretAccessKey: String = "",
+        val bucket: String = "",
+        val customEndpoint: String = ""
+    )
+
+    data class S3Credentials(
+        val endpoint: String = "",
+        val region: String = "us-east-1",
+        val bucket: String = "",
+        val accessKeyId: String = "",
+        val secretAccessKey: String = "",
+        val keyPrefix: String = ""
+    )
+
+    data class WebDavCredentials(
+        val url: String = "",
+        val username: String = "",
+        val password: String = ""
+    )
+
+    private fun readCredJson(fileName: String): JSONObject? {
+        val f = File(File(context.filesDir, "CloudRedirect"), fileName)
+        if (!f.isFile) return null
+        return runCatching { JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull()
+    }
+
+    fun loadR2Credentials(): R2Credentials {
+        val obj = readCredJson("r2_credentials.json") ?: return R2Credentials()
+        return R2Credentials(
+            accountId = obj.optString("account_id"),
+            accessKeyId = obj.optString("access_key_id"),
+            secretAccessKey = obj.optString("secret_access_key"),
+            bucket = obj.optString("bucket"),
+            customEndpoint = obj.optString("endpoint")
+        )
+    }
+
+    fun loadS3Credentials(): S3Credentials {
+        val obj = readCredJson("s3_credentials.json") ?: return S3Credentials()
+        return S3Credentials(
+            endpoint = obj.optString("endpoint"),
+            region = obj.optString("region").ifBlank { "us-east-1" },
+            bucket = obj.optString("bucket"),
+            accessKeyId = obj.optString("access_key_id"),
+            secretAccessKey = obj.optString("secret_access_key"),
+            keyPrefix = obj.optString("key_prefix")
+        )
+    }
+
+    fun loadWebDavCredentials(): WebDavCredentials {
+        val obj = readCredJson("webdav_credentials.json") ?: return WebDavCredentials()
+        return WebDavCredentials(
+            url = obj.optString("url"),
+            username = obj.optString("username"),
+            password = obj.optString("password")
+        )
     }
 
     fun saveR2Credentials(
@@ -275,10 +338,13 @@ class OAuthProviderService(
 
                 val stateOk = params["state"] == expectedState
                 val code = if (stateOk) params["code"] else null
+                val okTitle = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_title)
+                val okBody = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_body)
+                val failTitle = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_fail_title)
                 val html = if (!code.isNullOrEmpty()) {
-                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>CloudRedirect Autorizzato</h2><p>Puoi tornare all'app CloudRedirect.</p></body></html>"
+                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$okTitle</h2><p>$okBody</p></body></html>"
                 } else {
-                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>Autorizzazione fallita</h2><p>${params["error"] ?: "state_mismatch"}</p></body></html>"
+                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$failTitle</h2><p>${params["error"] ?: "state_mismatch"}</p></body></html>"
                 }
                 val bytes = html.toByteArray(Charsets.UTF_8)
                 val out = sock.getOutputStream()

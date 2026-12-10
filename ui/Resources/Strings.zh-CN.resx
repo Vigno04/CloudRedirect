@@ -55,7 +55,7 @@
     <value>云存储提供商</value>
   </data>
   <data name="Nav_Apps" xml:space="preserve">
-    <value>应用</value>
+    <value>游戏</value>
   </data>
   <data name="Nav_Cleanup" xml:space="preserve">
     <value>清理</value>
@@ -730,7 +730,7 @@
     <value>激进 (64)</value>
   </data>
   <data name="Apps_Title" xml:space="preserve">
-    <value>应用</value>
+    <value>游戏</value>
   </data>
   <data name="Apps_Description" xml:space="preserve">
     <value>您已注入应用的云存档数据。</value>
@@ -2107,7 +2107,7 @@
     <value>游戏详情</value>
   </data>
   <data name="V4_OpenAppsAndSnapshots" xml:space="preserve">
-    <value>打开应用与快照</value>
+    <value>打开游戏与快照</value>
   </data>
   <data name="Cleanup_CleaningButton" xml:space="preserve">
     <value>正在清理...</value>
@@ -2893,5 +2893,177 @@
   </data>
   <data name="AppUpdate_DllUpdateFailed" xml:space="preserve">
     <value>DLL 更新失败</value>
+  </data>
+  <data name="Games_AllSystems" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="V4_ActivityHeatmapTitle" xml:space="preserve">
+    <value>活跃度（最近 12 周）</value>
+  </data>
+  <data name="V4_PlaytimeBreakdownTitle" xml:space="preserve">
+    <value>按平台统计的游戏时长</value>
+  </data>
+  <data name="V4_KpiGames" xml:space="preserve">
+    <value>游戏</value>
+  </data>
+  <data name="V4_KpiSystems" xml:space="preserve">
+    <value>平台</value>
+  </data>
+  <data name="V4_KpiPlaytime" xml:space="preserve">
+    <value>游戏时长</value>
+  </data>
+  <data name="V4_KpiAchievements" xml:space="preserve">
+    <value>成就</value>
+  </data>
+  <data name="Dashboard_TamperOk" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dashboard_TamperTitle" xml:space="preserve">
+    <value>Another program replaced cloud_redirect.dll</value>
+  </data>
+  <data name="Dashboard_TamperText" xml:space="preserve">
+    <value>CloudRedirect installed version {0}, but the DLL on disk now looks like version {1}. A program seems to be rewriting it. Disable its auto-update and detach it from CloudRedirect (for tools like LuaTools, click Disable on its CloudRedirect add-on or turn off its auto-updates), then click Update now to reinstall.</value>
+  </data>
+  <data name="Nav_News" xml:space="preserve">
+    <value>动态</value>
+  </data>
+  <data name="AppUpdate_BannerTitle" xml:space="preserve">
+    <value>有可用更新 — v{0}</value>
+  </data>
+  <data name="AppUpdate_BannerTitleWithName" xml:space="preserve">
+    <value>有可用更新 — v{0} · {1}</value>
+  </data>
+  <data name="AppUpdate_BannerReady" xml:space="preserve">
+    <value>新版本的 CloudRedirect 已准备好安装。</value>
+  </data>
+  <data name="AppUpdate_DownloadingVersion" xml:space="preserve">
+    <value>正在下载 v{0}...</value>
+  </data>
+  <data name="AppUpdate_Downloading" xml:space="preserve">
+    <value>正在下载更新...</value>
+  </data>
+  <data name="AppUpdate_DownloadingPercent" xml:space="preserve">
+    <value>正在下载... {0}%</value>
+  </data>
+  <data name="AppUpdate_VerifyingChecksum" xml:space="preserve">
+    <value>正在验证校验和...</value>
+  </data>
+  <data name="AppUpdate_Installing" xml:space="preserve">
+    <value>正在安装更新...</value>
+  </data>
+  <data name="AppUpdate_Relaunching" xml:space="preserve">
+    <value>正在重新启动...</value>
+  </data>
+  <data name="AppUpdate_ErrorSuspiciousSize" xml:space="preserve">
+    <value>下载的文件大小异常（{0} 字节）</value>
+  </data>
+  <data name="AppUpdate_ErrorSuspiciousSizeMax" xml:space="preserve">
+    <value>下载的文件大小异常（&gt;{0} 字节）</value>
+  </data>
+  <data name="AppUpdate_ErrorInvalidExecutable" xml:space="preserve">
+    <value>下载的文件不是有效的可执行文件</value>
+  </data>
+  <data name="AppUpdate_ErrorSha256Mismatch" xml:space="preserve">
+    <value>下载的更新未通过 SHA-256 完整性验证。</value>
+  </data>
+  <data name="AppUpdate_ErrorExePath" xml:space="preserve">
+    <value>无法确定当前可执行文件的路径</value>
+  </data>
+  <data name="AppUpdate_ErrorReplaceExe" xml:space="preserve">
+    <value>无法替换可执行文件：{0}</value>
+  </data>
+  <data name="AppUpdate_ErrorFailed" xml:space="preserve">
+    <value>更新失败：{0}</value>
+  </data>
+  <data name="MainWindow_MissingDllTitle" xml:space="preserve">
+    <value>未安装 CloudRedirect DLL</value>
+  </data>
+  <data name="MainWindow_MissingDllPrompt" xml:space="preserve">
+    <value>在你的 Steam 目录（{0}）中未找到 cloud_redirect.dll。
+
+是否立即安装？</value>
+  </data>
+  <data name="MainWindow_InstallFailedTitle" xml:space="preserve">
+    <value>安装失败</value>
+  </data>
+  <data name="ReleaseNotes_NoNotes" xml:space="preserve">
+    <value>此版本未提供发行说明。</value>
+  </data>
+  <data name="DllInstaller_SteamDirNotFound" xml:space="preserve">
+    <value>未找到 Steam 目录。</value>
+  </data>
+  <data name="DllInstaller_InstalledSuccess" xml:space="preserve">
+    <value>cloud_redirect.dll 安装成功。</value>
+  </data>
+  <data name="DllInstaller_AlreadyRemoved" xml:space="preserve">
+    <value>DLL 已被移除。</value>
+  </data>
+  <data name="DllInstaller_RemovedSuccess" xml:space="preserve">
+    <value>cloud_redirect.dll 已移除。</value>
+  </data>
+  <data name="Settings_RemovingDll" xml:space="preserve">
+    <value>正在移除 cloud_redirect.dll...</value>
+  </data>
+  <data name="Settings_DllRemovedTitle" xml:space="preserve">
+    <value>DLL 已移除</value>
+  </data>
+  <data name="Settings_DllRemovedRestartPrompt" xml:space="preserve">
+    <value>cloud_redirect.dll 已被移除。
+
+立即重启 Steam？</value>
+  </data>
+  <data name="Android_OAuthCancelledOrExpired" xml:space="preserve">
+    <value>授权已取消或已过期</value>
+  </data>
+  <data name="Android_OAuthLoginCompleted" xml:space="preserve">
+    <value>已成功登录 {0}</value>
+  </data>
+  <data name="Android_OAuthCallbackOkTitle" xml:space="preserve">
+    <value>CloudRedirect 已授权</value>
+  </data>
+  <data name="Android_OAuthCallbackOkBody" xml:space="preserve">
+    <value>你可以返回 CloudRedirect 应用。</value>
+  </data>
+  <data name="Android_OAuthCallbackFailTitle" xml:space="preserve">
+    <value>授权失败</value>
+  </data>
+  <data name="Android_BridgeDeferredWifi" xml:space="preserve">
+    <value>同步已推迟：大文件仅在 Wi-Fi 下上传</value>
+  </data>
+  <data name="Android_OpenAppSettings" xml:space="preserve">
+    <value>打开应用设置</value>
+  </data>
+  <data name="Android_RollbackConfirmTitle" xml:space="preserve">
+    <value>恢复快照？</value>
+  </data>
+  <data name="Android_RollbackConfirmDesc" xml:space="preserve">
+    <value>这将恢复 CN #{0}（{1}），并用新快照覆盖当前云端 HEAD。是否继续？</value>
+  </data>
+  <data name="Android_AboutSection" xml:space="preserve">
+    <value>关于</value>
+  </data>
+  <data name="Android_BuildCode" xml:space="preserve">
+    <value>内部版本 {0}</value>
+  </data>
+  <data name="Android_CheckForUpdates" xml:space="preserve">
+    <value>检查更新</value>
+  </data>
+  <data name="Android_CheckingUpdates" xml:space="preserve">
+    <value>正在检查更新…</value>
+  </data>
+  <data name="Android_UpToDate" xml:space="preserve">
+    <value>已是最新版本。</value>
+  </data>
+  <data name="Android_UpdateAvailable" xml:space="preserve">
+    <value>有可用更新：v{0}</value>
+  </data>
+  <data name="Android_DownloadUpdate" xml:space="preserve">
+    <value>下载更新</value>
+  </data>
+  <data name="Android_UpdateCheckFailed" xml:space="preserve">
+    <value>检查更新失败：{0}</value>
+  </data>
+  <data name="Nav_Backups" xml:space="preserve">
+    <value>备份</value>
   </data>
 </root>

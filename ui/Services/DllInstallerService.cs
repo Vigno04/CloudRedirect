@@ -69,7 +69,7 @@ internal static class DllInstallerService
     public static async Task<InstallResult> InstallOrReinstallAsync(string steamPath)
     {
         if (string.IsNullOrWhiteSpace(steamPath) || !Directory.Exists(steamPath))
-            return new InstallResult(false, "Steam directory not found.", false);
+            return new InstallResult(false, S.Get("DllInstaller_SteamDirNotFound"), false);
 
         var detection = await Task.Run(() => ThirdPartyDetector.Detect(steamPath));
         if (detection.Status == ThirdPartyDetector.DetectionStatus.Blocked)
@@ -94,7 +94,7 @@ internal static class DllInstallerService
             }
             catch { }
 
-            return new InstallResult(true, "cloud_redirect.dll installed successfully.", steamWasRunning);
+            return new InstallResult(true, S.Get("DllInstaller_InstalledSuccess"), steamWasRunning);
         }
         catch (Exception ex)
         {
@@ -106,7 +106,7 @@ internal static class DllInstallerService
     {
         var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
         if (!File.Exists(dllPath))
-            return new InstallResult(true, "DLL is already removed.", false);
+            return new InstallResult(true, S.Get("DllInstaller_AlreadyRemoved"), false);
 
         bool steamWasRunning = await EnsureSteamClosedAsync(steamPath);
         try
@@ -116,7 +116,7 @@ internal static class DllInstallerService
                 DllProtectionService.RemoveProtection(dllPath);
                 File.Delete(dllPath);
             });
-            return new InstallResult(true, "cloud_redirect.dll removed.", steamWasRunning);
+            return new InstallResult(true, S.Get("DllInstaller_RemovedSuccess"), steamWasRunning);
         }
         catch (Exception ex)
         {

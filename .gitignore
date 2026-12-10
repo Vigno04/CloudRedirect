@@ -19,6 +19,8 @@ ui/CloudRedirect.Tests/
 src/testutil/
 docs/*
 !docs/INTEGRATION.md
+!docs/releases/
+!docs/releases/*.md
 tools/
 flatpak/release.sh
 ui/native/

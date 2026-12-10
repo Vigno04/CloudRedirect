@@ -4,15 +4,26 @@ import QtQuick.Layouts
 
 Page {
     id: page
-    title: "Migration"
+    title: root.tr("Nav_Migration", "Migration")
 
     // Provider options for the source/dest combos (cloud providers only).
     property var providers: [
-        { value: "gdrive",   name: "Google Drive" },
-        { value: "onedrive", name: "OneDrive" },
-        { value: "r2",       name: "Cloudflare R2" },
-        { value: "s3",       name: "S3 Compatible" }
+        { value: "gdrive",   name: root.tr("CloudProvider_GoogleDrive", "Google Drive") },
+        { value: "onedrive", name: root.tr("CloudProvider_OneDrive", "OneDrive") },
+        { value: "r2",       name: root.tr("CloudProvider_R2", "Cloudflare R2") },
+        { value: "s3",       name: root.tr("CloudProvider_S3", "S3 Compatible") }
     ]
+
+    property int selectedSrcIndex: 0
+    property int selectedDstIndex: 1
+
+    Connections {
+        target: i18n
+        function onLanguageChanged() {
+            sourceCombo.currentIndex = page.selectedSrcIndex
+            destCombo.currentIndex = page.selectedDstIndex
+        }
+    }
 
     // UI phase: "config" | "progress" | "result"
     property string phase: "config"
@@ -76,7 +87,7 @@ Page {
         sourceApps = []
         if (!src || !dst) { setValidation("", false); scanDebounce.stop(); return }
         if (src === dst) {
-            setValidation("Source and destination must be different providers.", true)
+            setValidation(root.tr("Migration_SameProvider", "Source and destination must be different providers."), true)
             scanDebounce.stop()
             return
         }
@@ -107,8 +118,10 @@ Page {
         var srcIdx = 0
         for (var i = 0; i < providers.length; i++)
             if (providers[i].value === active) { srcIdx = i; break }
-        sourceCombo.currentIndex = srcIdx
-        destCombo.currentIndex = (srcIdx === 0) ? 1 : 0
+        page.selectedSrcIndex = srcIdx
+        page.selectedDstIndex = (srcIdx === 0) ? 1 : 0
+        sourceCombo.currentIndex = page.selectedSrcIndex
+        destCombo.currentIndex = page.selectedDstIndex
         validateAndScan()
     }
 
@@ -123,7 +136,7 @@ Page {
         function onMigrationScanFinished(apps, error) {
             page.scanning = false
             if (error && error.length > 0) {
-                page.setValidation("Scan failed: " + error, true)
+                page.setValidation(root.trf("Cleanup_ScanFailed", [error], "Scan failed: " + error), true)
                 page.sourceApps = []
                 return
             }
@@ -181,15 +194,14 @@ Page {
         Item { height: 8 }
 
             Label {
-                text: "Migrate Cloud Saves"
+                text: root.tr("Migration_Title", "Migrate Cloud Data")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
             }
 
             Label {
-                text: "Copy all your cloud saves from one provider to another. "
-                    + "The destination becomes your active provider when the migration succeeds."
+                text: root.tr("Migration_Description", "Copy all cloud save data from one provider to another. Source data is kept intact.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
@@ -207,7 +219,7 @@ Page {
                 RowLayout {
                     width: parent.width
                     spacing: 8
-                    Label { text: "Currently active:"; opacity: 0.7 }
+                    Label { text: root.tr("Migration_ActiveProvider", "Active provider") + ":"; opacity: 0.7 }
                     Label {
                         text: backend ? page.providerLabel(backend.activeProvider()) : ""
                         font.bold: true
@@ -232,12 +244,15 @@ Page {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 4
-                            Label { text: "From (source)"; font.bold: true }
+                            Label { text: root.tr("Migration_Source", "Source"); font.bold: true }
                             ComboBox {
                                 id: sourceCombo
                                 Layout.fillWidth: true
                                 model: providers.map(function(p) { return p.name })
-                                onCurrentIndexChanged: page.validateAndScan()
+                                onActivated: function(idx) {
+                                    page.selectedSrcIndex = idx
+                                    page.validateAndScan()
+                                }
                             }
                         }
 
@@ -251,12 +266,15 @@ Page {
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 4
-                            Label { text: "To (destination)"; font.bold: true }
+                            Label { text: root.tr("Migration_Destination", "Destination"); font.bold: true }
                             ComboBox {
                                 id: destCombo
                                 Layout.fillWidth: true
                                 model: providers.map(function(p) { return p.name })
-                                onCurrentIndexChanged: page.validateAndScan()
+                                onActivated: function(idx) {
+                                    page.selectedDstIndex = idx
+                                    page.validateAndScan()
+                                }
                             }
                         }
                     }
@@ -279,7 +297,7 @@ Page {
                 visible: page.scanning
                 spacing: 8
                 BusyIndicator { running: page.scanning; implicitWidth: 24; implicitHeight: 24 }
-                Label { text: "Scanning " + page.providerLabel(page.srcKey()) + "..."; opacity: 0.7 }
+                Label { text: root.tr("Migration_ScanningSource", "Scanning source provider..."); opacity: 0.7 }
             }
 
             // Source apps header.
@@ -388,7 +406,7 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Start Migration"
+                    text: root.tr("Migration_StartMigration", "Start Migration")
                     highlighted: true
                     enabled: !page.scanning && page.sourceApps.length > 0 && page.srcKey() !== page.dstKey()
                     onClicked: page.beginMigration()
@@ -440,7 +458,7 @@ Page {
         Item { Layout.fillHeight: true }
 
         Button {
-            text: page.cancelling ? "Cancelling..." : "Cancel"
+            text: page.cancelling ? root.tr("Migration_Cancelling", "Cancelling...") : root.tr("Migration_Cancel", "Cancel")
             enabled: !page.cancelling
             Layout.alignment: Qt.AlignHCenter
             onClicked: {
@@ -493,10 +511,10 @@ Page {
                 Label {
                     text: {
                         var p = resultLayout
-                        if (p.cancelled) return "Migration cancelled"
-                        if (p.hasError) return "Migration failed"
-                        if (p.hasFailed) return "Completed with errors"
-                        return "Migration complete"
+                        if (p.cancelled) return root.tr("Migration_Cancelled", "Migration Cancelled")
+                        if (p.hasError) return root.tr("Migration_Failed", "Migration Failed")
+                        if (p.hasFailed) return root.tr("Migration_CompleteWithErrors", "Migration Completed with Errors")
+                        return root.tr("Migration_Complete", "Migration Complete")
                     }
                     font.pointSize: 14
                     font.bold: true
@@ -526,7 +544,7 @@ Page {
                     wrapMode: Text.WordWrap
                     visible: resultLayout.r.switched === true
                     opacity: 0.85
-                    text: "Now using " + page.providerLabel(page.dstKey()) + " as your active provider."
+                    text: root.trf("Migration_SwitchedToActive", [page.providerLabel(page.dstKey())], "Now using " + page.providerLabel(page.dstKey()) + " for cloud saves.")
                 }
             }
         }
@@ -538,13 +556,13 @@ Page {
             Item { Layout.fillWidth: true }
 
             Button {
-                text: "Retry"
+                text: root.tr("Migration_RetryFailed", "Retry Failed Files")
                 visible: resultLayout.hasFailed && !resultLayout.hasError
                 onClicked: page.beginMigration()
             }
 
             Button {
-                text: "Back"
+                text: root.tr("Migration_Back", "Back")
                 highlighted: true
                 onClicked: {
                     page.phase = "config"
@@ -578,7 +596,7 @@ Page {
         indeterminate = true
         progDone = 0
         progTotal = 0
-        progStatus = "Starting..."
+        progStatus = root.tr("Migration_Starting", "Starting...")
         progDetail = ""
         cancelling = false
         lastResult = null

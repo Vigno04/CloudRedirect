@@ -26,6 +26,7 @@ public partial class AppsPage : Page
 
     // Full lists for search filtering
     private List<AppInfo>? _allApps;
+    private string _selectedSystem = "all";
 
     public AppsPage()
     {
@@ -144,7 +145,9 @@ public partial class AppsPage : Page
         // Show the list immediately with app IDs while we fetch names
         _allApps = apps;
         _appsView = null;            // rebind view to the freshly loaded source
+        RebuildSystemTabs();
         ApplyAppFilter();
+        _ = LoadV4MultiSystemGamesAsync();
 
         // Fetch names + header images from Steam store API (batch, cached)
         try
@@ -205,11 +208,113 @@ public partial class AppsPage : Page
 
     private bool AppFilter(object item)
     {
+        if (item is not AppInfo a) return false;
+        if (!string.Equals(_selectedSystem, "all", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(a.System, _selectedSystem, StringComparison.OrdinalIgnoreCase))
+            return false;
+
         var query = AppSearchBox?.Text?.Trim() ?? "";
         if (string.IsNullOrEmpty(query)) return true;
-        if (item is not AppInfo a) return false;
         return a.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || a.AppId.Contains(query, StringComparison.OrdinalIgnoreCase);
+            || a.AppId.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || a.System.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void RebuildSystemTabs()
+    {
+        if (SystemTabsPanel == null) return;
+        SystemTabsPanel.Children.Clear();
+
+        var systems = (_allApps ?? new List<AppInfo>())
+            .Select(a => string.IsNullOrWhiteSpace(a.System) ? "steam" : a.System.ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(s => s == "steam" ? 0 : 1)
+            .ThenBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var tabKeys = new List<(string Key, string Label)> { ("all", S.Get("Games_AllSystems")) };
+        foreach (var sys in systems)
+            tabKeys.Add((sys, sys.ToUpperInvariant()));
+
+        foreach (var (key, label) in tabKeys)
+        {
+            var isSelected = string.Equals(_selectedSystem, key, StringComparison.OrdinalIgnoreCase);
+            var btn = new Wpf.Ui.Controls.Button
+            {
+                Content = label,
+                Appearance = isSelected ? Wpf.Ui.Controls.ControlAppearance.Primary : Wpf.Ui.Controls.ControlAppearance.Secondary,
+                Margin = new Thickness(0, 0, 6, 4),
+                Padding = new Thickness(12, 5, 12, 5),
+                Tag = key
+            };
+            btn.Click += (_, _) =>
+            {
+                _selectedSystem = key;
+                RebuildSystemTabs();
+                ApplyAppFilter();
+            };
+            SystemTabsPanel.Children.Add(btn);
+        }
+    }
+
+    private async Task LoadV4MultiSystemGamesAsync()
+    {
+        try
+        {
+            var cfg = await Task.Run(() => SteamDetector.ReadConfig());
+            var prov = cfg?.Provider;
+            if (string.IsNullOrEmpty(prov) || prov == "local") return;
+
+            using var doc = await V4CliService.ListGamesAsync(prov);
+            if (doc == null) return;
+
+            var v4Items = new List<AppInfo>();
+            {
+                if (doc.RootElement.TryGetProperty("games", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var g in arr.EnumerateArray())
+                    {
+                        var sys = g.TryGetProperty("system", out var sp) ? (sp.GetString() ?? "steam") : "steam";
+                        var gid = g.TryGetProperty("game_id", out var gp) ? (gp.GetString() ?? "") : "";
+                        var prof = g.TryGetProperty("profile", out var pp) ? (pp.GetString() ?? "default") : "default";
+                        var title = g.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "") : "";
+                        var cn = g.TryGetProperty("head_cn", out var cp) ? cp.ToString() : "0";
+                        if (string.IsNullOrEmpty(gid)) continue;
+
+                        v4Items.Add(new AppInfo
+                        {
+                            System = sys.ToLowerInvariant(),
+                            AppId = gid,
+                            AccountId = prof,
+                            Name = title,
+                            ChangeNumber = cn
+                        });
+                    }
+                }
+            }
+
+            if (v4Items.Count == 0 || _allApps == null) return;
+
+            bool added = false;
+            foreach (var item in v4Items)
+            {
+                bool exists = _allApps.Any(a =>
+                    string.Equals(a.System, item.System, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(a.AppId, item.AppId, StringComparison.OrdinalIgnoreCase));
+                if (!exists)
+                {
+                    _allApps.Add(item);
+                    added = true;
+                }
+            }
+
+            if (added)
+            {
+                RebuildSystemTabs();
+                ApplyAppFilter();
+            }
+        }
+        catch { }
     }
 
     private void RestoreSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1093,6 +1198,7 @@ public class AppInfo : System.ComponentModel.INotifyPropertyChanged
 {
     public string AppId { get; set; } = "";
     public string AccountId { get; set; } = "";
+    public string System { get; set; } = "steam";
     public int FileCount { get; set; }
     public string TotalSize { get; set; } = "0 B";
     public string ChangeNumber { get; set; } = "0";
@@ -1136,8 +1242,8 @@ public class AppInfo : System.ComponentModel.INotifyPropertyChanged
         set { _orphansExpanded = value; Notify(nameof(OrphansExpanded)); Notify(nameof(OrphansDetailVisibility)); Notify(nameof(OrphansToggleText)); }
     }
 
-    public System.Windows.Visibility OrphansDetailVisibility =>
-        _orphansExpanded ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    public global::System.Windows.Visibility OrphansDetailVisibility =>
+        _orphansExpanded ? global::System.Windows.Visibility.Visible : global::System.Windows.Visibility.Collapsed;
 
     public string OrphansToggleText =>
         S.Get(_orphansExpanded ? "Apps_CollapseOrphans" : "Apps_ReviewOrphans");

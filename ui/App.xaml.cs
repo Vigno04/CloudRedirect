@@ -11,9 +11,25 @@ public partial class App : System.Windows.Application
 {
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
+        CleanupStaleBackupExe();
         ApplyLanguagePreference();
         base.OnStartup(e);
         ApplicationThemeManager.Apply(ApplicationTheme.Dark);
+    }
+
+    private static void CleanupStaleBackupExe()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                var oldPath = exePath + ".old";
+                if (File.Exists(oldPath))
+                    File.Delete(oldPath);
+            }
+        }
+        catch { }
     }
 
     /// <summary>

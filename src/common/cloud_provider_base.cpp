@@ -4,6 +4,7 @@
 #include "json.h"
 #include "log.h"
 
+#include <algorithm>
 #include <charconv>
 #include <ctime>
 #include <thread>
@@ -51,7 +52,39 @@ bool CloudProviderBase::ParsePath(const std::string& path,
 
 // ── ThrottleApiCall ────────────────────────────────────────────────────────
 
+static int64_t SteadyNowMs() {
+    return (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void CloudProviderBase::WaitForCooldown() {
+    for (;;) {
+        int64_t until = m_cooldownUntilMs.load(std::memory_order_acquire);
+        int64_t now = SteadyNowMs();
+        if (until <= now) return;
+        // Sleep in slices so a longer cooldown set meanwhile is honored.
+        std::this_thread::sleep_for(std::chrono::milliseconds(until - now < 500 ? until - now : 500));
+    }
+}
+
+void CloudProviderBase::NoteRateLimit(const HttpResp& resp, int attempt) {
+    static thread_local std::mt19937 rng{std::random_device{}()};
+    int64_t delayMs = 1000LL << (attempt < 5 ? attempt : 5);   // 1s,2s,4s,8s,16s,32s
+    auto it = resp.headers.find("retry-after");
+    if (it != resp.headers.end()) {
+        long secs = strtol(it->second.c_str(), nullptr, 10);
+        if (secs > 0 && (int64_t)secs * 1000 > delayMs) delayMs = (int64_t)secs * 1000;
+    }
+    if (delayMs > 60000) delayMs = 60000;
+    delayMs += std::uniform_int_distribution<int64_t>(0, delayMs / 4)(rng);
+    int64_t target = SteadyNowMs() + delayMs;
+    int64_t cur = m_cooldownUntilMs.load();
+    while (cur < target &&
+           !m_cooldownUntilMs.compare_exchange_weak(cur, target)) {}
+}
+
 void CloudProviderBase::ThrottleApiCall() {
+    WaitForCooldown();
     using namespace std::chrono;
     uint64_t desired, last;
     do {
@@ -125,12 +158,18 @@ bool CloudProviderBase::RefreshAccessToken() {
     auto r = Request("POST", TokenEndpointHost(), TokenEndpointPath(), body,
                      {"Content-Type: application/x-www-form-urlencoded"});
     if (r.status != 200) {
-        LOG("%s Token refresh failed: HTTP %d", LogTag(), r.status);
+        // Network errors / 5xx / 429 are transient: retry soon and do NOT report
+        // an auth failure (that would lock out every thread and show a dialog).
+        const bool transient = (r.status == 0 || r.status == 429 || r.status >= 500);
+        LOG("%s Token refresh failed: HTTP %d%s", LogTag(), r.status,
+            transient ? " (transient, will retry)" : "");
         {
             std::lock_guard<std::mutex> lock(m_mtx);
-            m_lastRefreshFailTime = (int64_t)time(nullptr);
+            // Transient: back off only ~3s instead of the full REFRESH_BACKOFF_SECS.
+            m_lastRefreshFailTime = (int64_t)time(nullptr) -
+                (transient ? (REFRESH_BACKOFF_SECS - 3) : 0);
         }
-        if (m_authFailureCb) m_authFailureCb(AuthFailureName());
+        if (!transient && m_authFailureCb) m_authFailureCb(AuthFailureName());
         return false;
     }
     auto j = Json::Parse(r.body);
@@ -241,9 +280,12 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
     static thread_local std::mt19937 rng{std::random_device{}()};
 
     HttpResp lastResp;
+    bool lastTimedOut = false;
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
-        if (attempt > 0) {
-            int baseMs = 1000 * (1 << (attempt - 1)); // 1s, 2s, 4s, 8s
+        if (attempt > 0 && lastTimedOut) {
+            // Rate limits are paced by the shared cooldown in ThrottleApiCall();
+            // only plain timeouts need their own per-call backoff.
+            int baseMs = 1000 * (1 << (attempt - 1));
             int jitter = std::uniform_int_distribution<int>(0, baseMs / 2)(rng);
             int delayMs = baseMs + jitter;
             LOG("%s Backoff %s %s: attempt %d, waiting %dms",
@@ -267,9 +309,12 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
         }
         bool rateLimited = IsRateLimited(lastResp.status, lastResp.body);
         bool timedOut = (lastResp.status == 0);
+        lastTimedOut = timedOut;
         if (!rateLimited && !timedOut) return lastResp;
-        if (rateLimited)
+        if (rateLimited) {
             g_rateLimitHits.fetch_add(1, std::memory_order_relaxed);
+            NoteRateLimit(lastResp, attempt);
+        }
         LOG("%s %s (%s attempt %d, HTTP %d), retrying",
             LogTag(), rateLimited ? "Rate limited" : "Timeout",
             method, attempt + 1, lastResp.status);

@@ -174,6 +174,11 @@ protected:
     // Shared methods
 
     void ThrottleApiCall();
+    // Provider-wide cooldown shared by every thread: one 429/403 pauses all callers
+    // instead of each thread retrying (and re-triggering the limit) on its own.
+    std::atomic<int64_t> m_cooldownUntilMs{0};
+    void WaitForCooldown();
+    void NoteRateLimit(const HttpUtil::HttpResp& resp, int attempt);
     bool LoadTokens();
     bool SaveTokens();
     bool TokenValid() const;

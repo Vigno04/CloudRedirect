@@ -91,7 +91,7 @@
 
             <ui:NavigationView.MenuItems>
                 <!-- <ui:NavigationViewItem x:Name="NavNews"
-                                        Content="News"
+                                        Content="{res:Loc Nav_News}"
                                         Icon="{ui:SymbolIcon News24}"
                                         TargetPageType="{x:Type pages:NewsPage}" /> -->
                 <ui:NavigationViewItem Content="{res:Loc Nav_Dashboard}"
@@ -113,9 +113,6 @@
                                          Icon="{ui:SymbolIcon Delete24}"
                                          Content="{res:Loc Nav_Cleanup}"
                                          TargetPageType="{x:Type pages:CleanupPage}" />
-                <ui:NavigationViewItem Content="{res:Loc Nav_Stats}"
-                                         Icon="{ui:SymbolIcon Trophy24}"
-                                         TargetPageType="{x:Type pages:StatsPage}" />
                 <ui:NavigationViewItem x:Name="NavV4Cloud"
                                          Content="{res:Loc Nav_CloudV4}"
                                          Icon="{ui:SymbolIcon CloudSync24}"

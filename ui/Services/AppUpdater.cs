@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
+using CloudRedirect.Resources;
 
 namespace CloudRedirect.Services;
 
@@ -60,6 +61,8 @@ internal static class AppUpdater
         public string? Body { get; init; }
         /// <summary>URL to the GitHub release page.</summary>
         public string? HtmlUrl { get; init; }
+        /// <summary>Expected SHA-256 hex digest of CloudRedirect.exe, if published.</summary>
+        public string? ExpectedSha256 { get; init; }
     }
 
     /// <summary>
@@ -131,19 +134,21 @@ internal static class AppUpdater
             if (downloadUrl == null) return null;
 
             // Compare local exe hash against published hash; skip if unchanged.
+            string? expectedSha256 = null;
             if (sha256Url != null)
             {
                 try
                 {
                     var remoteHashFile = await Http.GetStringAsync(sha256Url);
-                    var remoteHash = remoteHashFile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
-                    if (remoteHash.Length == 64)
+                    var parts = remoteHashFile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length > 0 && parts[0].Length == 64)
                     {
+                        expectedSha256 = parts[0];
                         var localExePath = Environment.ProcessPath;
                         if (!string.IsNullOrEmpty(localExePath) && File.Exists(localExePath))
                         {
                             var localHash = ComputeFileSHA256(localExePath);
-                            if (string.Equals(localHash, remoteHash, StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(localHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
                                 return new CheckResult { UpdateAvailable = false };
                         }
                     }
@@ -183,7 +188,8 @@ internal static class AppUpdater
                 DownloadUrl = downloadUrl,
                 AssetName = assetName,
                 Body = body,
-                HtmlUrl = htmlUrl
+                HtmlUrl = htmlUrl,
+                ExpectedSha256 = expectedSha256
             };
         }
         catch
@@ -216,12 +222,13 @@ internal static class AppUpdater
     internal static async Task<string?> DownloadAndApplyAsync(
         string downloadUrl,
         Action<int, string>? onProgress = null,
-        bool updateDllAfterRelaunch = false)
+        bool updateDllAfterRelaunch = false,
+        string? expectedSha256 = null)
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"CloudRedirect_{Guid.NewGuid():N}.exe");
         try
         {
-            onProgress?.Invoke(0, "Downloading update...");
+            onProgress?.Invoke(0, S.Get("AppUpdate_Downloading"));
 
             using var response = await Http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
             response.EnsureSuccessStatusCode();
@@ -231,7 +238,7 @@ internal static class AppUpdater
             // Reject obviously bogus Content-Length up front so we never start writing
             // a 4 GB "update" to a temp file before discovering it.
             if (totalBytes > MaxUpdateBytes)
-                return $"Downloaded file has suspicious size ({totalBytes} bytes)";
+                return S.Format("AppUpdate_ErrorSuspiciousSize", totalBytes);
 
             // Stream to disk with a bounded buffer; cap running total even when the
             // server omitted or lied about Content-Length.
@@ -245,19 +252,19 @@ internal static class AppUpdater
                 {
                     bytesRead += read;
                     if (bytesRead > MaxUpdateBytes)
-                        return $"Downloaded file has suspicious size (>{MaxUpdateBytes} bytes)";
+                        return S.Format("AppUpdate_ErrorSuspiciousSizeMax", MaxUpdateBytes);
                     await fs.WriteAsync(buffer.AsMemory(0, read));
                     if (totalBytes > 0)
                     {
                         var pct = (int)(bytesRead * 100 / totalBytes);
-                        onProgress?.Invoke(pct, $"Downloading... {pct}%");
+                        onProgress?.Invoke(pct, S.Format("AppUpdate_DownloadingPercent", pct));
                     }
                 }
             }
 
             // Validate: size between 1 MB and 50 MB (framework-dependent single-file ~8 MB)
             if (bytesRead < MinUpdateBytes || bytesRead > MaxUpdateBytes)
-                return $"Downloaded file has suspicious size ({bytesRead} bytes)";
+                return S.Format("AppUpdate_ErrorSuspiciousSize", bytesRead);
 
             // Validate: MZ header (PE executable). Read just the first two bytes back
             // from the temp file rather than holding the whole payload in memory.
@@ -265,14 +272,26 @@ internal static class AppUpdater
             await using (var verify = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (await verify.ReadAsync(mz.AsMemory(0, 2)) < 2 || mz[0] != (byte)'M' || mz[1] != (byte)'Z')
-                    return "Downloaded file is not a valid executable";
+                    return S.Get("AppUpdate_ErrorInvalidExecutable");
             }
 
-            onProgress?.Invoke(-1, "Installing update...");
+            // Validate: SHA-256 digest when published by the release.
+            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                onProgress?.Invoke(-1, S.Get("AppUpdate_VerifyingChecksum"));
+                var actualHash = ComputeFileSHA256(tempPath);
+                if (!string.Equals(actualHash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                    return S.Get("AppUpdate_ErrorSha256Mismatch");
+                }
+            }
+
+            onProgress?.Invoke(-1, S.Get("AppUpdate_Installing"));
 
             var currentExe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(currentExe))
-                return "Could not determine current executable path";
+                return S.Get("AppUpdate_ErrorExePath");
 
             var backupPath = currentExe + ".old";
 
@@ -289,11 +308,11 @@ internal static class AppUpdater
                 // Attempt rollback if the rename partially succeeded
                 if (!File.Exists(currentExe) && File.Exists(backupPath))
                     File.Move(backupPath, currentExe);
-                return $"Could not replace exe: {ex.Message}";
+                return S.Format("AppUpdate_ErrorReplaceExe", ex.Message);
             }
 
             // Relaunch
-            onProgress?.Invoke(100, "Relaunching...");
+            onProgress?.Invoke(100, S.Get("AppUpdate_Relaunching"));
             var psi = new ProcessStartInfo(currentExe) { UseShellExecute = true };
             if (updateDllAfterRelaunch)
                 psi.Arguments = "--update-dll";
@@ -304,7 +323,7 @@ internal static class AppUpdater
         }
         catch (Exception ex)
         {
-            return $"Update failed: {ex.Message}";
+            return S.Format("AppUpdate_ErrorFailed", ex.Message);
         }
         finally
         {

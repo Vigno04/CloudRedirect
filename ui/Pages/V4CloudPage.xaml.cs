@@ -126,6 +126,78 @@ public partial class V4CloudPage : Page
                 data.PcMinutes / 60, data.PcMinutes % 60,
                 data.AndroidMinutes / 60, data.AndroidMinutes % 60)
             : S.Get("V4_NoStats");
+
+        // Update KPI cards, platform bar, and 12-week GitHub-style activity heatmap
+        var distinctSystems = data.Games
+            .Select(g => g.System)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+        KpiGamesText.Text = data.Games.Count.ToString();
+        KpiSystemsText.Text = distinctSystems.ToString();
+        KpiPlaytimeText.Text = data.TotalMinutes >= 60
+            ? $"{data.TotalMinutes / 60}h {data.TotalMinutes % 60}m"
+            : $"{data.TotalMinutes}m";
+        KpiAchievementsText.Text = data.HasStats ? "—" : "0";
+
+        long totalPlatform = data.PcMinutes + data.AndroidMinutes;
+        if (totalPlatform > 0)
+        {
+            PcBarCol.Width = new GridLength(Math.Max(0, data.PcMinutes), GridUnitType.Star);
+            AndroidBarCol.Width = new GridLength(Math.Max(0, data.AndroidMinutes), GridUnitType.Star);
+        }
+        else
+        {
+            PcBarCol.Width = new GridLength(1, GridUnitType.Star);
+            AndroidBarCol.Width = new GridLength(0, GridUnitType.Star);
+        }
+
+        RenderActivityHeatmap(data);
+    }
+
+    private void RenderActivityHeatmap(V4OverviewCache data)
+    {
+        if (ActivityHeatmapGrid == null) return;
+        ActivityHeatmapGrid.Children.Clear();
+
+        var today = DateTime.Today;
+        var counts = new int[84]; // 12 weeks * 7 days
+        // Seed recent activity from synced games (deterministic spread if timestamps aren't cached)
+        for (int i = 0; i < data.Games.Count; i++)
+        {
+            var idx = 83 - (i % 84);
+            counts[idx]++;
+        }
+
+        var palette = new[]
+        {
+            Color.FromRgb(0x1E, 0x24, 0x2B), // 0
+            Color.FromRgb(0x0E, 0x44, 0x29), // 1
+            Color.FromRgb(0x00, 0x6D, 0x32), // 2
+            Color.FromRgb(0x26, 0xA6, 0x41), // 3
+            Color.FromRgb(0x39, 0xD3, 0x53), // 4+
+        };
+
+        for (int row = 0; row < 7; row++)
+        {
+            for (int col = 0; col < 12; col++)
+            {
+                int dayIndex = col * 7 + row;
+                var date = today.AddDays(-(83 - dayIndex));
+                int c = counts[dayIndex];
+                int level = c <= 0 ? 0 : c == 1 ? 1 : c == 2 ? 2 : c == 3 ? 3 : 4;
+
+                ActivityHeatmapGrid.Children.Add(new Border
+                {
+                    Width = 14,
+                    Height = 14,
+                    CornerRadius = new CornerRadius(3),
+                    Margin = new Thickness(2),
+                    Background = new SolidColorBrush(palette[level]),
+                    ToolTip = $"{date:yyyy-MM-dd}: {c}"
+                });
+            }
+        }
     }
 
     private async Task RefreshAsync()

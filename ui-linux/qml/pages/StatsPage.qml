@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Stats Sync"
+    title: root.tr("Nav_Stats", "Achievements & Playtime")
 
     ScrollView {
         anchors.fill: parent
@@ -16,7 +16,7 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Stats Sync"
+                text: root.tr("Nav_Stats", "Achievements & Playtime")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
@@ -64,7 +64,7 @@ Page {
                     spacing: 8
 
                     Label {
-                        text: "Sync Achievements"
+                        text: root.tr("Settings_SyncAchievements", "Sync Achievements")
                         font.bold: true
                         Layout.fillWidth: true
                     }
@@ -88,7 +88,7 @@ Page {
                     spacing: 8
 
                     Label {
-                        text: "Sync Playtime"
+                        text: root.tr("Settings_SyncPlaytime", "Sync Playtime")
                         font.bold: true
                         Layout.fillWidth: true
                     }

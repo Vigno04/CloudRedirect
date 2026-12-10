@@ -98,16 +98,16 @@ internal static class DllProtectionService
             if (!File.Exists(dllPath))
                 return;
 
+            var attrs = File.GetAttributes(dllPath);
+            if ((attrs & FileAttributes.ReadOnly) == 0)
+                File.SetAttributes(dllPath, attrs | FileAttributes.ReadOnly);
+
             var fi = new FileInfo(dllPath);
             var security = fi.GetAccessControl();
             var everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
             var denyRule = new FileSystemAccessRule(everyone, BlockedRights, AccessControlType.Deny);
             security.AddAccessRule(denyRule);
             fi.SetAccessControl(security);
-
-            var attrs = File.GetAttributes(dllPath);
-            if ((attrs & FileAttributes.ReadOnly) == 0)
-                File.SetAttributes(dllPath, attrs | FileAttributes.ReadOnly);
         }
         catch
         {

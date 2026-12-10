@@ -4,6 +4,22 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Read shared version from ../Version.props (same source of truth as CMake, Windows UI, and Linux UI)
+val versionPropsFile = rootProject.file("../Version.props")
+val versionPropsText = versionPropsFile.takeIf { it.exists() }?.readText()
+    ?: error("Version.props not found at ${versionPropsFile.absolutePath}")
+val releaseVersion = Regex("<ReleaseVersion>([^<]+)</ReleaseVersion>")
+    .find(versionPropsText)?.groupValues?.get(1)?.trim()
+    ?: error("Missing <ReleaseVersion> in ${versionPropsFile.absolutePath}")
+val releasePrerelease = Regex("<ReleasePrerelease>([^<]*)</ReleasePrerelease>")
+    .find(versionPropsText)?.groupValues?.get(1)?.trim().orEmpty()
+val versionParts = releaseVersion.split(".").mapNotNull { it.toIntOrNull() }
+require(versionParts.size >= 3) {
+    "Expected X.Y.Z in <ReleaseVersion>, got '$releaseVersion'"
+}
+val computedVersionCode = versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+val computedVersionName = "$releaseVersion$releasePrerelease"
+
 android {
     namespace = "com.cloudredirect.app"
     compileSdk = 36
@@ -12,11 +28,11 @@ android {
         applicationId = "com.cloudredirect.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 410
-        versionName = "4.1.0"
+        versionCode = computedVersionCode
+        versionName = computedVersionName
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
@@ -53,6 +69,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Backups"
+    title: root.tr("Nav_Backups", "Backups")
 
     property var backupsList: []
     property string searchText: ""
@@ -52,7 +52,7 @@ Page {
     // Restore confirmation dialog
     Dialog {
         id: restoreDialog
-        title: "Restore Backup"
+        title: root.tr("Apps_RestoreSaves", "Restore Saves")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -67,7 +67,7 @@ Page {
             spacing: 10
 
             Label {
-                text: "Restore backup for '" + (backend ? backend.getAppName(restoreDialog.targetBackup ? restoreDialog.targetBackup.appId : 0) : "Unknown") + "'?"
+                text: "Restore backup for '" + (backend ? backend.getAppName(restoreDialog.targetBackup ? restoreDialog.targetBackup.appId : 0) : root.tr("Backup_UnknownApp", "Unknown App")) + "'?"
                 font.bold: true
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -75,7 +75,7 @@ Page {
             }
 
             Label {
-                text: "ID: " + (restoreDialog.targetBackup ? restoreDialog.targetBackup.appId : "") + "  -  " + (restoreDialog.targetBackup ? restoreDialog.targetBackup.fileCount : "") + " file(s), " + (restoreDialog.targetBackup ? restoreDialog.targetBackup.sizeFormatted : "")
+                text: "ID: " + (restoreDialog.targetBackup ? restoreDialog.targetBackup.appId : "") + "  -  " + root.trf("Backup_FileCountFormat", [restoreDialog.targetBackup ? restoreDialog.targetBackup.fileCount : 0], (restoreDialog.targetBackup ? restoreDialog.targetBackup.fileCount : 0) + " file(s)") + ", " + (restoreDialog.targetBackup ? restoreDialog.targetBackup.sizeFormatted : "")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 opacity: 0.7
@@ -99,7 +99,7 @@ Page {
 
             // Restoring state
             Label {
-                text: "Restoring..."
+                text: root.tr("Apps_Restoring", "Restoring...")
                 visible: restoreDialog.isRestoring
                 Layout.alignment: Qt.AlignHCenter
             }
@@ -119,7 +119,7 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: restoreDialog.resultMessage !== "" ? "Close" : "Cancel"
+                    text: restoreDialog.resultMessage !== "" ? root.tr("Common_Close", "Close") : root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: {
                         restoreDialog.resultMessage = ""
                         restoreDialog.isRestoring = false
@@ -128,7 +128,7 @@ Page {
                 }
 
                 Button {
-                    text: "Restore"
+                    text: root.tr("Apps_Restore", "Restore")
                     visible: !restoreDialog.isRestoring && restoreDialog.resultMessage === ""
                     onClicked: {
                         if (!backend || !restoreDialog.targetBackup) {
@@ -194,13 +194,13 @@ Page {
             }
 
             Label {
-                text: deleteBackupDialog.targetBackup ? (backend ? backend.getAppName(deleteBackupDialog.targetBackup.appId) : "Unknown") + " (" + deleteBackupDialog.targetBackup.appId + ")" : ""
+                text: deleteBackupDialog.targetBackup ? (backend ? backend.getAppName(deleteBackupDialog.targetBackup.appId) : root.tr("Backup_UnknownApp", "Unknown App")) + " (" + deleteBackupDialog.targetBackup.appId + ")" : ""
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
 
             Label {
-                text: deleteBackupDialog.targetBackup ? deleteBackupDialog.targetBackup.fileCount + " file(s), " + deleteBackupDialog.targetBackup.sizeFormatted : ""
+                text: deleteBackupDialog.targetBackup ? root.trf("Backup_FileCountFormat", [deleteBackupDialog.targetBackup.fileCount], deleteBackupDialog.targetBackup.fileCount + " file(s)") + ", " + deleteBackupDialog.targetBackup.sizeFormatted : ""
                 opacity: 0.7
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -220,7 +220,7 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Cancel"
+                    text: root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: deleteBackupDialog.close()
                 }
 
@@ -250,7 +250,7 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Backups"
+                text: root.tr("Nav_Backups", "Backups")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
@@ -268,7 +268,7 @@ Page {
             // Search bar
             TextField {
                 id: backupSearchField
-                placeholderText: "Search by name or App ID..."
+                placeholderText: root.tr("Search_Placeholder", "Search by name or App ID...")
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
                 Layout.rightMargin: 20
@@ -316,14 +316,14 @@ Page {
                             spacing: 4
 
                             Label {
-                                text: backend ? backend.getAppName(modelData.appId) : "Unknown"
+                                text: backend ? backend.getAppName(modelData.appId) : root.tr("Backup_UnknownApp", "Unknown App")
                                 font.bold: true
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
 
                             Label {
-                                text: "ID: " + modelData.appId + "  -  " + modelData.fileCount + " file(s)  -  " + modelData.sizeFormatted
+                                text: "ID: " + modelData.appId + "  -  " + root.trf("Backup_FileCountFormat", [modelData.fileCount], modelData.fileCount + " file(s)") + "  -  " + modelData.sizeFormatted
                                 opacity: 0.7
                             }
 
@@ -337,7 +337,7 @@ Page {
                         Item { Layout.fillWidth: true }
 
                         Button {
-                            text: "Restore"
+                            text: root.tr("Apps_Restore", "Restore")
                             onClicked: {
                                 restoreDialog.targetBackup = modelData
                                 restoreDialog.resultMessage = ""
@@ -364,7 +364,7 @@ Page {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 40
                 visible: backupsList.length === 0
-                text: "No backups found.\n\nBackups are created automatically when you delete app data."
+                text: root.tr("Apps_NoDeleteBackups", "No delete backups found.")
                 horizontalAlignment: Text.AlignHCenter
                 opacity: 0.5
             }
@@ -386,7 +386,7 @@ Page {
                 Layout.rightMargin: 20
 
                 Label {
-                    text: backupsList.length + " backup(s)"
+                    text: root.trf("Apps_BackupCountFormat", [backupsList.length], backupsList.length + " backup(s) found")
                     opacity: 0.6
                 }
                 Item { Layout.fillWidth: true }

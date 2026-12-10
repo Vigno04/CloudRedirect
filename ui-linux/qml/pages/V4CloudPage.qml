@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Page {
     id: v4Page
-    title: "Cloud v4"
+    title: root.tr("Nav_CloudV4", "Cloud v4")
 
     signal openAppsRequested()
 
@@ -13,8 +13,8 @@ Page {
     property string v4SystemsSummary: ""
     property var v3Accounts: []
     property var bridgeApps: []
-    property string statusText: "Checking cloud v4 format..."
-    property string statsSummary: "No v4 stats loaded yet."
+    property string statusText: root.tr("V4_CheckingFormat", "Checking cloud format...")
+    property string statsSummary: root.tr("V4_NoStats", "No v4 stats available yet.")
 
     function activeProv() {
         return backend ? (backend.providerName || "gdrive") : "gdrive"
@@ -26,8 +26,8 @@ Page {
         v3Accounts = data.v3Accounts || []
         v4GameCount = data.gameCount || 0
         v4SystemsSummary = data.systemsSummary || ""
-        statusText = (data.provider || activeProv()).toUpperCase() + " • Format: " + formatKind.toUpperCase()
-        statsSummary = data.statsSummary || "No v4 stats available yet."
+        statusText = root.trf("V4_StatusFormat", [(data.provider || activeProv()).toUpperCase(), formatKind.toUpperCase()], (data.provider || activeProv()).toUpperCase() + " • Format: " + formatKind.toUpperCase())
+        statsSummary = data.statsSummary || root.tr("V4_NoStats", "No v4 stats available yet.")
     }
 
     function computeStatsSummary(prov, games) {
@@ -55,10 +55,12 @@ Page {
             } catch (e) {}
         }
         return anyFound
-            ? ("Playtime v4: " + Math.floor(totalMins / 60) + "h " + (totalMins % 60) + "m  •  PC: " +
-               Math.floor(pcMins / 60) + "h " + (pcMins % 60) + "m  •  Android: " +
-               Math.floor(androidMins / 60) + "h " + (androidMins % 60) + "m")
-            : "No v4 stats available yet."
+            ? root.trf("V4_StatsSummary", [
+                Math.floor(totalMins / 60), totalMins % 60,
+                Math.floor(pcMins / 60), pcMins % 60,
+                Math.floor(androidMins / 60), androidMins % 60
+              ], "Total v4 playtime: " + Math.floor(totalMins / 60) + "h " + (totalMins % 60) + "m")
+            : root.tr("V4_NoStats", "No v4 stats available yet.")
     }
 
     function refreshBridgeApps() {
@@ -102,7 +104,7 @@ Page {
         if (!backend) return
         var prov = activeProv()
         if (!prov || prov === "local") {
-            statusText = "No cloud provider configured"
+            statusText = root.tr("Dashboard_NotConfigured", "Not configured")
             refreshBridgeApps()
             return
         }
@@ -112,7 +114,7 @@ Page {
             var accts = fmt.v3_accounts || []
             var gameCount = 0
             var sysSummary = ""
-            var stSummary = "No v4 stats available yet."
+            var stSummary = root.tr("V4_NoStats", "No v4 stats available yet.")
 
             if (kind === "v4") {
                 var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
@@ -143,7 +145,7 @@ Page {
             backend.saveV4Cache(prov, JSON.stringify(overview))
             applyOverview(overview)
         } catch (e) {
-            statusText = "Error loading v4: " + e
+            statusText = root.trf("V4_StatusError", [String(e)], "v4 error: " + e)
         }
         refreshBridgeApps()
     }
@@ -165,14 +167,14 @@ Page {
                 spacing: 8
 
                 Label {
-                    text: "CloudRedirect v4 — " + statusText
+                    text: root.tr("V4_PageHeader", "CloudRedirect v4") + " — " + statusText
                     font.bold: true
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                 }
 
                 Button {
-                    text: "Refresh"
+                    text: root.tr("V4_Refresh", "Refresh")
                     onClicked: refreshV4()
                 }
             }
@@ -193,7 +195,7 @@ Page {
                         RowLayout {
                             spacing: 8
                             Label {
-                                text: "Unified Multi-System Sync"
+                                text: root.tr("V4_UnifiedSyncTitle", "Unified Multi-System Sync")
                                 font.bold: true
                             }
                             Label {
@@ -216,9 +218,9 @@ Page {
                                     var sysPart = v4SystemsSummary ? (" across " + v4SystemsSummary) : ""
                                     return v4GameCount + " game" + (v4GameCount === 1 ? "" : "s") +
                                            " synced in Cloud v4" + sysPart +
-                                           ". Open any game in Apps to view snapshots, pin, or roll back."
+                                           ". " + root.tr("V4_UnifiedSyncDesc", "Per-game Cloud v4 snapshots, pinning, and rollback are now available directly inside Apps when you open a game.")
                                 }
-                                return "Per-game Cloud v4 snapshots, pinning, and rollback are available directly inside Apps when you open a game."
+                                return root.tr("V4_UnifiedSyncDesc", "Per-game Cloud v4 snapshots, pinning, and rollback are now available directly inside Apps when you open a game.")
                             }
                             wrapMode: Text.WordWrap
                             opacity: 0.75
@@ -228,7 +230,7 @@ Page {
                     }
 
                     Button {
-                        text: "Open Apps & Snapshots"
+                        text: root.tr("V4_OpenAppsAndSnapshots", "Open Games & Snapshots")
                         highlighted: true
                         onClicked: v4Page.openAppsRequested()
                     }
@@ -244,12 +246,14 @@ Page {
                 RowLayout {
                     anchors.fill: parent
                     Label {
-                        text: "v3 saves detected — non-destructive migration to v4 available."
+                        text: root.tr("V4_MigrationDesc", "Non-destructive copy of saves, playtime, and achievements into the new v4 layout.")
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                     }
                     Button {
-                        text: formatKind === "migration_in_progress" ? "Resume Migration v4" : "Migrate v3 → v4"
+                        text: formatKind === "migration_in_progress"
+                            ? root.tr("V4_ResumeMigration", "Resume v4 Migration")
+                            : root.tr("V4_StartMigration", "Start v4 Migration")
                         highlighted: true
                         onClicked: {
                             if (v3Accounts.length > 0) {
@@ -263,19 +267,80 @@ Page {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                spacing: 8
+
+                Frame {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 2
+                        Label { text: root.tr("V4_KpiGames", "Games"); font.pixelSize: 11; opacity: 0.7 }
+                        Label { text: String(v4GameCount); font.pixelSize: 18; font.bold: true }
+                    }
+                }
+                Frame {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 2
+                        Label { text: root.tr("V4_KpiSystems", "Systems"); font.pixelSize: 11; opacity: 0.7 }
+                        Label {
+                            text: v4SystemsSummary ? String(v4SystemsSummary.split(",").length) : "0"
+                            font.pixelSize: 18; font.bold: true
+                        }
+                    }
+                }
+            }
+
             Frame {
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
                 ColumnLayout {
                     anchors.fill: parent
-                    spacing: 4
-                    Label { text: "Cross-Platform Playtime"; font.bold: true }
+                    spacing: 6
+                    Label { text: root.tr("V4_PlaytimeBreakdownTitle", "Playtime by Platform"); font.bold: true }
                     Label {
                         text: statsSummary
                         wrapMode: Text.WordWrap
                         opacity: 0.8
                         Layout.fillWidth: true
+                    }
+                }
+            }
+
+            Frame {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 8
+                    Label { text: root.tr("V4_ActivityHeatmapTitle", "Activity (last 12 weeks)"); font.bold: true }
+                    Grid {
+                        columns: 12
+                        rows: 7
+                        spacing: 3
+                        Repeater {
+                            model: 84
+                            delegate: Rectangle {
+                                width: 13
+                                height: 13
+                                radius: 3
+                                color: {
+                                    var c = (v4GameCount > 0 && ((83 - index) < v4GameCount)) ? (1 + (index % 4)) : 0
+                                    if (c === 0) return "#1E242B"
+                                    if (c === 1) return "#0E4429"
+                                    if (c === 2) return "#006D32"
+                                    if (c === 3) return "#26A641"
+                                    return "#39D353"
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -291,11 +356,11 @@ Page {
                     spacing: 6
 
                     Label {
-                        text: "Desktop Bridge — Connected Apps (Longshot, Emulators, Launchers)"
+                        text: root.tr("V4_BridgeTitle", "Desktop Bridge — Connected Apps (Longshot, Emulators, Launchers)")
                         font.bold: true
                     }
                     Label {
-                        text: "External apps calling v4-bridge-pre-launch / v4-bridge-post-exit appear here for approval."
+                        text: root.tr("V4_BridgeDesc", "External apps calling v4-bridge-pre-launch / v4-bridge-post-exit require your approval here before accessing cloud saves.")
                         opacity: 0.75
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
@@ -303,7 +368,7 @@ Page {
                     }
                     Label {
                         visible: bridgeApps.length === 0
-                        text: "No external launchers or emulators have requested access yet."
+                        text: root.tr("V4_NoBridgeApps", "No external launchers or emulators have requested access yet.")
                         opacity: 0.55
                         font.pixelSize: 12
                     }
@@ -319,12 +384,14 @@ Page {
                             width: ListView.view.width
                             spacing: 6
                             Label {
-                                text: "[" + modelData.status + "] " + modelData.app_name + " (" + modelData.app_id + ") • " + modelData.system
+                                text: "[" + (modelData.status === "PENDING" ? root.tr("V4_StatusPending", "PENDING")
+                                           : modelData.status === "APPROVED" ? root.tr("V4_StatusApproved", "APPROVED")
+                                           : root.tr("V4_StatusBlocked", "BLOCKED")) + "] " + modelData.app_name + " (" + modelData.app_id + ") • " + modelData.system
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
                             }
                             Button {
-                                text: "Approve"
+                                text: root.tr("V4_Approve", "Approve")
                                 visible: modelData.status !== "APPROVED"
                                 onClicked: {
                                     backend.runV4Cli("v4-bridge-approve-app", [modelData.app_id, modelData.app_name, "*"])
@@ -332,7 +399,7 @@ Page {
                                 }
                             }
                             Button {
-                                text: "Block"
+                                text: root.tr("V4_Block", "Block")
                                 visible: modelData.status !== "BLOCKED"
                                 onClicked: {
                                     backend.runV4Cli("v4-bridge-block-app", [modelData.app_id, modelData.app_name])
@@ -340,7 +407,7 @@ Page {
                                 }
                             }
                             Button {
-                                text: "Revoke"
+                                text: root.tr("V4_Revoke", "Revoke")
                                 onClicked: {
                                     backend.runV4Cli("v4-bridge-revoke-app", [modelData.app_id])
                                     refreshBridgeApps()

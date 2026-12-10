@@ -241,7 +241,10 @@ public:
             WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                 WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen, WINHTTP_NO_HEADER_INDEX);
             resp.status = (int)code;
-            ReadBody(hReq, resp.body);
+            if (!ReadBody(hReq, resp.body, _stricmp(method, "HEAD") != 0)) {
+                resp.status = 0;                // truncated => retryable failure
+                resp.body.clear();
+            }
             ReadLocationHeader(hReq, resp.location);
             ReadAllHeaders(hReq, resp.headers);
         }
@@ -329,7 +332,10 @@ public:
             WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                 WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen, WINHTTP_NO_HEADER_INDEX);
             resp.status = (int)code;
-            ReadBody(hReq, resp.body);
+            if (!ReadBody(hReq, resp.body, _stricmp(method, "HEAD") != 0)) {
+                resp.status = 0;                // truncated => retryable failure
+                resp.body.clear();
+            }
             ReadLocationHeader(hReq, resp.location);
             ReadAllHeaders(hReq, resp.headers);
         }
@@ -388,13 +394,13 @@ public:
         resp.status = (int)statusCode;
 
         if (statusCode == 200) {
-            ReadBody(hReq, resp.body);
+            if (!ReadBody(hReq, resp.body)) { resp.status = 0; resp.body.clear(); }
             WinHttpCloseHandle(hReq);
             WinHttpCloseHandle(hConn);
             return resp;
         }
 
-        if (statusCode == 302) {
+        if (statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308) {
             DWORD locLen = 0;
             WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
                 WINHTTP_NO_OUTPUT_BUFFER, &locLen, WINHTTP_NO_HEADER_INDEX);
@@ -475,22 +481,43 @@ private:
         }
     }
 
-    void ReadBody(HINTERNET hReq, std::string& body) {
+    // Returns false when the body is truncated (read error, size cap, or fewer
+    // bytes than Content-Length), so callers never treat a partial download as OK.
+    bool ReadBody(HINTERNET hReq, std::string& body, bool checkLen = true) {
         DWORD avail, got;
-        while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+        bool ok = true;
+        for (;;) {
+            avail = 0;
+            if (!WinHttpQueryDataAvailable(hReq, &avail)) { ok = false; break; }
+            if (avail == 0) break;
             if (body.size() + avail > 1024ULL * 1024 * 1024) {
                 LOG("%s Response body exceeded 1GB cap, aborting read", m_logTag);
+                ok = false;
                 break;
             }
             size_t off = body.size();
             body.resize(off + avail);
             got = 0;
-            if (!WinHttpReadData(hReq, &body[off], avail, &got))
-                got = 0;
+            if (!WinHttpReadData(hReq, &body[off], avail, &got)) {
+                body.resize(off);
+                LOG("%s WinHttpReadData failed: error %lu", m_logTag, GetLastError());
+                ok = false;
+                break;
+            }
             body.resize(off + got);
+            if (got == 0) break;
         }
+        if (ok && checkLen) {
+            DWORD clen = 0, clenSize = sizeof(clen);
+            if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                    WINHTTP_HEADER_NAME_BY_INDEX, &clen, &clenSize, WINHTTP_NO_HEADER_INDEX) &&
+                body.size() < clen) {
+                LOG("%s Short body: got %zu of %lu bytes", m_logTag, body.size(), clen);
+                ok = false;
+            }
+        }
+        return ok;
     }
-
     const char* m_logTag;
     HINTERNET m_session = nullptr;
     TransportOptions m_opts;

@@ -408,11 +408,37 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
         char rangeBuf[128];
         snprintf(rangeBuf, sizeof(rangeBuf), "bytes %zu-%zu/%zu", offset, chunkEnd - 1, len);
 
-        auto cr = RequestUrl("PUT", uploadUrl,
-                              std::string((const char*)data + offset, chunkLen),
-                              {"Content-Range: " + std::string(rangeBuf),
-                               "Content-Length: " + std::to_string(chunkLen)});
-
+        HttpResp cr;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            ThrottleApiCall();
+            cr = RequestUrl("PUT", uploadUrl,
+                            std::string((const char*)data + offset, chunkLen),
+                            {"Content-Range: " + std::string(rangeBuf),
+                             "Content-Length: " + std::to_string(chunkLen)});
+            const bool retryable = cr.status == 0 || cr.status == 429 || cr.status >= 500;
+            if (!retryable) break;
+            LOG("[OneDrive] Session chunk %zu retry %d (HTTP %d)", offset, attempt + 1, cr.status);
+            if (cr.status == 429 || cr.status == 503) NoteRateLimit(cr, attempt);
+            else std::this_thread::sleep_for(std::chrono::seconds(1 << attempt));
+            // Resync with the server's view of the session before resending.
+            auto st = RequestUrl("GET", uploadUrl);
+            if (st.status == 200) {
+                auto ranges = Json::Parse(st.body)["nextExpectedRanges"];
+                if (ranges.size() > 0) {
+                    size_t next = (size_t)strtoull(ranges[(size_t)0].str().c_str(), nullptr, 10);
+                    if (next > offset && next < chunkEnd) {
+                        // Server already has part of this chunk; shrink our window.
+                        offset = next;
+                        chunkLen = chunkEnd - offset;
+                        snprintf(rangeBuf, sizeof(rangeBuf), "bytes %zu-%zu/%zu",
+                                 offset, chunkEnd - 1, len);
+                    } else if (next >= chunkEnd) {
+                        cr.status = 202;   // whole chunk already committed
+                        break;
+                    }
+                }
+            }
+        }
         if (cr.status == 200 || cr.status == 201) {
             lastBody = cr.body;
             if (chunkEnd == len) {

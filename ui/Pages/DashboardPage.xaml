@@ -36,6 +36,33 @@
                 </DockPanel>
             </Border>
 
+            <Border x:Name="TamperBanner"
+                    Visibility="Collapsed"
+                    Background="#33B7791F"
+                    BorderBrush="#FFD9A441"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16"
+                    Margin="0,0,0,16">
+                <DockPanel>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <ui:Button Content="{res:Loc Dashboard_TamperOk}"
+                                   Appearance="Secondary"
+                                   Margin="0,0,8,0"
+                                   Click="TamperOk_Click" />
+                        <ui:Button Content="{res:Loc Dashboard_UpdateNow}"
+                                   Appearance="Success"
+                                   Click="UpdateDll_Click" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="{res:Loc Dashboard_TamperTitle}"
+                                   FontWeight="SemiBold" FontSize="14"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="TamperText" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
             <TextBlock Text="{res:Loc Dashboard_Title}"
                        FontSize="28" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"

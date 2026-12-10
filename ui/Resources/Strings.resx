@@ -55,7 +55,7 @@
     <value>Cloud Provider</value>
   </data>
   <data name="Nav_Apps" xml:space="preserve">
-    <value>Apps</value>
+    <value>Games</value>
   </data>
   <data name="Nav_Cleanup" xml:space="preserve">
     <value>Clean Up</value>
@@ -712,7 +712,7 @@ Force-kill it?</value>
     <value>No token file path specified</value>
   </data>
   <data name="Apps_Title" xml:space="preserve">
-    <value>Apps</value>
+    <value>Games</value>
   </data>
   <data name="Apps_Description" xml:space="preserve">
     <value>Cloud save data for your injected apps.</value>
@@ -2107,7 +2107,7 @@ Snapshots appear automatically after syncing on Cloud v4.</value>
     <value>Game Details</value>
   </data>
   <data name="V4_OpenAppsAndSnapshots" xml:space="preserve">
-    <value>Open Apps &amp; Snapshots</value>
+    <value>Open Games &amp; Snapshots</value>
   </data>
   <data name="Cleanup_CleaningButton" xml:space="preserve">
     <value>Cleaning...</value>
@@ -2893,5 +2893,177 @@ Note: Updating the DLL will automatically close and restart Steam.</value>
   </data>
   <data name="AppUpdate_DllUpdateFailed" xml:space="preserve">
     <value>DLL Update Failed</value>
+  </data>
+  <data name="Games_AllSystems" xml:space="preserve">
+    <value>All</value>
+  </data>
+  <data name="V4_ActivityHeatmapTitle" xml:space="preserve">
+    <value>Activity (last 12 weeks)</value>
+  </data>
+  <data name="V4_PlaytimeBreakdownTitle" xml:space="preserve">
+    <value>Playtime by Platform</value>
+  </data>
+  <data name="V4_KpiGames" xml:space="preserve">
+    <value>Games</value>
+  </data>
+  <data name="V4_KpiSystems" xml:space="preserve">
+    <value>Systems</value>
+  </data>
+  <data name="V4_KpiPlaytime" xml:space="preserve">
+    <value>Playtime</value>
+  </data>
+  <data name="V4_KpiAchievements" xml:space="preserve">
+    <value>Achievements</value>
+  </data>
+  <data name="Dashboard_TamperOk" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="Dashboard_TamperTitle" xml:space="preserve">
+    <value>Another program replaced cloud_redirect.dll</value>
+  </data>
+  <data name="Dashboard_TamperText" xml:space="preserve">
+    <value>CloudRedirect installed version {0}, but the DLL on disk now looks like version {1}. A program seems to be rewriting it. Disable its auto-update and detach it from CloudRedirect (for tools like LuaTools, click Disable on its CloudRedirect add-on or turn off its auto-updates), then click Update now to reinstall.</value>
+  </data>
+  <data name="Nav_News" xml:space="preserve">
+    <value>News</value>
+  </data>
+  <data name="AppUpdate_BannerTitle" xml:space="preserve">
+    <value>Update available — v{0}</value>
+  </data>
+  <data name="AppUpdate_BannerTitleWithName" xml:space="preserve">
+    <value>Update available — v{0} · {1}</value>
+  </data>
+  <data name="AppUpdate_BannerReady" xml:space="preserve">
+    <value>A new version of CloudRedirect is ready to install.</value>
+  </data>
+  <data name="AppUpdate_DownloadingVersion" xml:space="preserve">
+    <value>Downloading v{0}...</value>
+  </data>
+  <data name="AppUpdate_Downloading" xml:space="preserve">
+    <value>Downloading update...</value>
+  </data>
+  <data name="AppUpdate_DownloadingPercent" xml:space="preserve">
+    <value>Downloading... {0}%</value>
+  </data>
+  <data name="AppUpdate_VerifyingChecksum" xml:space="preserve">
+    <value>Verifying checksum...</value>
+  </data>
+  <data name="AppUpdate_Installing" xml:space="preserve">
+    <value>Installing update...</value>
+  </data>
+  <data name="AppUpdate_Relaunching" xml:space="preserve">
+    <value>Relaunching...</value>
+  </data>
+  <data name="AppUpdate_ErrorSuspiciousSize" xml:space="preserve">
+    <value>Downloaded file has suspicious size ({0} bytes)</value>
+  </data>
+  <data name="AppUpdate_ErrorSuspiciousSizeMax" xml:space="preserve">
+    <value>Downloaded file has suspicious size (&gt;{0} bytes)</value>
+  </data>
+  <data name="AppUpdate_ErrorInvalidExecutable" xml:space="preserve">
+    <value>Downloaded file is not a valid executable</value>
+  </data>
+  <data name="AppUpdate_ErrorSha256Mismatch" xml:space="preserve">
+    <value>Downloaded update failed SHA-256 integrity verification.</value>
+  </data>
+  <data name="AppUpdate_ErrorExePath" xml:space="preserve">
+    <value>Could not determine current executable path</value>
+  </data>
+  <data name="AppUpdate_ErrorReplaceExe" xml:space="preserve">
+    <value>Could not replace exe: {0}</value>
+  </data>
+  <data name="AppUpdate_ErrorFailed" xml:space="preserve">
+    <value>Update failed: {0}</value>
+  </data>
+  <data name="MainWindow_MissingDllTitle" xml:space="preserve">
+    <value>CloudRedirect DLL Not Installed</value>
+  </data>
+  <data name="MainWindow_MissingDllPrompt" xml:space="preserve">
+    <value>cloud_redirect.dll was not found in your Steam directory ({0}).
+
+Would you like to install it now?</value>
+  </data>
+  <data name="MainWindow_InstallFailedTitle" xml:space="preserve">
+    <value>Install Failed</value>
+  </data>
+  <data name="ReleaseNotes_NoNotes" xml:space="preserve">
+    <value>No release notes were provided for this version.</value>
+  </data>
+  <data name="DllInstaller_SteamDirNotFound" xml:space="preserve">
+    <value>Steam directory not found.</value>
+  </data>
+  <data name="DllInstaller_InstalledSuccess" xml:space="preserve">
+    <value>cloud_redirect.dll installed successfully.</value>
+  </data>
+  <data name="DllInstaller_AlreadyRemoved" xml:space="preserve">
+    <value>DLL is already removed.</value>
+  </data>
+  <data name="DllInstaller_RemovedSuccess" xml:space="preserve">
+    <value>cloud_redirect.dll removed.</value>
+  </data>
+  <data name="Settings_RemovingDll" xml:space="preserve">
+    <value>Removing cloud_redirect.dll...</value>
+  </data>
+  <data name="Settings_DllRemovedTitle" xml:space="preserve">
+    <value>DLL Removed</value>
+  </data>
+  <data name="Settings_DllRemovedRestartPrompt" xml:space="preserve">
+    <value>cloud_redirect.dll has been removed.
+
+Restart Steam now?</value>
+  </data>
+  <data name="Android_OAuthCancelledOrExpired" xml:space="preserve">
+    <value>Authorization cancelled or expired</value>
+  </data>
+  <data name="Android_OAuthLoginCompleted" xml:space="preserve">
+    <value>Sign-in to {0} completed</value>
+  </data>
+  <data name="Android_OAuthCallbackOkTitle" xml:space="preserve">
+    <value>CloudRedirect Authorized</value>
+  </data>
+  <data name="Android_OAuthCallbackOkBody" xml:space="preserve">
+    <value>You can return to the CloudRedirect app.</value>
+  </data>
+  <data name="Android_OAuthCallbackFailTitle" xml:space="preserve">
+    <value>Authorization failed</value>
+  </data>
+  <data name="Android_BridgeDeferredWifi" xml:space="preserve">
+    <value>Sync deferred: large files on Wi-Fi only</value>
+  </data>
+  <data name="Android_OpenAppSettings" xml:space="preserve">
+    <value>Open App Settings</value>
+  </data>
+  <data name="Android_RollbackConfirmTitle" xml:space="preserve">
+    <value>Restore snapshot?</value>
+  </data>
+  <data name="Android_RollbackConfirmDesc" xml:space="preserve">
+    <value>This will restore CN #{0} ({1}) and overwrite the current cloud HEAD with a new snapshot. Continue?</value>
+  </data>
+  <data name="Android_AboutSection" xml:space="preserve">
+    <value>About</value>
+  </data>
+  <data name="Android_BuildCode" xml:space="preserve">
+    <value>Build {0}</value>
+  </data>
+  <data name="Android_CheckForUpdates" xml:space="preserve">
+    <value>Check for updates</value>
+  </data>
+  <data name="Android_CheckingUpdates" xml:space="preserve">
+    <value>Checking for updates…</value>
+  </data>
+  <data name="Android_UpToDate" xml:space="preserve">
+    <value>You are up to date.</value>
+  </data>
+  <data name="Android_UpdateAvailable" xml:space="preserve">
+    <value>Update available: v{0}</value>
+  </data>
+  <data name="Android_DownloadUpdate" xml:space="preserve">
+    <value>Download update</value>
+  </data>
+  <data name="Android_UpdateCheckFailed" xml:space="preserve">
+    <value>Update check failed: {0}</value>
+  </data>
+  <data name="Nav_Backups" xml:space="preserve">
+    <value>Backups</value>
   </data>
 </root>

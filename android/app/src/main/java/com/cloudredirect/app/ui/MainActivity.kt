@@ -41,9 +41,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.cloudredirect.app.BuildConfig
 import com.cloudredirect.app.R
 import com.cloudredirect.app.core.MigrationRunner
 import com.cloudredirect.app.core.OAuthProviderService
@@ -57,7 +59,11 @@ import com.cloudredirect.app.security.PendingAppRequest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -65,6 +71,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -309,6 +316,40 @@ private fun requestIgnoreBatteryOptimizations(ctx: Context) {
     }
 }
 
+private fun openAppSettings(ctx: Context) {
+    runCatching {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:${ctx.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        ctx.startActivity(intent)
+    }
+}
+
+private fun compareSemVer(latest: String, current: String): Int {
+    fun parse(v: String): Pair<List<Int>, String> {
+        val clean = v.trim().removePrefix("v").removePrefix("V")
+        val dashIdx = clean.indexOf('-')
+        val core = if (dashIdx >= 0) clean.substring(0, dashIdx) else clean
+        val pre = if (dashIdx >= 0) clean.substring(dashIdx + 1) else ""
+        val nums = core.split('.').map { it.toIntOrNull() ?: 0 }
+        return nums to pre
+    }
+    val (lNums, lPre) = parse(latest)
+    val (cNums, cPre) = parse(current)
+    val maxLen = maxOf(lNums.size, cNums.size)
+    for (i in 0 until maxLen) {
+        val l = lNums.getOrElse(i) { 0 }
+        val c = cNums.getOrElse(i) { 0 }
+        if (l != c) return l.compareTo(c)
+    }
+    return when {
+        lPre.isEmpty() && cPre.isNotEmpty() -> 1
+        lPre.isNotEmpty() && cPre.isEmpty() -> -1
+        else -> lPre.compareTo(cPre)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
@@ -399,6 +440,11 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                 pendingApps = AppApprovalStore.listPending(ctx)
                 approvedApps = AppApprovalStore.listApproved(ctx)
                 blockedApps = AppApprovalStore.listBlocked(ctx)
+                notifGranted = hasNotificationPermission(ctx)
+                batteryOk = isIgnoringBatteryOptimizations(ctx)
+                if (notifGranted && batteryOk) {
+                    permissionStepDismissed = true
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -407,7 +453,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
 
     var limboProfiles by remember { mutableStateOf<List<PendingLimboProfile>>(emptyList()) }
     var cloudProfiles by remember { mutableStateOf<List<CloudProfileRow>>(emptyList()) }
-    var activityRows by remember { mutableStateOf<List<ActivityRow>>(emptyList()) }
+    var activityRows by remember(activeProvider) { mutableStateOf<List<ActivityRow>>(emptyList()) }
     val migrationState by MigrationRunner.state.collectAsState()
 
     LaunchedEffect(openSettingsSignal) {
@@ -628,10 +674,10 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
 
     LaunchedEffect(activeProvider) { refreshAll() }
 
-    // Mandatory startup popup for Notifications & Battery Optimization
+    // Startup popup for Notifications & Battery Optimization (dismissible so users are never locked out)
     if ((!notifGranted || !batteryOk) && !permissionStepDismissed) {
         AlertDialog(
-            onDismissRequest = { /* Require explicit choice */ },
+            onDismissRequest = { permissionStepDismissed = true },
             icon = { Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             title = { Text(stringResource(R.string.android_permissions_required_title)) },
             text = {
@@ -656,6 +702,14 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                         )
                         Text(stringResource(R.string.android_perm_battery_desc), style = MaterialTheme.typography.bodySmall)
                     }
+                    OutlinedButton(
+                        onClick = { openAppSettings(ctx) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.android_open_app_settings))
+                    }
                 }
             },
             confirmButton = {
@@ -674,11 +728,8 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
             },
             dismissButton = {
                 TextButton(onClick = {
-                    notifGranted = hasNotificationPermission(ctx)
-                    batteryOk = isIgnoringBatteryOptimizations(ctx)
-                    if (notifGranted && batteryOk) permissionStepDismissed = true
-                    else setStatus(ctx.getString(R.string.android_perm_must_grant_hint), error = true)
-                }) { Text(stringResource(R.string.android_verify)) }
+                    permissionStepDismissed = true
+                }) { Text(stringResource(R.string.android_later)) }
             }
         )
     }
@@ -768,6 +819,9 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
             lockedToSingleProvider = providerDialogLocked,
             initialGDriveClientId = oauth.getCustomGDriveClientId(),
             initialGDriveClientSecret = oauth.getCustomGDriveClientSecret(),
+            initialR2 = oauth.loadR2Credentials(),
+            initialS3 = oauth.loadS3Credentials(),
+            initialWebDav = oauth.loadWebDavCredentials(),
             onDismiss = { showProviderDialog = false },
             onSelectGDrive = { customCid, customSecret ->
                 showProviderDialog = false
@@ -1159,7 +1213,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
                                     provider = activeProvider
                                 )
                                 setStatus(
-                                    if (res.optBoolean("success")) "Profilo collegato! Giochi caricati: ${res.optInt("flushed_games")}"
+                                    if (res.optBoolean("success")) ctx.getString(R.string.android_profile_linked, res.optInt("flushed_games").toString())
                                     else ctx.getString(R.string.android_error_prefix, res.optString("error")),
                                     error = !res.optBoolean("success")
                                 )
@@ -1390,7 +1444,7 @@ private fun GamesTab(
                     base.toList()
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(systemChips) { (id, label) ->
+                    items(systemChips, key = { it.first }) { (id, label) ->
                         FilterChip(
                             selected = filterSystem == id,
                             onClick = { filterSystem = id },
@@ -1418,7 +1472,7 @@ private fun GamesTab(
                     }
                 }
             } else {
-                items(filteredGames) { game ->
+                items(filteredGames, key = { "${it.system}/${it.profile}/${it.gameId}" }) { game ->
                     val cardCtx = LocalContext.current
                     var resolvedTitle by remember(game.system, game.gameId, game.title) {
                         mutableStateOf(
@@ -1464,19 +1518,33 @@ private fun GamesTab(
                                         .clip(RoundedCornerShape(10.dp))
                                 )
                             } else {
+                                val sysLower = game.system.lowercase()
+                                val badgeText = when (sysLower) {
+                                    "switch" -> "SW"
+                                    "steam" -> "ST"
+                                    else -> game.system.take(2).uppercase().ifBlank { "??" }
+                                }
+                                val badgeBg = when (sysLower) {
+                                    "switch" -> Color(0xFF451A1A)
+                                    "steam" -> Color(0xFF102A43)
+                                    else -> Color(0xFF1E1B4B)
+                                }
+                                val badgeFg = when (sysLower) {
+                                    "switch" -> Color(0xFFFCA5A5)
+                                    "steam" -> Color(0xFF7DD3FC)
+                                    else -> Color(0xFFC4B5FD)
+                                }
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (game.system == "switch") Color(0xFF451A1A) else Color(0xFF102A43)
-                                        )
+                                        .background(badgeBg)
                                 ) {
                                     Text(
-                                        text = if (game.system == "switch") "SW" else "ST",
+                                        text = badgeText,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (game.system == "switch") Color(0xFFFCA5A5) else Color(0xFF7DD3FC)
+                                        color = badgeFg
                                     )
                                 }
                             }
@@ -1530,6 +1598,7 @@ private fun GameDetailScreen(
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     var conflictReason by remember { mutableStateOf<String?>(null) }
+    var rollbackConfirmSnap by remember { mutableStateOf<SnapshotRow?>(null) }
 
     fun loadTimeline() {
         if (game.isV3) return
@@ -1627,20 +1696,22 @@ private fun GameDetailScreen(
                     busy = false
                     return@launch
                 }
-                val ok = runCatching {
-                    ctx.contentResolver.openOutputStream(uri)?.use { os ->
-                        ZipOutputStream(os).use { zos ->
-                            val basePath = localManualDir.canonicalPath
-                            localManualDir.walkTopDown().filter { it.isFile }.forEach { f ->
-                                val rel = f.canonicalPath.removePrefix(basePath).trimStart(File.separatorChar).replace('\\', '/')
-                                zos.putNextEntry(ZipEntry(rel))
-                                FileInputStream(f).use { it.copyTo(zos) }
-                                zos.closeEntry()
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                            ZipOutputStream(os).use { zos ->
+                                val basePath = localManualDir.canonicalPath
+                                localManualDir.walkTopDown().filter { it.isFile }.forEach { f ->
+                                    val rel = f.canonicalPath.removePrefix(basePath).trimStart(File.separatorChar).replace('\\', '/')
+                                    zos.putNextEntry(ZipEntry(rel))
+                                    FileInputStream(f).use { it.copyTo(zos) }
+                                    zos.closeEntry()
+                                }
                             }
                         }
-                    }
-                    true
-                }.getOrDefault(false)
+                        true
+                    }.getOrDefault(false)
+                }
                 msg = if (ok) ctx.getString(R.string.android_export_zip_done) else ctx.getString(R.string.android_export_zip_error)
                 busy = false
             }
@@ -1653,27 +1724,32 @@ private fun GameDetailScreen(
         if (uri != null) {
             scope.launch {
                 busy = true
-                val extracted = runCatching {
-                    localManualDir.deleteRecursively()
-                    localManualDir.mkdirs()
-                    var count = 0
-                    ctx.contentResolver.openInputStream(uri)?.use { ins ->
-                        ZipInputStream(ins).use { zis ->
-                            var entry = zis.nextEntry
-                            while (entry != null) {
-                                if (!entry.isDirectory && !entry.name.contains("..")) {
-                                    val outFile = File(localManualDir, entry.name)
-                                    outFile.parentFile?.mkdirs()
-                                    FileOutputStream(outFile).use { zis.copyTo(it) }
-                                    count++
+                val extracted = withContext(Dispatchers.IO) {
+                    runCatching {
+                        localManualDir.deleteRecursively()
+                        localManualDir.mkdirs()
+                        val canonicalDest = localManualDir.canonicalPath + File.separator
+                        var count = 0
+                        ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                            ZipInputStream(ins).use { zis ->
+                                var entry = zis.nextEntry
+                                while (entry != null) {
+                                    if (!entry.isDirectory) {
+                                        val outFile = File(localManualDir, entry.name)
+                                        if (outFile.canonicalPath.startsWith(canonicalDest)) {
+                                            outFile.parentFile?.mkdirs()
+                                            FileOutputStream(outFile).use { zis.copyTo(it) }
+                                            count++
+                                        }
+                                    }
+                                    zis.closeEntry()
+                                    entry = zis.nextEntry
                                 }
-                                zis.closeEntry()
-                                entry = zis.nextEntry
                             }
                         }
-                    }
-                    count
-                }.getOrDefault(0)
+                        count
+                    }.getOrDefault(0)
+                }
                 if (extracted > 0) {
                     performPush(force = false)
                 } else {
@@ -1682,6 +1758,44 @@ private fun GameDetailScreen(
                 }
             }
         }
+    }
+
+    if (rollbackConfirmSnap != null) {
+        val snap = rollbackConfirmSnap!!
+        AlertDialog(
+            onDismissRequest = { rollbackConfirmSnap = null },
+            title = { Text(stringResource(R.string.android_rollback_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.android_rollback_confirm_desc,
+                        snap.cn.toString(),
+                        formatTs(snap.ts, stringResource(R.string.android_never))
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    rollbackConfirmSnap = null
+                    scope.launch {
+                        busy = true
+                        val tmpDir = File(ctx.cacheDir, "rb_${game.gameId}")
+                        withContext(Dispatchers.IO) {
+                            tmpDir.deleteRecursively()
+                            tmpDir.mkdirs()
+                        }
+                        val r = client.rollbackGame(game.system, game.profile, game.gameId, snap.cn, tmpDir, activeProvider)
+                        msg = if (r.optBoolean("success")) ctx.getString(R.string.android_restored_cn, snap.cn.toString(), r.optLong("new_cn").toString())
+                        else ctx.getString(R.string.android_rollback_error, r.optString("error"))
+                        loadTimeline()
+                    }
+                }) { Text(stringResource(R.string.android_restore)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { rollbackConfirmSnap = null }) { Text(stringResource(R.string.android_cancel)) }
+            }
+        )
     }
 
     if (conflictReason != null) {
@@ -1807,7 +1921,7 @@ private fun GameDetailScreen(
                     } else if (snapshots.isEmpty()) {
                         item { Text(stringResource(R.string.android_no_snapshots)) }
                     } else {
-                        items(snapshots) { snap ->
+                        items(snapshots, key = { it.cn }) { snap ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 shape = RoundedCornerShape(14.dp),
@@ -1819,7 +1933,7 @@ private fun GameDetailScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text("CN #${snap.cn}" + if (snap.pinned) " ★" else "", fontWeight = FontWeight.Bold)
-                                        Text(formatTs(snap.ts), style = MaterialTheme.typography.labelSmall)
+                                        Text(formatTs(snap.ts, stringResource(R.string.android_never)), style = MaterialTheme.typography.labelSmall)
                                     }
                                     Text(
                                         stringResource(R.string.android_snapshot_detail, snap.deviceName, snap.platform, snap.fileCount.toString(), (snap.totalBytes / 1024).toString()),
@@ -1828,23 +1942,20 @@ private fun GameDetailScreen(
                                     )
                                     if (snap.note.isNotBlank()) Text(snap.note, style = MaterialTheme.typography.labelSmall)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                                        OutlinedButton(onClick = {
-                                            scope.launch {
-                                                busy = true
-                                                client.pinSnapshot(game.system, game.profile, game.gameId, snap.cn, !snap.pinned, activeProvider)
-                                                loadTimeline()
+                                        OutlinedButton(
+                                            enabled = !busy,
+                                            onClick = {
+                                                scope.launch {
+                                                    busy = true
+                                                    client.pinSnapshot(game.system, game.profile, game.gameId, snap.cn, !snap.pinned, activeProvider)
+                                                    loadTimeline()
+                                                }
                                             }
-                                        }) { Text(if (snap.pinned) stringResource(R.string.android_unpin) else stringResource(R.string.android_pin)) }
-                                        Button(onClick = {
-                                            scope.launch {
-                                                busy = true
-                                                val tmpDir = File(ctx.cacheDir, "rb_${game.gameId}").apply { mkdirs() }
-                                                val r = client.rollbackGame(game.system, game.profile, game.gameId, snap.cn, tmpDir, activeProvider)
-                                                msg = if (r.optBoolean("success")) ctx.getString(R.string.android_restored_cn, snap.cn.toString(), r.optLong("new_cn").toString())
-                                                else ctx.getString(R.string.android_rollback_error, r.optString("error"))
-                                                loadTimeline()
-                                            }
-                                        }) { Text(stringResource(R.string.android_restore)) }
+                                        ) { Text(if (snap.pinned) stringResource(R.string.android_unpin) else stringResource(R.string.android_pin)) }
+                                        Button(
+                                            enabled = !busy,
+                                            onClick = { rollbackConfirmSnap = snap }
+                                        ) { Text(stringResource(R.string.android_restore)) }
                                     }
                                 }
                             }
@@ -1882,7 +1993,7 @@ private fun GameDetailScreen(
                                     }
                                 }
                             }
-                            items(achs) { ach ->
+                            items(achs, key = { "${it.statId}:${it.bit}:${it.name}" }) { ach ->
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                     shape = RoundedCornerShape(12.dp),
@@ -1897,7 +2008,7 @@ private fun GameDetailScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(ach.name, fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                if (ach.unlockTime > 0L) "Sbloccato il ${formatTs(ach.unlockTime, stringResource(R.string.android_never))}" else stringResource(R.string.android_unlocked),
+                                                if (ach.unlockTime > 0L) stringResource(R.string.android_unlocked_at, formatTs(ach.unlockTime, stringResource(R.string.android_never))) else stringResource(R.string.android_unlocked),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -1937,7 +2048,7 @@ private fun GameDetailScreen(
                                 }
                                 if ((appStats?.lastPlayed ?: 0L) > 0L) {
                                     Text(
-                                        "Ultima partita: ${formatTs(appStats!!.lastPlayed, stringResource(R.string.android_never))}",
+                                        stringResource(R.string.android_last_played, formatTs(appStats!!.lastPlayed, stringResource(R.string.android_never))),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1947,7 +2058,7 @@ private fun GameDetailScreen(
                     }
                     val devices = appStats?.perDevice.orEmpty().entries.sortedByDescending { it.value }
                     if (devices.isNotEmpty()) {
-                        items(devices) { (dev, mins) ->
+                        items(devices, key = { "dev_${it.key}" }) { (dev, mins) ->
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(dev, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
@@ -1956,7 +2067,7 @@ private fun GameDetailScreen(
                             }
                         }
                     }
-                    items(sessions.reversed()) { s ->
+                    items(sessions.reversed(), key = { "sess_${it.startTs}_${it.endTs}_${it.platform}_${it.source}" }) { s ->
                         val d = ((s.endTs - s.startTs) / 60L).coerceAtLeast(1L)
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
                             Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2011,7 +2122,7 @@ private fun StatsTab(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 KpiCard(stringResource(R.string.android_total_hours), stringResource(R.string.android_hours_minutes, (totalMinutes / 60).toString(), (totalMinutes % 60).toString()), Modifier.weight(1f))
-                KpiCard("Giochi", gameCount.toString(), Modifier.weight(1f))
+                KpiCard(stringResource(R.string.android_tab_games), gameCount.toString(), Modifier.weight(1f))
                 KpiCard(stringResource(R.string.android_tab_achievements), totalAchievements.toString(), Modifier.weight(1f))
             }
         }
@@ -2432,7 +2543,7 @@ private fun SettingsTab(
 
         // 4. Sicurezza & App approvate
         item { SectionHeader(stringResource(R.string.android_security_and_approved_apps)) }
-        items(pendingApps) { req ->
+        items(pendingApps, key = { it.packageName }) { req ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), shape = RoundedCornerShape(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.android_request_label, req.appLabel, req.packageName), fontWeight = FontWeight.Bold)
@@ -2490,6 +2601,128 @@ private fun SettingsTab(
                 }
             }
         }
+
+        // 5. About / Version & Update Check
+        item { SectionHeader(stringResource(R.string.android_about_section)) }
+        item {
+            val aboutCtx = LocalContext.current
+            val aboutScope = rememberCoroutineScope()
+            var checkingUpdate by remember { mutableStateOf(false) }
+            var updateStatus by remember { mutableStateOf("") }
+            var updateAvailableVersion by remember { mutableStateOf<String?>(null) }
+            var updateDownloadUrl by remember { mutableStateOf<String?>(null) }
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "CloudRedirect v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        stringResource(R.string.android_build_code, BuildConfig.VERSION_CODE.toString()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (updateAvailableVersion != null) {
+                        Text(
+                            stringResource(R.string.android_update_available, updateAvailableVersion!!),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF34D399)
+                        )
+                    } else if (updateStatus.isNotBlank()) {
+                        Text(
+                            updateStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            enabled = !checkingUpdate,
+                            onClick = {
+                                aboutScope.launch {
+                                    checkingUpdate = true
+                                    updateStatus = ""
+                                    updateAvailableVersion = null
+                                    updateDownloadUrl = null
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val httpClient = OkHttpClient.Builder()
+                                                .connectTimeout(15, TimeUnit.SECONDS)
+                                                .readTimeout(15, TimeUnit.SECONDS)
+                                                .build()
+                                            val req = Request.Builder()
+                                                .url("https://api.github.com/repos/Vigno04/CloudRedirect/releases/latest")
+                                                .header("User-Agent", "CloudRedirect-Android")
+                                                .header("Accept", "application/vnd.github+json")
+                                                .build()
+                                            httpClient.newCall(req).execute().use { resp ->
+                                                if (!resp.isSuccessful) {
+                                                    error("HTTP ${resp.code}")
+                                                }
+                                                val body = resp.body?.string().orEmpty()
+                                                val json = org.json.JSONObject(body)
+                                                val tag = json.optString("tag_name").trim()
+                                                val htmlUrl = json.optString("html_url").trim()
+                                                var apkUrl: String? = null
+                                                val assets = json.optJSONArray("assets")
+                                                if (assets != null) {
+                                                    for (i in 0 until assets.length()) {
+                                                        val asset = assets.optJSONObject(i) ?: continue
+                                                        val name = asset.optString("name")
+                                                        if (name.endsWith(".apk", ignoreCase = true)) {
+                                                            apkUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
+                                                            if (apkUrl != null) break
+                                                        }
+                                                    }
+                                                }
+                                                Triple(tag, apkUrl ?: htmlUrl, htmlUrl)
+                                            }
+                                        }
+                                    }
+                                    result.fold(
+                                        onSuccess = { (tag, dlUrl, _) ->
+                                            if (tag.isNotBlank() && compareSemVer(tag, BuildConfig.VERSION_NAME) > 0) {
+                                                updateAvailableVersion = tag.removePrefix("v").removePrefix("V")
+                                                updateDownloadUrl = dlUrl.ifBlank { "https://github.com/Vigno04/CloudRedirect/releases/latest" }
+                                            } else {
+                                                updateStatus = aboutCtx.getString(R.string.android_up_to_date)
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            updateStatus = aboutCtx.getString(R.string.android_update_check_failed, err.message ?: "unknown")
+                                        }
+                                    )
+                                    checkingUpdate = false
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (checkingUpdate) stringResource(R.string.android_checking_updates)
+                                else stringResource(R.string.android_check_for_updates)
+                            )
+                        }
+                        if (updateAvailableVersion != null && !updateDownloadUrl.isNullOrBlank()) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        aboutCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateDownloadUrl)))
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.android_download_update))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2511,6 +2744,9 @@ private fun ProviderSetupDialog(
     lockedToSingleProvider: Boolean = false,
     initialGDriveClientId: String,
     initialGDriveClientSecret: String,
+    initialR2: OAuthProviderService.R2Credentials = OAuthProviderService.R2Credentials(),
+    initialS3: OAuthProviderService.S3Credentials = OAuthProviderService.S3Credentials(),
+    initialWebDav: OAuthProviderService.WebDavCredentials = OAuthProviderService.WebDavCredentials(),
     onDismiss: () -> Unit,
     onSelectGDrive: (String, String) -> Unit,
     onSelectOAuth: (String) -> Unit,
@@ -2521,20 +2757,20 @@ private fun ProviderSetupDialog(
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var gdClientId by remember { mutableStateOf(initialGDriveClientId) }
     var gdClientSecret by remember { mutableStateOf(initialGDriveClientSecret) }
-    var r2Account by remember { mutableStateOf("") }
-    var r2Key by remember { mutableStateOf("") }
-    var r2Secret by remember { mutableStateOf("") }
-    var r2Bucket by remember { mutableStateOf("") }
-    var r2Endpoint by remember { mutableStateOf("") }
-    var s3Endpoint by remember { mutableStateOf("") }
-    var s3Region by remember { mutableStateOf("us-east-1") }
-    var s3Bucket by remember { mutableStateOf("") }
-    var s3Key by remember { mutableStateOf("") }
-    var s3Secret by remember { mutableStateOf("") }
-    var s3Prefix by remember { mutableStateOf("") }
-    var wdUrl by remember { mutableStateOf("") }
-    var wdUser by remember { mutableStateOf("") }
-    var wdPass by remember { mutableStateOf("") }
+    var r2Account by remember { mutableStateOf(initialR2.accountId) }
+    var r2Key by remember { mutableStateOf(initialR2.accessKeyId) }
+    var r2Secret by remember { mutableStateOf(initialR2.secretAccessKey) }
+    var r2Bucket by remember { mutableStateOf(initialR2.bucket) }
+    var r2Endpoint by remember { mutableStateOf(initialR2.customEndpoint) }
+    var s3Endpoint by remember { mutableStateOf(initialS3.endpoint) }
+    var s3Region by remember { mutableStateOf(initialS3.region.ifBlank { "us-east-1" }) }
+    var s3Bucket by remember { mutableStateOf(initialS3.bucket) }
+    var s3Key by remember { mutableStateOf(initialS3.accessKeyId) }
+    var s3Secret by remember { mutableStateOf(initialS3.secretAccessKey) }
+    var s3Prefix by remember { mutableStateOf(initialS3.keyPrefix) }
+    var wdUrl by remember { mutableStateOf(initialWebDav.url) }
+    var wdUser by remember { mutableStateOf(initialWebDav.username) }
+    var wdPass by remember { mutableStateOf(initialWebDav.password) }
 
     val dialogTitle = when (mode) {
         "gdrive" -> stringResource(R.string.android_settings_gdrive)
@@ -2596,8 +2832,10 @@ private fun ProviderSetupDialog(
                                 Spacer(Modifier.height(4.dp))
                                 OutlinedButton(
                                     onClick = {
-                                        val uri = Uri.parse("https://console.cloud.google.com/apis/credentials")
-                                        dialogCtx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                        runCatching {
+                                            val uri = Uri.parse("https://console.cloud.google.com/apis/credentials")
+                                            dialogCtx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                                        }
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -2608,7 +2846,13 @@ private fun ProviderSetupDialog(
                             }
                         }
                         OutlinedTextField(gdClientId, { gdClientId = it }, label = { Text(stringResource(R.string.android_custom_client_id_opt)) }, singleLine = true)
-                        OutlinedTextField(gdClientSecret, { gdClientSecret = it }, label = { Text(stringResource(R.string.android_custom_client_secret_opt)) }, singleLine = true)
+                        OutlinedTextField(
+                            gdClientSecret,
+                            { gdClientSecret = it },
+                            label = { Text(stringResource(R.string.android_custom_client_secret_opt)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
                     }
                     "onedrive" -> {
                         Text(
@@ -2620,7 +2864,13 @@ private fun ProviderSetupDialog(
                     "r2" -> {
                         OutlinedTextField(r2Account, { r2Account = it }, label = { Text(stringResource(R.string.android_r2_account_id)) }, singleLine = true)
                         OutlinedTextField(r2Key, { r2Key = it }, label = { Text(stringResource(R.string.android_access_key_id)) }, singleLine = true)
-                        OutlinedTextField(r2Secret, { r2Secret = it }, label = { Text(stringResource(R.string.android_secret_access_key)) }, singleLine = true)
+                        OutlinedTextField(
+                            r2Secret,
+                            { r2Secret = it },
+                            label = { Text(stringResource(R.string.android_secret_access_key)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
                         OutlinedTextField(r2Bucket, { r2Bucket = it }, label = { Text(stringResource(R.string.android_bucket)) }, singleLine = true)
                         OutlinedTextField(r2Endpoint, { r2Endpoint = it }, label = { Text(stringResource(R.string.android_custom_endpoint_opt)) }, singleLine = true)
                     }
@@ -2629,13 +2879,25 @@ private fun ProviderSetupDialog(
                         OutlinedTextField(s3Region, { s3Region = it }, label = { Text(stringResource(R.string.android_s3_region_hint)) }, singleLine = true)
                         OutlinedTextField(s3Bucket, { s3Bucket = it }, label = { Text(stringResource(R.string.android_bucket)) }, singleLine = true)
                         OutlinedTextField(s3Key, { s3Key = it }, label = { Text(stringResource(R.string.android_access_key_id)) }, singleLine = true)
-                        OutlinedTextField(s3Secret, { s3Secret = it }, label = { Text(stringResource(R.string.android_secret_access_key)) }, singleLine = true)
+                        OutlinedTextField(
+                            s3Secret,
+                            { s3Secret = it },
+                            label = { Text(stringResource(R.string.android_secret_access_key)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
                         OutlinedTextField(s3Prefix, { s3Prefix = it }, label = { Text(stringResource(R.string.android_key_prefix_opt)) }, singleLine = true)
                     }
                     "webdav" -> {
                         OutlinedTextField(wdUrl, { wdUrl = it }, label = { Text(stringResource(R.string.android_web_dav_url)) }, singleLine = true)
                         OutlinedTextField(wdUser, { wdUser = it }, label = { Text(stringResource(R.string.android_username)) }, singleLine = true)
-                        OutlinedTextField(wdPass, { wdPass = it }, label = { Text(stringResource(R.string.android_password)) }, singleLine = true)
+                        OutlinedTextField(
+                            wdPass,
+                            { wdPass = it },
+                            label = { Text(stringResource(R.string.android_password)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation()
+                        )
                     }
                 }
             }

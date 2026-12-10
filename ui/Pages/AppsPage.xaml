@@ -50,6 +50,7 @@
             <DockPanel x:Name="AppListPanel">
 
                 <StackPanel x:Name="ActionBar" DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <WrapPanel x:Name="SystemTabsPanel" Orientation="Horizontal" Margin="0,0,0,10" />
                     <ui:TextBox x:Name="AppSearchBox"
                                 PlaceholderText="{res:Loc Search_Placeholder}"
                                 Icon="{ui:SymbolIcon Search20}"

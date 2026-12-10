@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Dashboard"
+    title: root.tr("Dashboard_Title", "Dashboard")
     
     // Track auth state locally so bindings update
     property bool providerAuth: backend ? backend.providerAuthenticated : false
@@ -44,7 +44,7 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Dashboard"
+                text: root.tr("Dashboard_Title", "Dashboard")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
@@ -75,16 +75,16 @@ Page {
                     spacing: 4
 
                     Label {
-                        text: "Cloud Provider"
+                        text: root.tr("Dashboard_CloudProvider", "Cloud Provider")
                         font.bold: true
                     }
                     Label {
                         text: {
                             if (!backend || !backend.providerName || backend.providerName === "local")
-                                return "Not configured"
+                                return root.tr("Dashboard_NotConfigured", "Not configured")
                             if (providerAuth)
-                                return formatProviderName(backend.providerName) + " — Authenticated"
-                            return formatProviderName(backend.providerName) + " — Not authenticated"
+                                return root.trf("Dashboard_Authenticated", [formatProviderName(backend.providerName)], formatProviderName(backend.providerName) + " - Authenticated")
+                            return root.trf("Dashboard_AuthStatus", [formatProviderName(backend.providerName), root.tr("Android_StatusDisconnected", "Not connected")], formatProviderName(backend.providerName) + " - Not authenticated")
                         }
                         opacity: 0.7
                     }
@@ -101,7 +101,7 @@ Page {
                     spacing: 4
 
                     Label {
-                        text: "Apps Syncing"
+                        text: root.tr("Dashboard_AppsSyncing", "Apps Syncing")
                         font.bold: true
                     }
                     Label {
@@ -110,7 +110,7 @@ Page {
                             var remoteOnly = backend ? backend.remoteOnlyAppCount : 0
                             if (remoteOnly > 0)
                                 return local + " local, " + remoteOnly + " remote only"
-                            return local + " app(s) with cloud data"
+                            return root.trf("Dashboard_AppCountFormat", [local], local + " app(s) with cloud data")
                         }
                         opacity: 0.7
                     }
@@ -127,11 +127,13 @@ Page {
                     spacing: 4
 
                     Label {
-                        text: "CloudRedirect"
+                        text: root.tr("MainWindow_Title", "CloudRedirect")
                         font.bold: true
                     }
                     Label {
-                        text: (backend && backend.deployed) ? "Installed" : "Not installed"
+                        text: (backend && backend.deployed)
+                            ? root.tr("Dashboard_DllInstalled", "Installed")
+                            : root.tr("Dashboard_DllNotInstalled", "Not installed")
                         opacity: 0.7
                     }
                 }
@@ -174,7 +176,7 @@ Page {
                 spacing: 8
 
                 Button {
-                    text: "Open Log File"
+                    text: root.tr("Dashboard_OpenLogFile", "Open Log File")
                     onClicked: { if (backend) backend.openLogFile() }
                 }
 

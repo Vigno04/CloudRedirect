@@ -223,6 +223,7 @@ internal static class EmbeddedDll
             DllProtectionService.RemoveProtection(destPath);
             FileUtils.AtomicWriteAllBytes(destPath, payload);
             DllProtectionService.SyncProtection(destPath);
+            RecordDeployed(payload);
             try { if (File.Exists(SkipMarkerPath)) File.Delete(SkipMarkerPath); } catch { }
             return null;
         }
@@ -233,6 +234,91 @@ internal static class EmbeddedDll
         }
     }
 
+    // ── Tamper detection: "we installed X, but now the file on disk is Y" ─────
+
+    private static string DeployRecordPath =>
+        Path.Combine(SteamDetector.GetConfigDir(), "dll_deployed.json");
+    private static string TamperAckPath =>
+        Path.Combine(SteamDetector.GetConfigDir(), "dll_tamper_ack.json");
+
+    private static void RecordDeployed(byte[] payload)
+    {
+        try
+        {
+            Directory.CreateDirectory(SteamDetector.GetConfigDir());
+            var json = JsonSerializer.Serialize(new
+            {
+                sha256 = Convert.ToHexString(SHA256.HashData(payload)),
+                version = GetEmbeddedVersion()?.ToString() ?? ""
+            });
+            FileUtils.AtomicWriteAllText(DeployRecordPath, json);
+            if (File.Exists(TamperAckPath)) File.Delete(TamperAckPath);
+        }
+        catch { }
+    }
+
+    /// <summary>Adopts the current DLL as 'what we installed' if it matches the bundled one and nothing was recorded yet.</summary>
+    public static void EnsureDeployRecord(string deployedPath)
+    {
+        try
+        {
+            if (File.Exists(DeployRecordPath) || !File.Exists(deployedPath)) return;
+            if (!string.Equals(GetDeployedHash(deployedPath), GetEmbeddedHash(), StringComparison.OrdinalIgnoreCase)) return;
+            using var s = typeof(EmbeddedDll).Assembly.GetManifestResourceStream(ResourceName);
+            if (s == null) return;
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            RecordDeployed(ms.ToArray());
+        }
+        catch { }
+    }
+
+    public sealed record TamperInfo(string ExpectedVersion, string FoundVersion, string FoundHash);
+
+    /// <summary>
+    /// Returns details if the DLL on disk is neither what CloudRedirect last deployed
+    /// nor the bundled one (i.e. another program replaced it) and the user has not
+    /// acknowledged this exact file yet. Otherwise null.
+    /// </summary>
+    public static TamperInfo? GetTamperInfo(string deployedPath)
+    {
+        try
+        {
+            if (!File.Exists(deployedPath) || !File.Exists(DeployRecordPath)) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(DeployRecordPath));
+            var expectedHash = doc.RootElement.TryGetProperty("sha256", out var h) ? h.GetString() : null;
+            var expectedVer = doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
+            if (string.IsNullOrEmpty(expectedHash)) return null;
+
+            var actual = GetDeployedHash(deployedPath);
+            if (actual == null) return null;
+            if (string.Equals(actual, expectedHash, StringComparison.OrdinalIgnoreCase)) return null;
+            if (string.Equals(actual, GetEmbeddedHash(), StringComparison.OrdinalIgnoreCase)) return null;
+
+            if (File.Exists(TamperAckPath))
+            {
+                using var ack = JsonDocument.Parse(File.ReadAllText(TamperAckPath));
+                var acked = ack.RootElement.TryGetProperty("sha256", out var a) ? a.GetString() : null;
+                if (string.Equals(acked, actual, StringComparison.OrdinalIgnoreCase)) return null;
+            }
+
+            var found = GetDeployedVersion(deployedPath)?.ToString() ?? "unknown build (no version info)";
+            return new TamperInfo(string.IsNullOrEmpty(expectedVer) ? "?" : expectedVer!, found, actual);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Hides the tamper notice for this exact file until it changes again.</summary>
+    public static void AcknowledgeTamper(string foundHash)
+    {
+        try
+        {
+            Directory.CreateDirectory(SteamDetector.GetConfigDir());
+            FileUtils.AtomicWriteAllText(TamperAckPath,
+                JsonSerializer.Serialize(new { sha256 = foundHash }));
+        }
+        catch { }
+    }
     private static string ComputeSha256(Stream stream)
     {
         using var sha = SHA256.Create();

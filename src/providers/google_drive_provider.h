@@ -48,6 +48,14 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> m_missingFolders; // negative cache with TTL
     std::unordered_map<std::string, std::string> m_files;
     std::recursive_mutex m_folderMtx;
+    // Short-lived per-folder listing snapshots (guarded by m_folderMtx). A burst of
+    // per-file existence queries in one folder is answered from one list call.
+    struct FolderSnap {
+        std::chrono::steady_clock::time_point at;
+        std::unordered_map<std::string, std::vector<std::string>> byName;
+    };
+    std::unordered_map<std::string, FolderSnap> m_snaps;
+    std::unordered_map<std::string, std::pair<std::chrono::steady_clock::time_point, int>> m_lookupBursts;
     std::string m_idCachePath;
     std::atomic<bool> m_idCacheDirty{false};
     void LoadPersistentIdCache();

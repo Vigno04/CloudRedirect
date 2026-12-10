@@ -3,12 +3,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Apps"
+    title: root.tr("Apps_Title", "Games")
 
     property var appsList: []
     property var filteredLocalApps: []
     property var filteredRemoteApps: []
     property string searchText: ""
+    property string selectedSystem: "all"
+    property var availableSystems: ["all", "steam"]
     property string statusText: ""
 
     Component.onCompleted: {
@@ -17,7 +19,58 @@ Page {
     }
 
     function reloadApps() {
-        appsList = backend ? backend.getAppDetails() : []
+        var list = backend ? backend.getAppDetails() : []
+        var merged = []
+        var seen = {}
+        var sysSet = { "steam": true }
+
+        for (var i = 0; i < list.length; i++) {
+            var item = list[i]
+            item.system = item.system || "steam"
+            merged.push(item)
+            seen[item.system + ":" + String(item.appId)] = true
+            sysSet[item.system] = true
+        }
+
+        // Merge multi-system Cloud v4 games (e.g. nds, gba, switch, steam)
+        if (backend) {
+            var prov = backend.providerName || ""
+            if (prov && prov !== "local") {
+                try {
+                    var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
+                    if (lg && lg.games) {
+                        for (var j = 0; j < lg.games.length; j++) {
+                            var g = lg.games[j]
+                            var sys = (g.system || "steam").toLowerCase()
+                            var gid = String(g.game_id || "")
+                            if (!gid) continue
+                            sysSet[sys] = true
+                            var key = sys + ":" + gid
+                            if (!seen[key]) {
+                                seen[key] = true
+                                merged.push({
+                                    appId: gid,
+                                    name: g.title || (sys.toUpperCase() + " " + gid),
+                                    system: sys,
+                                    isLocal: false,
+                                    isRemote: true,
+                                    fileCount: 0,
+                                    totalSize: 0
+                                })
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
+        }
+
+        var systems = Object.keys(sysSet).sort(function(a, b) {
+            if (a === "steam") return -1
+            if (b === "steam") return 1
+            return a.localeCompare(b)
+        })
+        availableSystems = ["all"].concat(systems)
+        appsList = merged
         updateFilteredLists()
     }
 
@@ -30,9 +83,13 @@ Page {
 
         for (var i = 0; i < appsList.length; i++) {
             var app = appsList[i]
-            var matches = (needle === "") ||
+            var appSys = (app.system || "steam").toLowerCase()
+            var sysMatch = (selectedSystem === "all") || (appSys === selectedSystem)
+            var matches = sysMatch && (
+                          (needle === "") ||
                           String(app.appId).indexOf(needle) >= 0 ||
-                          app.name.toLowerCase().indexOf(needle) >= 0
+                          app.name.toLowerCase().indexOf(needle) >= 0 ||
+                          appSys.indexOf(needle) >= 0)
 
             if (app.isLocal) {
                 localCount++
@@ -76,7 +133,7 @@ Page {
         id: rollbackConfirmDialog
         property var targetApp: null
         property var targetSnap: null
-        title: "Rollback snapshot"
+        title: root.tr("V4_Rollback", "Restore Snapshot")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -108,12 +165,12 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Cancel"
+                    text: root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: rollbackConfirmDialog.close()
                 }
 
                 Button {
-                    text: "Rollback"
+                    text: root.tr("V4_Rollback", "Restore Snapshot")
                     highlighted: true
                     onClicked: {
                         if (backend && rollbackConfirmDialog.targetApp && rollbackConfirmDialog.targetSnap) {
@@ -157,7 +214,7 @@ Page {
         property string resolvedSystem: "steam"
         property string resolvedProfile: ""
         property string infoMsg: ""
-        title: targetApp ? targetApp.name : "Game Details"
+        title: targetApp ? targetApp.name : root.tr("GameDetails_Title", "Game Details")
         modal: true
         standardButtons: Dialog.Close
         anchors.centerIn: parent
@@ -185,7 +242,7 @@ Page {
         }
 
         function formatMinutes(m) {
-            if (!m || m <= 0) return "No playtime recorded"
+            if (!m || m <= 0) return root.tr("GameDetails_NoPlaytime", "No playtime recorded")
             if (m < 60) return m + "m"
             return Math.floor(m / 60) + "h " + (m % 60) + "m"
         }
@@ -198,7 +255,7 @@ Page {
             if (!backend || !targetApp) return
             var prov = backend.providerName || "gdrive"
             if (prov === "local" || prov === "folder") {
-                infoMsg = "Cloud v4 snapshots require a cloud provider (Google Drive, OneDrive, R2, or S3)."
+                infoMsg = root.tr("GameDetails_SnapshotsRequireCloud", "Cloud v4 snapshots require a cloud provider (Google Drive, OneDrive, R2, or S3).")
                 return
             }
 
@@ -222,14 +279,14 @@ Page {
             try {
                 var res = JSON.parse(backend.runV4Cli("v4-fetch-state", [prov, resolvedSystem, resolvedProfile, String(targetApp.appId)]))
                 if (res && res.error) {
-                    infoMsg = "Cloud v4 error: " + res.error
+                    infoMsg = root.trf("GameDetails_V4Error", [res.error], "Cloud v4 error: " + res.error)
                 } else if (res && res.state && res.state.recent_snapshots && res.state.recent_snapshots.length > 0) {
                     snapshots = res.state.recent_snapshots
                 } else {
-                    infoMsg = "No Cloud v4 snapshots found for this game yet.\nSnapshots appear automatically after syncing on Cloud v4."
+                    infoMsg = root.tr("GameDetails_NoSnapshots", "No Cloud v4 snapshots found for this game yet.\nSnapshots appear automatically after syncing on Cloud v4.")
                 }
             } catch (e) {
-                infoMsg = "Failed to load snapshots: " + e
+                infoMsg = root.trf("GameDetails_LoadSnapshotsFailed", [String(e)], "Failed to load snapshots: " + e)
             }
 
             // Load Playtime & Achievements from Cloud v4 stats
@@ -318,7 +375,7 @@ Page {
                 }
 
                 Button {
-                    text: "Refresh"
+                    text: root.tr("Apps_Refresh", "Refresh")
                     onClicked: gameSnapshotsDialog.reloadSnapshots()
                 }
             }
@@ -328,21 +385,21 @@ Page {
                 Layout.fillWidth: true
                 spacing: 8
                 Button {
-                    text: "Playtime"
+                    text: root.tr("GameDetails_TabPlaytime", "Playtime")
                     highlighted: gameSnapshotsDialog.activeTab === 0
                     onClicked: gameSnapshotsDialog.activeTab = 0
                 }
                 Button {
                     text: gameSnapshotsDialog.achievements.length > 0
-                        ? ("Achievements (" + gameSnapshotsDialog.achievements.length + ")")
-                        : "Achievements"
+                        ? (root.tr("GameDetails_TabAchievements", "Achievements") + " (" + gameSnapshotsDialog.achievements.length + ")")
+                        : root.tr("GameDetails_TabAchievements", "Achievements")
                     highlighted: gameSnapshotsDialog.activeTab === 1
                     onClicked: gameSnapshotsDialog.activeTab = 1
                 }
                 Button {
                     text: gameSnapshotsDialog.snapshots.length > 0
-                        ? ("Snapshots (" + gameSnapshotsDialog.snapshots.length + ")")
-                        : "Snapshots"
+                        ? root.trf("GameDetails_TabSnapshotsCount", [gameSnapshotsDialog.snapshots.length], "Snapshots (" + gameSnapshotsDialog.snapshots.length + ")")
+                        : root.tr("GameDetails_TabSnapshots", "Snapshots")
                     highlighted: gameSnapshotsDialog.activeTab === 2
                     onClicked: gameSnapshotsDialog.activeTab = 2
                 }
@@ -360,19 +417,19 @@ Page {
                     ColumnLayout {
                         anchors.fill: parent
                         spacing: 4
-                        Label { text: "Total Playtime"; opacity: 0.7; font.pixelSize: 12 }
+                        Label { text: root.tr("GameDetails_TotalPlaytime", "Total Playtime"); opacity: 0.7; font.pixelSize: 12 }
                         Label { text: gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.totalMins); font.bold: true; font.pixelSize: 18 }
                         Label {
                             visible: gameSnapshotsDialog.lastPlayedUnix > 0
-                            text: "Last played: " + gameSnapshotsDialog.formatTimestamp(gameSnapshotsDialog.lastPlayedUnix)
+                            text: root.tr("GameDetails_LastPlayed", "Last Played") + ": " + gameSnapshotsDialog.formatTimestamp(gameSnapshotsDialog.lastPlayedUnix)
                             opacity: 0.75
                             font.pixelSize: 12
                         }
                         Label {
                             visible: gameSnapshotsDialog.winMins > 0 || gameSnapshotsDialog.linMins > 0 || gameSnapshotsDialog.andMins > 0
-                            text: "Windows: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.winMins) +
-                                  "  •  Linux: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.linMins) +
-                                  "  •  Android: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.andMins)
+                            text: root.trf("GameDetails_PlatformWindows", [gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.winMins)], "Windows: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.winMins)) +
+                                  "  •  " + root.trf("GameDetails_PlatformLinux", [gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.linMins)], "Linux: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.linMins)) +
+                                  "  •  " + root.trf("GameDetails_PlatformAndroid", [gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.andMins)], "Android: " + gameSnapshotsDialog.formatMinutes(gameSnapshotsDialog.andMins))
                             opacity: 0.75
                             font.pixelSize: 12
                             wrapMode: Text.WordWrap
@@ -386,10 +443,10 @@ Page {
                     ColumnLayout {
                         anchors.fill: parent
                         spacing: 4
-                        Label { text: "Local Save Storage"; font.bold: true }
+                        Label { text: root.tr("GameDetails_LocalSaveStorage", "Local Save Storage"); font.bold: true }
                         Label {
                             text: gameSnapshotsDialog.targetApp
-                                ? (gameSnapshotsDialog.targetApp.fileCount + " file(s)  •  " + gameSnapshotsDialog.targetApp.sizeFormatted)
+                                ? (root.trf("Backup_FileCountFormat", [gameSnapshotsDialog.targetApp.fileCount], gameSnapshotsDialog.targetApp.fileCount + " file(s)") + "  •  " + gameSnapshotsDialog.targetApp.sizeFormatted)
                                 : ""
                             opacity: 0.75
                         }
@@ -408,7 +465,7 @@ Page {
 
                 Label {
                     visible: gameSnapshotsDialog.achievements.length === 0
-                    text: "No achievement data synced for this game yet."
+                    text: root.tr("GameDetails_NoAchievements", "No achievement data synced for this game yet.")
                     opacity: 0.7
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
@@ -438,7 +495,7 @@ Page {
                                 elide: Text.ElideRight
                             }
                             Label {
-                                text: modelData.ts > 0 ? gameSnapshotsDialog.formatTimestamp(modelData.ts) : (modelData.unlocked ? "Unlocked" : "Locked")
+                                text: modelData.ts > 0 ? gameSnapshotsDialog.formatTimestamp(modelData.ts) : (modelData.unlocked ? root.tr("GameDetails_Unlocked", "Unlocked") : root.tr("GameDetails_Locked", "Locked"))
                                 opacity: 0.7
                                 font.pixelSize: 12
                             }
@@ -479,12 +536,15 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: 2
                                 Label {
-                                    text: "CN #" + modelData.cn + (modelData.pinned ? " ★ Pinned" : "") +
-                                          "  •  " + (modelData.file_count || 0) + " file" + ((modelData.file_count || 0) === 1 ? "" : "s")
+                                    text: root.trf(
+                                              (modelData.file_count || 0) === 1 ? "GameDetails_SnapshotHeaderSingular" : "GameDetails_SnapshotHeaderPlural",
+                                              [modelData.cn, modelData.file_count || 0],
+                                              "CN #" + modelData.cn + "  •  " + (modelData.file_count || 0) + " file" + ((modelData.file_count || 0) === 1 ? "" : "s")
+                                          ) + (modelData.pinned ? (" ★ " + root.tr("GameDetails_Pinned", "Pinned")) : "")
                                     font.bold: true
                                 }
                                 Label {
-                                    text: (modelData.device_name || "Unknown") +
+                                    text: (modelData.device_name || root.tr("GameDetails_UnknownDevice", "Unknown device")) +
                                           (modelData.platform ? " (" + modelData.platform + ")" : "") +
                                           (modelData.ts ? "  •  " + gameSnapshotsDialog.formatTimestamp(modelData.ts) : "") +
                                           (modelData.note ? " — " + modelData.note : "")
@@ -495,7 +555,7 @@ Page {
                                 }
                             }
                             Button {
-                                text: modelData.pinned ? "Unpin" : "Pin"
+                                text: modelData.pinned ? root.tr("Android_Unpin", "Unpin") : root.tr("Android_Pin", "Pin")
                                 onClicked: {
                                     if (!backend || !gameSnapshotsDialog.targetApp) return
                                     backend.runV4Cli("v4-pin-snapshot", [
@@ -510,7 +570,7 @@ Page {
                                 }
                             }
                             Button {
-                                text: "Rollback"
+                                text: root.tr("V4_Rollback", "Restore Snapshot")
                                 onClicked: {
                                     rollbackConfirmDialog.targetApp = gameSnapshotsDialog.targetApp
                                     rollbackConfirmDialog.targetSnap = modelData
@@ -526,7 +586,7 @@ Page {
 
     Dialog {
         id: deleteDialog
-        title: "Delete App Data"
+        title: root.tr("Apps_DeleteAllSavesTitle", "Delete All Saves")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -629,12 +689,12 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Cancel"
+                    text: root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: deleteDialog.close()
                 }
 
                 Button {
-                    text: deleteDialog.canDelete ? "Delete All Saves" : "Delete (" + deleteDialog.countdown + ")"
+                    text: deleteDialog.canDelete ? root.tr("Apps_DeleteAllSavesTitle", "Delete All Saves") : "Delete (" + deleteDialog.countdown + ")"
                     enabled: deleteDialog.canDelete
                     onClicked: {
                         if (backend && deleteDialog.targetApp) {
@@ -706,14 +766,14 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Apps"
+                text: root.tr("Apps_Title", "Games")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
             }
 
             Label {
-                text: "Cloud saves managed by CloudRedirect. Search by name or App ID."
+                text: root.tr("Apps_Description", "Cloud save data for your injected apps.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
@@ -727,15 +787,31 @@ Page {
                 Layout.rightMargin: 20
                 spacing: 8
 
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: availableSystems
+                        delegate: Button {
+                            text: modelData === "all" ? root.tr("Games_AllSystems", "All") : modelData.toUpperCase()
+                            highlighted: selectedSystem === modelData
+                            onClicked: {
+                                selectedSystem = modelData
+                                updateFilteredLists()
+                            }
+                        }
+                    }
+                }
+
                 TextField {
                     id: searchField
-                    placeholderText: "Search by name or App ID..."
+                    placeholderText: root.tr("Search_Placeholder", "Search by name or App ID...")
                     Layout.fillWidth: true
                     onTextChanged: searchText = text
                 }
 
                 Button {
-                    text: "Scan Orphans"
+                    text: root.tr("Apps_ScanForOrphans", "Scan Cloud for Orphans")
                     onClicked: {
                         var results = backend ? backend.scanOrphans() : []
                         orphanDialog.results = results
@@ -744,7 +820,7 @@ Page {
                 }
 
                 Button {
-                    text: "Refresh"
+                    text: root.tr("Apps_Refresh", "Refresh")
                     onClicked: {
                         if (backend) {
                             backend.refreshStatus()
@@ -809,7 +885,7 @@ Page {
                                 Layout.fillWidth: true
                             }
                             Label {
-                                text: "ID: " + modelData.appId + "  •  " + modelData.fileCount + " file(s)  •  " + modelData.sizeFormatted + (modelData.saveRoot ? "  •  " + modelData.saveRoot : "")
+                                text: "ID: " + modelData.appId + "  •  " + root.trf("Backup_FileCountFormat", [modelData.fileCount], modelData.fileCount + " file(s)") + "  •  " + modelData.sizeFormatted + (modelData.saveRoot ? "  •  " + modelData.saveRoot : "")
                                 opacity: 0.7
                             }
                             MouseArea {

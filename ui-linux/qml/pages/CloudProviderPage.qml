@@ -4,16 +4,25 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 
 Page {
-    title: "Cloud Provider"
+    title: root.tr("CloudProvider_Title", "Cloud Provider")
 
     property var providers: [
-        { value: "local", name: "Local Storage", desc: "Saves stored in Steam directory only. No cloud sync." },
-        { value: "folder", name: "Custom Folder", desc: "Sync to a network share or other local path." },
-        { value: "gdrive", name: "Google Drive", desc: "Sync saves to your Google Drive account." },
-        { value: "onedrive", name: "OneDrive", desc: "Sync saves to your Microsoft OneDrive account." },
-        { value: "r2", name: "Cloudflare R2", desc: "Sync saves to a Cloudflare R2 bucket (S3-compatible)." },
-        { value: "s3", name: "S3 Compatible", desc: "Sync saves to any S3-compatible service (AWS S3, MinIO, Backblaze B2, Wasabi, self-hosted)." }
+        { value: "local", name: root.tr("CloudProvider_LocalOnly", "Local only (no cloud sync)"), desc: root.tr("CloudProvider_LocalStorageHint", "Saves are stored locally in your Steam folder. No cloud sync.") },
+        { value: "folder", name: root.tr("CloudProvider_FolderMappedDrive", "Folder / Mapped Drive"), desc: root.tr("CloudProvider_SyncFolderHint", "Choose any folder - including a mapped network drive, USB drive, or NAS share.") },
+        { value: "gdrive", name: root.tr("CloudProvider_GoogleDrive", "Google Drive"), desc: "Sync saves to your Google Drive account." },
+        { value: "onedrive", name: root.tr("CloudProvider_OneDrive", "OneDrive"), desc: "Sync saves to your Microsoft OneDrive account." },
+        { value: "r2", name: root.tr("CloudProvider_R2", "Cloudflare R2"), desc: "Sync saves to a Cloudflare R2 bucket (S3-compatible)." },
+        { value: "s3", name: root.tr("CloudProvider_S3", "S3 Compatible"), desc: "Sync saves to any S3-compatible service (AWS S3, MinIO, Backblaze B2, Wasabi, self-hosted)." }
     ]
+
+    Connections {
+        target: i18n
+        function onLanguageChanged() {
+            if (comboReady) {
+                providerCombo.currentIndex = currentProviderIndex()
+            }
+        }
+    }
 
     property bool comboReady: false
 
@@ -89,7 +98,7 @@ Page {
 
     FolderDialog {
         id: folderDialog
-        title: "Select Sync Folder"
+        title: root.tr("CloudProvider_SelectSyncFolder", "Select sync folder")
         onAccepted: {
             // Convert file:// URL to path
             var path = selectedFolder.toString()
@@ -107,13 +116,13 @@ Page {
             authUrlBox.visible = false
         }
         function onAuthSucceeded(provider) {
-            statusText.text = "Authentication successful!"
+            statusText.text = root.tr("OAuth_Authenticated", "Authenticated.")
             authUrlBox.visible = false
             backend.refreshStatus()
             refreshAuthState()
         }
         function onAuthFailed(provider, error) {
-            statusText.text = "Error: " + error
+            statusText.text = root.trf("Android_ErrorPrefix", [error], "Error: " + error)
             authUrlBox.visible = false
         }
         function onBrowserFailed(url) {
@@ -138,13 +147,13 @@ Page {
         function onProviderTestFinished(provider, ok, error) {
             saving = false
             if (ok) {
-                statusText.text = "Connected. Credentials saved."
+                statusText.text = root.tr("CloudProvider_R2CredSaved", "Credentials saved successfully")
                 backend.saveConfig()
                 refreshAuthState()
                 if (provider === "s3") loadS3Form()
                 else if (provider === "r2") loadR2Form()
             } else {
-                statusText.text = "Error: " + error
+                statusText.text = root.trf("Android_ErrorPrefix", [error], "Error: " + error)
             }
         }
         function onGdriveOAuthVerified(ok, changed, networkError, message) {
@@ -172,14 +181,14 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Cloud Provider"
+                text: root.tr("CloudProvider_Title", "Cloud Provider")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
             }
 
             Label {
-                text: "Choose where CloudRedirect syncs your save files."
+                text: root.tr("CloudProvider_Description", "Configure your Steam Cloud provider. Google Drive, OneDrive, Cloudflare R2, generic S3 providers, or a Local Folder.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 Layout.leftMargin: 20
@@ -197,7 +206,7 @@ Page {
                     spacing: 8
 
                     Label {
-                        text: "Provider"
+                        text: root.tr("CloudProvider_Provider", "Provider")
                         font.bold: true
                     }
 
@@ -209,9 +218,9 @@ Page {
                             comboReady = true
                             currentIndex = currentProviderIndex()
                         }
-                        onCurrentIndexChanged: {
-                            if (comboReady && currentIndex >= 0 && backend) {
-                                backend.providerName = providers[currentIndex].value
+                        onActivated: function(index) {
+                            if (comboReady && index >= 0 && index < providers.length && backend) {
+                                backend.providerName = providers[index].value
                             }
                         }
                     }
@@ -236,7 +245,7 @@ Page {
                     spacing: 8
 
                     Label {
-                        text: "Status"
+                        text: root.tr("CloudProvider_AuthenticationStatus", "Authentication Status")
                         font.bold: true
                     }
                     Label {
@@ -244,14 +253,14 @@ Page {
                             var provider = currentProvider()
                             if (provider.value === "folder") {
                                 if (backend && backend.syncFolderPath)
-                                    return "Syncing to " + backend.syncFolderPath
-                                return "No folder configured"
+                                    return root.trf("CloudProvider_FolderAccessible", [backend.syncFolderPath], "Folder accessible: " + backend.syncFolderPath)
+                                return root.tr("CloudProvider_NoSyncFolder", "No sync folder specified")
                             }
-                            if (provider.value === "gdrive" && gdriveAuth) return "Authenticated"
-                            if (provider.value === "onedrive" && onedriveAuth) return "Authenticated"
-                            if (provider.value === "r2") return r2Auth ? "Credentials saved" : "No credentials saved"
-                            if (provider.value === "s3") return s3Auth ? "Credentials saved" : "No credentials saved"
-                            return "Not authenticated"
+                            if (provider.value === "gdrive" && gdriveAuth) return root.tr("CloudProvider_Authenticated", "Authenticated")
+                            if (provider.value === "onedrive" && onedriveAuth) return root.tr("CloudProvider_Authenticated", "Authenticated")
+                            if (provider.value === "r2") return r2Auth ? root.tr("CloudProvider_R2CredFound", "Credentials configured") : root.tr("CloudProvider_R2CredMissing", "Credentials not configured")
+                            if (provider.value === "s3") return s3Auth ? root.tr("CloudProvider_S3CredFound", "Credentials configured") : root.tr("CloudProvider_S3CredMissing", "Credentials not configured")
+                            return root.tr("CloudProvider_NoTokensLoaded", "No tokens loaded")
                         }
                         opacity: 0.7
                         wrapMode: Text.WordWrap
@@ -271,7 +280,7 @@ Page {
                     spacing: 8
 
                     Label {
-                        text: "Sync Folder"
+                        text: root.tr("CloudProvider_SyncFolderPath", "Sync Folder Path")
                         font.bold: true
                     }
 
@@ -288,13 +297,13 @@ Page {
                         }
 
                         Button {
-                            text: "Browse..."
+                            text: root.tr("CloudProvider_Browse", "Browse")
                             onClicked: folderDialog.open()
                         }
                     }
 
                     Label {
-                        text: "Choose a folder on a network share, external drive, or cloud-synced directory (e.g., Dropbox, Syncthing)."
+                        text: root.tr("CloudProvider_SyncFolderHint", "Choose any folder - including a mapped network drive, USB drive, or NAS share.")
                         opacity: 0.6
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -318,12 +327,11 @@ Page {
                     spacing: 12
 
                     Label {
-                        text: "Cloudflare R2 Credentials"
+                        text: root.tr("CloudProvider_R2CredTitle", "R2 Credentials")
                         font.bold: true
                     }
                     Label {
-                        text: "Create an R2 bucket on your Cloudflare Dashboard. Generate tokens, enter them here. "
-                            + "Credentials entered here are stored in r2_credentials.json"
+                        text: root.tr("CloudProvider_R2CredDescription", "Enter your Cloudflare R2 API credentials. You can generate these in the Cloudflare dashboard under R2 > Manage R2 API Tokens.")
                         opacity: 0.6
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -332,7 +340,7 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Account ID"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2AccountId", "Account ID"); opacity: 0.8 }
                         TextField {
                             id: r2AccountIdField
                             Layout.fillWidth: true
@@ -343,18 +351,18 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Access Key ID"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2AccessKeyId", "Access Key ID"); opacity: 0.8 }
                         TextField {
                             id: r2AccessKeyField
                             Layout.fillWidth: true
-                            placeholderText: "R2 access key id"
+                            placeholderText: root.tr("CloudProvider_S3AccessKeyPlaceholder", "access key id")
                         }
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Secret Access Key"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2SecretKey", "Secret Access Key"); opacity: 0.8 }
                         TextField {
                             id: r2SecretField
                             Layout.fillWidth: true
@@ -368,18 +376,18 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Bucket"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2Bucket", "Bucket"); opacity: 0.8 }
                         TextField {
                             id: r2BucketField
                             Layout.fillWidth: true
-                            placeholderText: "bucket name"
+                            placeholderText: root.tr("CloudProvider_S3BucketPlaceholder", "bucket name")
                         }
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Key Prefix (optional)"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2KeyPrefix", "Key Prefix (optional)"); opacity: 0.8 }
                         TextField {
                             id: r2KeyPrefixField
                             Layout.fillWidth: true
@@ -390,11 +398,11 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Endpoint (optional)"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_R2Endpoint", "Endpoint (optional)"); opacity: 0.8 }
                         TextField {
                             id: r2EndpointField
                             Layout.fillWidth: true
-                            placeholderText: "leave blank for <account>.r2.cloudflarestorage.com"
+                            placeholderText: root.tr("CloudProvider_R2EndpointPlaceholder", "leave blank for <account>.r2.cloudflarestorage.com")
                         }
                     }
 
@@ -416,11 +424,11 @@ Page {
                     spacing: 12
 
                     Label {
-                        text: "S3 Compatible Credentials"
+                        text: root.tr("CloudProvider_S3CredTitle", "S3 Compatible Credentials")
                         font.bold: true
                     }
                     Label {
-                        text: "Add your S3 compatible provider"
+                        text: root.tr("CloudProvider_S3CredDescription", "Add your S3 compatible provider")
                         opacity: 0.6
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -429,7 +437,7 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Endpoint"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3Endpoint", "Endpoint"); opacity: 0.8 }
                         TextField {
                             id: s3EndpointField
                             Layout.fillWidth: true
@@ -440,18 +448,18 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Access Key ID"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3AccessKeyId", "Access Key ID"); opacity: 0.8 }
                         TextField {
                             id: s3AccessKeyField
                             Layout.fillWidth: true
-                            placeholderText: "access key id"
+                            placeholderText: root.tr("CloudProvider_S3AccessKeyPlaceholder", "access key id")
                         }
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Secret Access Key"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3SecretKey", "Secret Access Key"); opacity: 0.8 }
                         TextField {
                             id: s3SecretField
                             Layout.fillWidth: true
@@ -465,18 +473,18 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Bucket"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3Bucket", "Bucket"); opacity: 0.8 }
                         TextField {
                             id: s3BucketField
                             Layout.fillWidth: true
-                            placeholderText: "bucket name"
+                            placeholderText: root.tr("CloudProvider_S3BucketPlaceholder", "bucket name")
                         }
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Region"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3Region", "Region"); opacity: 0.8 }
                         TextField {
                             id: s3RegionField
                             Layout.fillWidth: true
@@ -487,7 +495,7 @@ Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "Key Prefix (optional)"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3KeyPrefix", "Key Prefix (optional)"); opacity: 0.8 }
                         TextField {
                             id: s3KeyPrefixField
                             Layout.fillWidth: true
@@ -497,28 +505,28 @@ Page {
 
                     // ── Advanced: transport + signing options for self-hosted servers ──
                     Label {
-                        text: "Advanced"
+                        text: root.tr("CloudProvider_R2Advanced", "Advanced")
                         font.bold: true
                         Layout.topMargin: 4
                     }
 
                     CheckBox {
                         id: s3SignPayloadCheck
-                        text: "Sign request payloads (SHA-256 body hash)"
+                        text: root.tr("CloudProvider_S3SignPayload", "Sign request payloads (SHA-256 body hash)")
                     }
                     CheckBox {
                         id: s3InsecureHttpCheck
-                        text: "Allow plain HTTP endpoints (insecure)"
+                        text: root.tr("CloudProvider_S3AllowInsecureHttp", "Allow plain HTTP endpoints (insecure)")
                     }
                     CheckBox {
                         id: s3InsecureTlsCheck
-                        text: "Skip TLS certificate verification (insecure)"
+                        text: root.tr("CloudProvider_S3AllowInsecureTls", "Skip TLS certificate verification (insecure)")
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 4
-                        Label { text: "CA Certificate Path (optional)"; opacity: 0.8 }
+                        Label { text: root.tr("CloudProvider_S3CaCertPath", "CA Certificate Path (optional)"); opacity: 0.8 }
                         TextField {
                             id: s3CaCertField
                             Layout.fillWidth: true
@@ -548,7 +556,7 @@ Page {
                             spacing: 8
                             Label {
                                 property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
-                                text: hasCustom ? "Personal OAuth Key" : "Default Shared Key (clasp)"
+                                text: hasCustom ? root.tr("CloudProvider_GDriveCustomTitle", "Personal OAuth Key") : root.tr("CloudProvider_DefaultSharedKey", "Default Shared Key (clasp)")
                                 font.bold: true
                             }
                             Label {
@@ -581,7 +589,7 @@ Page {
 
                     Button {
                         property bool hasCustom: !!(backend && backend.gdriveClientId && backend.gdriveClientSecret)
-                        text: hasCustom ? "Change Key..." : "Configure Personal Key..."
+                        text: root.tr("CloudProvider_Configure", "Configure...")
                         onClicked: {
                             gdriveClientIdField.text = backend ? backend.gdriveClientId : ""
                             gdriveClientSecretField.text = backend ? backend.gdriveClientSecret : ""
@@ -598,7 +606,7 @@ Page {
             Button {
                 visible: currentProvider().value === "gdrive"
                 Layout.leftMargin: 20
-                text: gdriveAuth ? "Re-authenticate" : "Sign in with Google"
+                text: gdriveAuth ? root.tr("CloudProvider_SignIn", "Sign In") : root.tr("Android_SignInGoogle", "Sign in with Google")
                 highlighted: !gdriveAuth
                 onClicked: {
                     if (backend && oauth) {
@@ -611,7 +619,7 @@ Page {
             Button {
                 visible: currentProvider().value === "onedrive"
                 Layout.leftMargin: 20
-                text: onedriveAuth ? "Re-authenticate" : "Sign in with Microsoft"
+                text: onedriveAuth ? root.tr("CloudProvider_SignIn", "Sign In") : root.tr("Android_SignInOneDrive", "Sign in with OneDrive")
                 highlighted: !onedriveAuth
                 onClicked: {
                     if (backend && oauth) {
@@ -674,7 +682,7 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: saving ? "Testing connection..." : "Save"
+                    text: saving ? "Testing connection..." : root.tr("Android_Save", "Save")
                     highlighted: true
                     enabled: !saving
                     onClicked: {
@@ -694,8 +702,7 @@ Page {
                                 s3InsecureTlsCheck.checked,
                                 s3CaCertField.text)
                             if (!okS3) {
-                                statusText.text = "Error: Access Key ID, Secret Access Key, "
-                                    + "Bucket, Endpoint and Region are required."
+                                statusText.text = root.tr("CloudProvider_S3FieldsRequired", "Access Key ID, Secret Access Key, Bucket, Endpoint and Region are required")
                                 return
                             }
                             // Verify the endpoint actually works before committing.
@@ -714,8 +721,7 @@ Page {
                                 r2KeyPrefixField.text,
                                 r2EndpointField.text)
                             if (!okR2) {
-                                statusText.text = "Error: Account ID, Access Key ID, "
-                                    + "Bucket and Secret Access Key are required."
+                                statusText.text = root.tr("CloudProvider_R2FieldsRequired", "All fields are required")
                                 return
                             }
                             statusText.text = "Testing connection..."
@@ -726,7 +732,7 @@ Page {
 
                         // Non-credential providers just persist config.
                         backend.saveConfig()
-                        statusText.text = "Saved."
+                        statusText.text = root.tr("CloudProvider_R2CredSaved", "Credentials saved successfully")
                     }
                 }
             }
@@ -735,7 +741,7 @@ Page {
 
     Dialog {
         id: gdriveOAuthDialog
-        title: "Google Drive — Personal OAuth Key"
+        title: root.tr("CloudProvider_GDriveCustomTitle", "Google Drive — Personal OAuth Key (Recommended)")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -746,7 +752,7 @@ Page {
             spacing: 10
 
             Label {
-                text: "Warning: using the default shared key (clasp) is not advised, especially for v3 → v4 migrations or heavy transfers, as it hits Google HTTP 403 rate limits."
+                text: root.tr("CloudProvider_GDriveCustomWarning", "Warning: using the default shared key (clasp) is not advised, especially for v3 → v4 migrations or heavy transfers, as it is subject to Google HTTP 403 rate limits.")
                 color: "#f59e0b"
                 wrapMode: Text.WordWrap
                 font.pixelSize: 12
@@ -754,12 +760,7 @@ Page {
             }
 
             Label {
-                text: "How to create a free personal Client ID (removes 403 limits):\n" +
-                      "1. Open Google Cloud Console → Create project (e.g. CloudRedirect)\n" +
-                      "2. APIs & Services → Library → enable Google Drive API\n" +
-                      "3. OAuth consent screen → External → add your email under Test users\n" +
-                      "4. Credentials → Create credentials → OAuth client ID → Desktop app\n" +
-                      "5. Paste Client ID and Client Secret below"
+                text: root.tr("CloudProvider_GDriveCustomTutorial", "How to create a free personal Client ID (removes 403 limits):\n1. Open Google Cloud Console → Create project (e.g. CloudRedirect)\n2. APIs & Services → Library → enable Google Drive API\n3. OAuth consent screen → External → add your email under Test users\n4. Credentials → Create credentials → OAuth client ID → Desktop app\n5. Paste Client ID and Client Secret below and click Sign In")
                 wrapMode: Text.WordWrap
                 opacity: 0.8
                 font.pixelSize: 11
@@ -767,7 +768,7 @@ Page {
             }
 
             Button {
-                text: "Open Google Cloud Console"
+                text: root.tr("CloudProvider_GDriveOpenConsole", "Open Google Cloud Console")
                 onClicked: Qt.openUrlExternally("https://console.cloud.google.com/apis/credentials")
             }
 
@@ -789,7 +790,7 @@ Page {
             }
 
             Label {
-                text: "Changing your OAuth key requires signing in to Google Drive again."
+                text: root.tr("GDriveOAuth_ReauthNotice", "Changing your OAuth key requires signing in to Google Drive again so your token matches the new key.")
                 font.pixelSize: 11
                 opacity: 0.7
                 wrapMode: Text.WordWrap
@@ -812,7 +813,7 @@ Page {
                 Button {
                     visible: !!(backend && backend.gdriveClientId)
                     enabled: !gdriveVerifying
-                    text: "Use Default Key"
+                    text: root.tr("GDriveOAuth_UseDefaultKey", "Use Default Key")
                     onClicked: {
                         if (backend) backend.verifyAndSaveGDriveOAuth("", "", true)
                     }
@@ -830,12 +831,12 @@ Page {
                 }
 
                 Button {
-                    text: "Cancel"
+                    text: root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: gdriveOAuthDialog.close()
                 }
 
                 Button {
-                    text: gdriveVerifying ? "Verifying..." : "Verify & Save"
+                    text: gdriveVerifying ? "Verifying..." : root.tr("GDriveOAuth_VerifyAndSave", "Verify & Save")
                     highlighted: true
                     enabled: !gdriveVerifying
                     onClicked: {
@@ -853,7 +854,7 @@ Page {
 
     Dialog {
         id: reloginPromptDialog
-        title: "Sign in required"
+        title: root.tr("CloudProvider_SignIn", "Sign In")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -864,7 +865,7 @@ Page {
             spacing: 10
 
             Label {
-                text: "Your Google Drive OAuth credentials have changed. You must sign in again so your token uses the new key."
+                text: root.tr("GDriveOAuth_ReauthNotice", "Changing your OAuth key requires signing in to Google Drive again so your token matches the new key.")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
@@ -875,15 +876,15 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Later"
+                    text: root.tr("ReleaseNotes_Later", "Later")
                     onClicked: {
-                        statusText.text = "OAuth key changed — click Re-authenticate to sign in with the new key."
+                        statusText.text = root.tr("CloudProvider_GDriveOAuthSaved", "Google Drive OAuth keys saved. Click Sign In to authenticate with your Client ID.")
                         reloginPromptDialog.close()
                     }
                 }
 
                 Button {
-                    text: "Sign In Now"
+                    text: root.tr("CloudProvider_SignIn", "Sign In")
                     highlighted: true
                     onClicked: {
                         reloginPromptDialog.close()

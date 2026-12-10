@@ -11,10 +11,11 @@ namespace CloudRedirect.Pages;
 public partial class DashboardPage : Page
 {
     private string? _steamPath;
+    private string? _tamperHash;
 
     public void HideDllUpdateBanner()
     {
-        Dispatcher.Invoke(() => UpdateBanner.Visibility = Visibility.Collapsed);
+        Dispatcher.Invoke(() => { UpdateBanner.Visibility = Visibility.Collapsed; TamperBanner.Visibility = Visibility.Collapsed; });
     }
 
     public DashboardPage()
@@ -36,6 +37,7 @@ public partial class DashboardPage : Page
             bool dllExists = false;
             bool? dllCurrent = null;
             bool dllSkipped = false;
+            Services.EmbeddedDll.TamperInfo tamper = null;
             Services.CloudConfig config = null;
             int appCount = 0;
             Services.TokenStatus tokenStatus = null;
@@ -46,6 +48,8 @@ public partial class DashboardPage : Page
                 dllExists = File.Exists(dllPath);
                 if (dllExists)
                 {
+                    Services.EmbeddedDll.EnsureDeployRecord(dllPath);
+                    tamper = Services.EmbeddedDll.GetTamperInfo(dllPath);
                     dllCurrent = Services.EmbeddedDll.IsDeployedCurrent(dllPath);
                     if (dllCurrent == false)
                         dllSkipped = Services.EmbeddedDll.IsUpdateSkipped(dllPath);
@@ -65,7 +69,7 @@ public partial class DashboardPage : Page
                     tokenStatus = Services.OAuthService.CheckTokenStatus(config.TokenPath);
             }
 
-            return (steamPath, dllExists, dllCurrent, dllSkipped, config, appCount, tokenStatus);
+            return (steamPath, dllExists, dllCurrent, dllSkipped, config, appCount, tokenStatus, tamper);
         });
 
         _steamPath = data.steamPath;
@@ -84,7 +88,7 @@ public partial class DashboardPage : Page
             {
                 DllStatus.Text = S.Get("Dashboard_DllInstalledUpdateAvailable");
                 DllIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ArrowSync24;
-                if (!data.dllSkipped)
+                if (!data.dllSkipped && data.tamper == null)
                 {
                     // Wait briefly for MainWindow's app-level update check so we never
                     // flash the DLL banner when a full app update banner is about to appear.
@@ -104,6 +108,13 @@ public partial class DashboardPage : Page
             {
                 DllStatus.Text = S.Get("Dashboard_DllInstalled");
                 DllIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.PlugConnected24;
+            }
+
+            if (data.tamper != null)
+            {
+                _tamperHash = data.tamper.FoundHash;
+                TamperText.Text = S.Format("Dashboard_TamperText", data.tamper.ExpectedVersion, data.tamper.FoundVersion);
+                TamperBanner.Visibility = Visibility.Visible;
             }
 
             if (data.config != null)
@@ -299,9 +310,17 @@ public partial class DashboardPage : Page
         }
     }
 
+    private void TamperOk_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tamperHash != null)
+            Task.Run(() => Services.EmbeddedDll.AcknowledgeTamper(_tamperHash));
+        TamperBanner.Visibility = Visibility.Collapsed;
+    }
+
     private void SkipDllUpdate_Click(object sender, RoutedEventArgs e)
     {
         UpdateBanner.Visibility = Visibility.Collapsed;
+        TamperBanner.Visibility = Visibility.Collapsed;
         if (_steamPath != null)
         {
             var dllPath = Path.Combine(_steamPath, "cloud_redirect.dll");
@@ -314,6 +333,7 @@ public partial class DashboardPage : Page
         if (_steamPath == null) return;
 
         UpdateBanner.Visibility = Visibility.Collapsed;
+        TamperBanner.Visibility = Visibility.Collapsed;
 
         try
         {

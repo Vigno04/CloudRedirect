@@ -103,10 +103,46 @@
                 </StackPanel>
             </ui:Card>
 
-            <!-- Playtime & Cross-Platform Stats Summary -->
+            <!-- KPI Summary Row -->
+            <UniformGrid Columns="4" Margin="0,0,0,14">
+                <ui:Card Margin="0,0,8,0" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc V4_KpiGames}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="KpiGamesText" Text="0" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </ui:Card>
+                <ui:Card Margin="0,0,8,0" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc V4_KpiSystems}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="KpiSystemsText" Text="0" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </ui:Card>
+                <ui:Card Margin="0,0,8,0" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc V4_KpiPlaytime}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="KpiPlaytimeText" Text="0h" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </ui:Card>
+                <ui:Card Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="{res:Loc V4_KpiAchievements}" FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="KpiAchievementsText" Text="0" FontSize="20" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </ui:Card>
+            </UniformGrid>
+
+            <!-- Playtime & Cross-Platform Stats Summary + Platform Bar -->
             <ui:Card x:Name="StatsSummaryCard" Margin="0,0,0,14" Padding="16">
                 <StackPanel>
-                    <TextBlock Text="{res:Loc V4_CrossPlatformPlaytime}"
+                    <TextBlock Text="{res:Loc V4_PlaytimeBreakdownTitle}"
                                FontSize="15"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
@@ -114,7 +150,33 @@
                     <TextBlock x:Name="StatsSummaryText"
                                Text="{res:Loc V4_StatsLoading}"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               TextWrapping="Wrap" />
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,10" />
+                    <Border CornerRadius="4" Height="10" Background="#22FFFFFF" ClipToBounds="True">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="PcBarCol" Width="1*" />
+                                <ColumnDefinition x:Name="AndroidBarCol" Width="0*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Background="#FF3898FF" />
+                            <Border Grid.Column="1" Background="#FF39D353" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- GitHub-style 12-week Activity Heatmap -->
+            <ui:Card Margin="0,0,0,14" Padding="16">
+                <StackPanel>
+                    <TextBlock Text="{res:Loc V4_ActivityHeatmapTitle}"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Margin="0,0,0,10" />
+                    <UniformGrid x:Name="ActivityHeatmapGrid"
+                                 Rows="7"
+                                 Columns="12"
+                                 HorizontalAlignment="Left" />
                 </StackPanel>
             </ui:Card>
 

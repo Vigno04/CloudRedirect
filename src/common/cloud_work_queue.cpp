@@ -31,6 +31,8 @@ static std::atomic<int>                  g_activeWorkers{0};
 static std::unordered_map<std::string, int> g_activePaths;
 static std::unordered_map<std::string, int> g_activeBestEffortPaths;
 static std::unordered_map<std::string, int> g_activeDeletes;
+// Prefixes (acct/app/) of apps whose foreground drain is waiting; their items run first.
+static std::unordered_map<std::string, int> g_priorityPrefixes;
 static std::unordered_map<std::string, std::pair<uint64_t, std::chrono::steady_clock::time_point>> g_recentUploadFingerprints;
 static std::unordered_set<std::string>   g_failedPaths;
 static std::unordered_map<std::string, WorkItem> g_failedWorkItems;
@@ -143,15 +145,25 @@ void ShowErrorDialog(const std::string& message) {
 
 static void OnCloudFailure(const char* operation, const std::string& path) {
     int fails = ++g_consecutiveFails;
-    if (fails == FAIL_THRESHOLD) {
-        std::string provName = g_provider ? g_provider->Name() : "Cloud";
-        ShowErrorDialog(
-            provName + " sync error: " + std::string(operation) +
-            " has failed " + std::to_string(fails) + " times.\n\n"
-            "Your saves may not be syncing to the cloud.\n"
-            "Check your internet connection and cloud_redirect.log for details.\n\n"
-            "Last failed path: " + path);
-    }
+    if (fails < FAIL_THRESHOLD) return;
+    // Show at most one dialog per 10 minutes, and never on a worker thread:
+    // the default reporter is a modal MessageBox that would pin the worker
+    // (and its active path) until dismissed, stalling DrainQueueForApp.
+    static std::atomic<int64_t> s_lastDialogTick{0};
+    int64_t nowMs = (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t last = s_lastDialogTick.load();
+    if (last != 0 && nowMs - last < 10 * 60 * 1000) return;
+    if (!s_lastDialogTick.compare_exchange_strong(last, nowMs ? nowMs : 1)) return;
+    std::string provName = g_provider ? g_provider->Name() : "Cloud";
+    std::string msg =
+        provName + " sync error: " + std::string(operation) +
+        " has failed " + std::to_string(fails) + " times.\n\n"
+        "Your saves may not be syncing to the cloud.\n"
+        "Check your internet connection and cloud_redirect.log for details.\n\n"
+        "Last failed path: " + path;
+    LOG("[CloudStorage] %s", msg.c_str());
+    std::thread([msg]() { ShowErrorDialog(msg); }).detach();
 }
 
 static void OnCloudSuccess() {
@@ -291,8 +303,23 @@ static void WorkerLoop(int threadId) {
             }
             if (!g_workerRunning && g_workQueue.empty()) break;
 
-            auto workIt = std::find_if(g_workQueue.begin(), g_workQueue.end(),
-                [&](const WorkItem& queued) { return eligibleNow(queued); });
+            // Priority: (1) items of an app a foreground drain is waiting on,
+            // (2) commit work, (3) best-effort gap repair.
+            auto isPriority = [&](const WorkItem& q) {
+                for (const auto& [pfx, cnt] : g_priorityPrefixes)
+                    if (cnt > 0 && q.cloudPath.rfind(pfx, 0) == 0) return true;
+                return false;
+            };
+            auto workIt = g_workQueue.end();
+            if (!g_priorityPrefixes.empty())
+                workIt = std::find_if(g_workQueue.begin(), g_workQueue.end(),
+                    [&](const WorkItem& q) { return !q.bestEffort && eligibleNow(q) && isPriority(q); });
+            if (workIt == g_workQueue.end())
+                workIt = std::find_if(g_workQueue.begin(), g_workQueue.end(),
+                    [&](const WorkItem& q) { return !q.bestEffort && eligibleNow(q); });
+            if (workIt == g_workQueue.end())
+                workIt = std::find_if(g_workQueue.begin(), g_workQueue.end(),
+                    [&](const WorkItem& queued) { return eligibleNow(queued); });
             if (workIt == g_workQueue.end()) continue;
 
             item = std::move(*workIt);
@@ -315,28 +342,6 @@ static void WorkerLoop(int threadId) {
             --g_activeWorkers;
             g_drainCV.notify_all();
             continue;
-        }
-
-        if (consecutiveFailures > 0) {
-            int delayMs = g_retryBackoffUnitMs.load() * (1 << (consecutiveFailures < 5 ? consecutiveFailures : 5));
-            if (delayMs > 30000) delayMs = 30000;
-            LOG("[CloudStorage] Worker %d backing off %d ms after %d consecutive failure(s)",
-                threadId, delayMs, consecutiveFailures);
-            auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(delayMs);
-            while (std::chrono::steady_clock::now() < deadline) {
-                if (g_shuttingDown.load(std::memory_order_seq_cst)) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            }
-            if (g_shuttingDown.load(std::memory_order_seq_cst)) {
-                std::lock_guard<std::mutex> lk(g_queueMutex);
-                auto it = g_activePaths.find(item.cloudPath);
-                if (it != g_activePaths.end() && --it->second <= 0) g_activePaths.erase(it);
-                if (item.bestEffort) ClearActiveBestEffortLocked(item.cloudPath);
-                if (item.type == WorkItem::Delete) ClearActiveDeleteLocked(item.cloudPath);
-                --g_activeWorkers;
-                g_drainCV.notify_all();
-                break;
-            }
         }
 
         std::string activePath = item.cloudPath;
@@ -605,6 +610,16 @@ bool DrainQueueForApp(uint32_t accountId, uint32_t appId) {
     auto deadline = start + std::chrono::milliseconds(timeoutMs);
 
     std::unique_lock<std::mutex> lock(g_queueMutex);
+    // Foreground drain: let this app's items jump ahead of other apps' backlog.
+    // The guard runs while `lock` is still held (declared after it).
+    struct PriorityGuard {
+        const std::string& p;
+        explicit PriorityGuard(const std::string& pfx) : p(pfx) { ++g_priorityPrefixes[p]; }
+        ~PriorityGuard() {
+            auto it = g_priorityPrefixes.find(p);
+            if (it != g_priorityPrefixes.end() && --it->second <= 0) g_priorityPrefixes.erase(it);
+        }
+    } priorityGuard(prefix);
     RequeueFailedWorkForPrefixLocked(prefix);
     g_queueCV.notify_all();
 
@@ -670,6 +685,7 @@ void Init(ICloudProvider* provider, Reporter reporter) {
         g_activePaths.clear();
         g_activeDeletes.clear();
         g_activeBestEffortPaths.clear();
+        g_priorityPrefixes.clear();
         g_failedPaths.clear();
         g_failedWorkItems.clear();
         g_recentUploadFingerprints.clear();
@@ -678,7 +694,7 @@ void Init(ICloudProvider* provider, Reporter reporter) {
     if (g_provider) {
         g_workerRunning = true;
         int workerCount = g_workerThreadCount.load();
-        if (workerCount < 1) workerCount = 1;
+        // Google Drive rate-limits per user (~10 req/s); 8 parallel workers just\r\n        // trigger 403s. Use fewer unless the count was set explicitly.\r\n        if (g_workerThreadCount.load() == WORKER_THREAD_COUNT && std::string(g_provider->Name()) == "Google Drive")\r\n            workerCount = 3;\r\n        if (workerCount < 1) workerCount = 1;
         for (int i = 0; i < workerCount; ++i) {
             g_workerThreads.emplace_back(WorkerLoop, i);
         }
@@ -752,6 +768,7 @@ void Shutdown() {
         g_activePaths.clear();
         g_activeDeletes.clear();
         g_activeBestEffortPaths.clear();
+        g_priorityPrefixes.clear();
         g_recentUploadFingerprints.clear();
         g_failedPaths.clear();
         g_failedWorkItems.clear();

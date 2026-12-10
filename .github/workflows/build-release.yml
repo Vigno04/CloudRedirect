@@ -20,6 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate Tag Matches Version.props
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          REL_VER=$(sed -n 's/.*<ReleaseVersion>\([^<]*\)<\/ReleaseVersion>.*/\1/p' Version.props | tr -d '[:space:]')
+          REL_PRE=$(sed -n 's/.*<ReleasePrerelease>\([^<]*\)<\/ReleasePrerelease>.*/\1/p' Version.props | tr -d '[:space:]')
+          EXPECTED="${REL_VER}${REL_PRE}"
+          echo "Tag version: $TAG | Version.props: $EXPECTED"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "::error::Git tag 'v$TAG' does not match Version.props ('$EXPECTED'). Update Version.props before tagging."
+            exit 1
+          fi
+
       - name: Configure & Build Android (arm64-v8a & armeabi-v7a)
         run: |
           NDK_TOOLCHAIN="${ANDROID_NDK_LATEST_HOME}/build/cmake/android.toolchain.cmake"
@@ -48,14 +61,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a
           cp build-android-arm64-v8a/libcloud_redirect_android.so android/app/src/main/jniLibs/arm64-v8a/
+          cp build-android-armeabi-v7a/libcloud_redirect_android.so android/app/src/main/jniLibs/armeabi-v7a/
           cd android
           chmod +x gradlew
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
             export KEYSTORE_PATH="$(pwd)/release.keystore"
             ./gradlew assembleRelease --no-daemon --max-workers=2
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is required for tagged releases to prevent publishing an unsigned/debug APK."
+            exit 1
           else
             ./gradlew assembleDebug --no-daemon --max-workers=2
           fi
@@ -156,8 +173,8 @@ jobs:
           Copy-Item build/Release/cloud_redirect.dll dist/release/
           Copy-Item build/Release/cloud_redirect_cli.exe dist/release/
           Get-ChildItem dist/release/* -Include *.exe,*.dll | ForEach-Object {
-            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-            "$hash  $($_.Name)" | Out-File "$($_.FullName).sha256" -Encoding ascii -NoNewline
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            [System.IO.File]::WriteAllText("$($_.FullName).sha256", "$hash  $($_.Name)`n", [System.Text.Encoding]::ASCII)
           }
 
       - name: Download Android Artifact
@@ -172,42 +189,42 @@ jobs:
           name: linux-release
           path: dist/release
 
-      - name: Determine Tag
+      - name: Determine Tag & Release Metadata
         id: tag_name
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_NAME -match '^v[0-9]') {
-            echo "tag=$env:GITHUB_REF_NAME" >> $env:GITHUB_OUTPUT
+            $tag = $env:GITHUB_REF_NAME
           } else {
-            $ver = '${{ github.event.inputs.version }}'
-            if (-not $ver) { $ver = 'v4.0.0' }
-            echo "tag=$ver" >> $env:GITHUB_OUTPUT
+            $tag = '${{ github.event.inputs.version }}'
+            if (-not $tag) { $tag = 'v4.0.0' }
           }
+          $isPrerelease = if ($tag -match '-(alpha|beta|rc|test|pre)') { 'true' } else { 'false' }
+          $notesFile = "docs/releases/$tag.md"
+          $hasNotes = if (Test-Path $notesFile) { 'true' } else { 'false' }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          echo "notes_file=$notesFile" >> $env:GITHUB_OUTPUT
+          echo "has_notes=$hasNotes" >> $env:GITHUB_OUTPUT
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release (with release notes file)
+        if: steps.tag_name.outputs.has_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_name.outputs.tag }}
-          name: CloudRedirect ${{ steps.tag_name.outputs.tag }} — DLL Overwrite Protection, App+DLL Update & i18n Fixes
-          body: |
-            <!-- type: patch -->
-            Optional DLL update during app updates, NTFS overwrite protection for `cloud_redirect.dll`, and full i18n fixes across Android, Windows, and Linux.
+          name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
+          prerelease: ${{ steps.tag_name.outputs.prerelease == 'true' }}
+          body_path: ${{ steps.tag_name.outputs.notes_file }}
+          files: |
+            dist/release/*
 
-            ### Highlights
-            - **App + DLL Update Option:** Updating `CloudRedirect.exe` now offers an option to also update `cloud_redirect.dll` after restart (clearly noting that it restarts Steam), both from the update banner and the What's New dialog.
-            - **DLL Overwrite Protection:** New **Protect DLL from external overwrites** setting (enabled by default) locks `cloud_redirect.dll` against external overwrites/renames (such as LuaTools) while allowing Steam to load it and CloudRedirect to update or uninstall it cleanly.
-            - **Linux i18n Runtime:** Embedded `ui-linux/i18n/*.json` as Qt resources and wired up the `I18n` QObject so Linux QML loads translations at runtime.
-
-            ### Bug Fixes
-            - **Android Localization:** Replaced leftover hardcoded Italian strings (`Stato:`, `Connesso`, `Pull/Push completato`) and tab labels with `R.string.*` resources.
-            - **Windows Localization:** Extracted remaining hardcoded XAML placeholders and dialog strings into the unified 5-language i18n catalog (`en`, `es`, `it`, `pt-BR`, `zh-CN`).
-
-            ### Included Files
-            - `CloudRedirect.exe`: Standalone Windows WPF GUI (embeds `cloud_redirect.dll` & `cloud_redirect_cli.exe`).
-            - `cloud_redirect.dll`: Direct Steam hook DLL for Windows.
-            - `cloud_redirect_cli.exe`: Windows CLI (includes `v4-*` and `v4-bridge-*` commands).
-            - `cloud_redirect_linux.tar.gz`: Linux `cloud_redirect.so` and `cloud_redirect_cli`.
-            - `CloudRedirect-Android.apk`: Standalone Android companion app (`arm64-v8a`).
-            - `cloud_redirect_android.zip`: Android JNI libraries (`arm64-v8a`, `armeabi-v7a`) and `CloudRedirectNative.kt` binding.
+      - name: Create GitHub Release (auto-generated notes)
+        if: steps.tag_name.outputs.has_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag_name.outputs.tag }}
+          name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
+          prerelease: ${{ steps.tag_name.outputs.prerelease == 'true' }}
+          generate_release_notes: true
           files: |
             dist/release/*

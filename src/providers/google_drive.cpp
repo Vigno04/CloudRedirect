@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cctype>
 #include "google_drive_provider.h"
 #include "file_util.h"
 #include "http_util.h"
@@ -149,7 +151,14 @@ std::string GoogleDriveProvider::BuildRefreshBody(const std::string& refreshToke
 }
 
 bool GoogleDriveProvider::IsRateLimited(int status, const std::string& body) const {
-    return status == 429 || (status == 403 && body.find("rateLimitExceeded") != std::string::npos);
+    if (status == 429 || status == 500 || status == 502 || status == 503 || status == 504) return true;
+    if (status != 403) return false;
+    // userRateLimitExceeded / rateLimitExceeded / sharingRateLimitExceeded / quotaExceeded
+    std::string lower;
+    lower.reserve(body.size());
+    for (char c : body) lower.push_back((char)tolower((unsigned char)c));
+    return lower.find("ratelimitexceeded") != std::string::npos ||
+           lower.find("quotaexceeded") != std::string::npos;
 }
 
 std::string GoogleDriveProvider::EscapeQuery(const std::string& s) const {
@@ -189,6 +198,11 @@ void GoogleDriveProvider::CacheFolderChild(const std::string& parentId,
 void GoogleDriveProvider::CacheFileChild(const std::string& parentId,
                                           const std::string& name,
                                           const std::string& id) {
+    if (!id.empty()) {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        auto sit = m_snaps.find(parentId);
+        if (sit != m_snaps.end()) sit->second.byName[name] = {id};
+    }
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty() || id.empty()) return;
     {
@@ -217,6 +231,11 @@ void GoogleDriveProvider::InvalidateFolderChild(const std::string& parentId,
 
 void GoogleDriveProvider::InvalidateFileChild(const std::string& parentId,
                                                const std::string& name) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        auto sit = m_snaps.find(parentId);
+        if (sit != m_snaps.end()) sit->second.byName.erase(name);
+    }
     auto key = BuildChildCacheKey(parentId, name);
     if (key.empty()) return;
     {
@@ -713,6 +732,11 @@ GoogleDriveProvider::ListFolder(const std::string& folderId, bool* ok) {
     {
         std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
         InvalidateFilesInFolder(folderId);
+        FolderSnap snap;
+        snap.at = std::chrono::steady_clock::now();
+        for (const auto& item : result)
+            if (!item.isFolder) snap.byName[item.name].push_back(item.id);
+        m_snaps[folderId] = std::move(snap);
         for (const auto& item : result) {
             if (item.isFolder) continue;
             if (fileCounts[item.name] != 1) continue;
@@ -887,6 +911,48 @@ GoogleDriveProvider::SearchByName(const std::string& filename, bool* outSupporte
 
 GoogleDriveProvider::LookupStatus GoogleDriveProvider::FindFileInFolderStatus(
     const std::string& name, const std::string& folderId, std::string* outId) {
+    using namespace std::chrono;
+    // 1) Answer from a fresh folder snapshot (one list call serves a whole burst).
+    auto consultSnap = [&](LookupStatus& st) -> bool {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        auto sit = m_snaps.find(folderId);
+        if (sit == m_snaps.end() || steady_clock::now() - sit->second.at > seconds(10)) return false;
+        auto nit = sit->second.byName.find(name);
+        if (nit == sit->second.byName.end() || nit->second.empty()) { st = LookupStatus::Missing; return true; }
+        if (nit->second.size() == 1) {
+            if (outId) *outId = nit->second[0];
+            st = LookupStatus::Exists;
+            return true;
+        }
+        return false;  // duplicates: fall through to the dedup path below
+    };
+    LookupStatus snapSt{};
+    if (consultSnap(snapSt)) return snapSt;
+    // 2) Burst detection: >=5 lookups in one folder within 5s => list it once.
+    bool doList = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        auto& b = m_lookupBursts[folderId];
+        auto now = steady_clock::now();
+        if (b.second < 0) { /* known huge folder: never snapshot */ }
+        else {
+            if (now - b.first > seconds(5)) b = {now, 0};
+            if (++b.second >= 5) { doList = true; b.second = 0; }
+        }
+    }
+    if (doList) {
+        bool listOk = false;
+        auto listed = ListFolder(folderId, &listOk);
+        if (listOk) {
+            if (listed.size() > 2000) {
+                std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+                m_lookupBursts[folderId].second = -1000000;
+                m_snaps.erase(folderId);
+            } else if (consultSnap(snapSt)) {
+                return snapSt;
+            }
+        }
+    }
     std::string q = "name='" + EscapeQuery(name) + "'"
                     " and '" + EscapeQuery(folderId) + "' in parents"
                     " and mimeType!='application/vnd.google-apps.folder'"
@@ -1047,8 +1113,10 @@ GoogleDriveProvider::UploadStatus GoogleDriveProvider::UploadOrUpdate(
         bool rateLimited = IsRateLimited(r.status, r.body);
         bool timedOut = (r.status == 0);
         if (!rateLimited && !timedOut) break;
-        if (rateLimited)
+        if (rateLimited) {
             g_rateLimitHits.fetch_add(1, std::memory_order_relaxed);
+            NoteRateLimit(r, attempt);
+        }
         LOG("[GDrive] Upload %s (attempt %d, HTTP %d)",
             rateLimited ? "rate limited" : "timeout", attempt + 1, r.status);
     }
@@ -1127,27 +1195,66 @@ GoogleDriveProvider::UploadStatus GoogleDriveProvider::ResumableUpload(
         return UploadStatus::Error;
     }
 
-    // Step 2: Upload data in a single PUT to the session URI.
-    // Google streams data as it arrives, so the response comes quickly after
-    // the final byte is received (no multipart parsing delay).
-    std::string dataBody((const char*)data, len);
-    std::vector<std::string> dataHdrs = {
-        "Content-Length: " + std::to_string(len),
-        "Content-Type: application/octet-stream"
-    };
-
+    // Step 2: Upload in chunks with Content-Range so a dropped connection or
+    // transient 5xx/429 only re-sends the unconfirmed part, not the whole file.
+    // After a failure we ask the session how much it already has (bytes */len).
+    constexpr size_t kChunk = 8u * 1024 * 1024;          // multiple of 256 KiB
+    size_t offset = 0;
+    int failures = 0;
     HttpResp dataResp;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        if (attempt > 0) {
-            std::this_thread::sleep_for(std::chrono::seconds(attempt * 2));
-        }
+    auto parseCommitted = [](const HttpResp& r, size_t& committed) {
+        auto it = r.headers.find("range");                // "bytes=0-12345"
+        if (it == r.headers.end()) { committed = 0; return; }
+        size_t dash = it->second.find('-');
+        committed = (dash == std::string::npos) ? 0
+            : (size_t)strtoull(it->second.c_str() + dash + 1, nullptr, 10) + 1;
+    };
+    for (;;) {
+        size_t end = (std::min)(offset + kChunk, len);
+        size_t n = end - offset;
+        std::vector<std::string> dataHdrs = {
+            "Content-Length: " + std::to_string(n),
+            "Content-Type: application/octet-stream"
+        };
+        if (len > 0)
+            dataHdrs.push_back("Content-Range: bytes " + std::to_string(offset) + "-" +
+                               std::to_string(end - 1) + "/" + std::to_string(len));
         ThrottleApiCall();
-        dataResp = RequestUrl("PUT", sessionUrl, dataBody, dataHdrs);
+        dataResp = RequestUrl("PUT", sessionUrl,
+                              std::string((const char*)data + offset, n), dataHdrs);
         if (dataResp.status == 200 || dataResp.status == 201) break;
-        if (!IsRateLimited(dataResp.status, dataResp.body) &&
-            dataResp.status != 0 && dataResp.status != 503) break;
-        LOG("[GDrive] Resumable upload '%s' retry %d (HTTP %d)",
-            name.c_str(), attempt + 1, dataResp.status);
+        if (dataResp.status == 308) {                      // chunk accepted, more to go
+            size_t committed = 0;
+            parseCommitted(dataResp, committed);
+            offset = committed > offset ? (std::min)(committed, len) : offset;
+            failures = 0;
+            if (offset >= len) {                           // server wants a finalize probe
+                dataHdrs = {"Content-Length: 0",
+                            "Content-Range: bytes */" + std::to_string(len)};
+                dataResp = RequestUrl("PUT", sessionUrl, "", dataHdrs);
+                if (dataResp.status == 200 || dataResp.status == 201) break;
+                LOG("[GDrive] Resumable '%s': finalize probe HTTP %d", name.c_str(), dataResp.status);
+                return UploadStatus::Error;
+            }
+            continue;
+        }
+        const bool rl = IsRateLimited(dataResp.status, dataResp.body);
+        const bool retryable = rl || dataResp.status == 0 || dataResp.status >= 500;
+        if (!retryable || ++failures > 6) break;
+        LOG("[GDrive] Resumable upload '%s' retry %d at offset %zu (HTTP %d)",
+            name.c_str(), failures, offset, dataResp.status);
+        if (rl) NoteRateLimit(dataResp, failures);
+        else std::this_thread::sleep_for(std::chrono::seconds((std::min)(failures * 2, 10)));
+        // Ask the session how much it has so we resume at the right byte.
+        ThrottleApiCall();
+        auto probe = RequestUrl("PUT", sessionUrl, "",
+            {"Content-Length: 0", "Content-Range: bytes */" + std::to_string(len)});
+        if (probe.status == 200 || probe.status == 201) { dataResp = probe; break; }
+        if (probe.status == 308) {
+            size_t committed = 0;
+            parseCommitted(probe, committed);
+            offset = (std::min)(committed, len);
+        }
     }
 
     if (dataResp.status == 404 && !existingId.empty()) {
@@ -1158,7 +1265,6 @@ GoogleDriveProvider::UploadStatus GoogleDriveProvider::ResumableUpload(
         LOG("[GDrive] Resumable upload '%s' failed: HTTP %d", name.c_str(), dataResp.status);
         return UploadStatus::Error;
     }
-
     auto uploadedId = Json::Parse(dataResp.body)["id"].str();
     if (!uploadedId.empty()) {
         CacheFileChild(folderId, name, uploadedId);
@@ -1236,6 +1342,15 @@ void GoogleDriveProvider::MergeDuplicateFolder(const std::string& keepId,
 
 bool GoogleDriveProvider::DeleteById(const std::string& fileId) {
     auto r = ApiRequest("DELETE", "/drive/v3/files/" + fileId, "", "");
+    if (r.status >= 200 && r.status < 300) {
+        std::lock_guard<std::recursive_mutex> lock(m_folderMtx);
+        for (auto& kv : m_snaps)
+            for (auto it = kv.second.byName.begin(); it != kv.second.byName.end(); ) {
+                auto& v = it->second;
+                v.erase(std::remove(v.begin(), v.end(), fileId), v.end());
+                it = v.empty() ? kv.second.byName.erase(it) : std::next(it);
+            }
+    }
     if (r.status < 200 || r.status >= 300) {
         LOG("[GDrive] DeleteById %s: HTTP %d body=%s",
             fileId.c_str(), r.status, r.body.substr(0, 200).c_str());

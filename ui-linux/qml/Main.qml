@@ -9,8 +9,18 @@ ApplicationWindow {
     height: 620
     minimumWidth: 600
     minimumHeight: 500
-    title: "CloudRedirect"
+    title: root.tr("MainWindow_Title", "CloudRedirect")
     visible: true
+
+    function tr(key, fallback) {
+        void i18n.revision
+        return i18n.t(key, fallback !== undefined ? fallback : "")
+    }
+
+    function trf(key, args, fallback) {
+        void i18n.revision
+        return i18n.tf(key, args, fallback !== undefined ? fallback : "")
+    }
 
     property bool missingHookPrompted: false
 
@@ -70,12 +80,12 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: i18n.t("ReleaseNotes_Later", "Later")
+                    text: root.tr("ReleaseNotes_Later", "Later")
                     onClicked: installHookDialog.close()
                 }
 
                 Button {
-                    text: i18n.t("Settings_InstallDll", "Install Now")
+                    text: root.tr("Settings_InstallDll", "Install Now")
                     highlighted: true
                     onClicked: {
                         installHookDialog.close()
@@ -101,7 +111,9 @@ ApplicationWindow {
     Dialog {
         id: updateAvailableDialog
         property var info: backend ? backend.pendingUpdateInfo : ({})
-        title: info && info.version ? ("Update Available — v" + info.version) : "Update Available"
+        title: info && info.version
+            ? root.trf("Settings_UpdateAvailableFormat", ["v" + info.version], "Update Available: v" + info.version)
+            : root.tr("Dashboard_UpdateAvailable", "Update Available")
         modal: true
         standardButtons: Dialog.NoButton
         anchors.centerIn: parent
@@ -271,7 +283,7 @@ ApplicationWindow {
 
                 Button {
                     visible: !!(updateAvailableDialog.info && updateAvailableDialog.info.htmlUrl)
-                    text: i18n.t("ReleaseNotes_ViewOnGitHub", "View on GitHub")
+                    text: root.tr("ReleaseNotes_ViewOnGitHub", "View on GitHub")
                     flat: true
                     onClicked: {
                         if (backend && updateAvailableDialog.info.htmlUrl)
@@ -282,12 +294,12 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: i18n.t("ReleaseNotes_Later", "Later")
+                    text: root.tr("ReleaseNotes_Later", "Later")
                     onClicked: updateAvailableDialog.close()
                 }
 
                 Button {
-                    text: i18n.t("AppUpdate_UpdateNow", "Update Now")
+                    text: root.tr("AppUpdate_UpdateNow", "Update Now")
                     highlighted: true
                     onClicked: {
                         if (backend) backend.applyFlatpakUpdate()
@@ -346,7 +358,7 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Not Now"
+                    text: root.tr("Android_NotNow", "Not Now")
                     onClicked: {
                         if (backend) backend.dismissAutoUpdatePrompt()
                         autoUpdateDialog.close()
@@ -374,14 +386,13 @@ ApplicationWindow {
             Layout.fillWidth: true
 
             // Size each tab to its label so wider labels aren't truncated.
-            TabButton { text: i18n.t("Nav_Dashboard", "Dashboard");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_Apps", "Apps");                     width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_Backups", "Backups");               width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_CloudProvider", "Cloud Provider");  width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_Settings", "Settings");             width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_Stats", "Stats Sync");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_Migration", "Migration");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
-            TabButton { text: i18n.t("Nav_CloudV4", "Cloud v4");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_Dashboard", "Dashboard");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_Apps", "Games");                    width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_Backups", "Backups");               width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_CloudProvider", "Cloud Provider");  width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_Settings", "Settings");             width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_Migration", "Migration");           width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
+            TabButton { text: root.tr("Nav_CloudV4", "Cloud v4");              width: Math.max(implicitWidth, contentItem.implicitWidth + 24) }
         }
 
         StackLayout {
@@ -394,7 +405,6 @@ ApplicationWindow {
             BackupsPage {}
             CloudProviderPage {}
             SetupPage {}
-            StatsPage {}
             MigrationPage {}
             V4CloudPage {
                 onOpenAppsRequested: tabBar.currentIndex = 1

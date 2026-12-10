@@ -250,7 +250,7 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                 if (client.shouldDeferForWifi(inZip.length())) {
                     res.putBoolean("ok", false)
                     res.putBoolean("deferred_wifi", true)
-                    res.putString("error", "Sincronizzazione rimandata: file grandi solo su Wi-Fi")
+                    res.putString("error", ctx.getString(com.cloudredirect.app.R.string.android_bridge_deferred_wifi))
                     return res
                 }
 

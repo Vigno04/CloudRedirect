@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using CloudRedirect.Resources;
 using CloudRedirect.Services;
 using Wpf.Ui.Controls;
 using TextBlock = System.Windows.Controls.TextBlock;
@@ -29,7 +30,7 @@ public partial class ReleaseNotesWindow : FluentWindow
         if (!allowUpdate)
         {
             UpdateNowButton.Visibility = Visibility.Collapsed;
-            LaterButton.Content = "Close";
+            LaterButton.Content = S.Get("Common_Close");
         }
         else if (canUpdateDll)
         {
@@ -45,7 +46,7 @@ public partial class ReleaseNotesWindow : FluentWindow
 
     private void PopulateHeader()
     {
-        WindowTitleBar.Title = $"Update available — v{_notes.VersionTag}";
+        WindowTitleBar.Title = S.Format("AppUpdate_BannerTitle", _notes.VersionTag);
         Title = WindowTitleBar.Title;
 
         ApplyUpdateKindBadge(UpdateKindBadge, UpdateKindText, _notes.UpdateKind, _notes.UpdateKindLabel);
@@ -76,7 +77,7 @@ public partial class ReleaseNotesWindow : FluentWindow
         {
             var empty = new TextBlock
             {
-                Text = "No release notes were provided for this version.",
+                Text = S.Get("ReleaseNotes_NoNotes"),
                 FontSize = 13.5,
                 TextWrapping = TextWrapping.Wrap
             };

@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Controls;
+using CloudRedirect.Resources;
 using TextBlock = System.Windows.Controls.TextBlock;
 
 namespace CloudRedirect;
@@ -163,12 +164,12 @@ public partial class MainWindow : FluentWindow
             UpdateKindBadge.Visibility = Visibility.Visible;
 
             UpdateBannerTitle.Text = !string.IsNullOrWhiteSpace(notes.Title)
-                ? $"Update available \u2014 v{notes.VersionTag} \u00B7 {notes.Title}"
-                : $"Update available \u2014 v{notes.VersionTag}";
+                ? S.Format("AppUpdate_BannerTitleWithName", notes.VersionTag, notes.Title)
+                : S.Format("AppUpdate_BannerTitle", notes.VersionTag);
 
             UpdateBannerStatus.Text = !string.IsNullOrWhiteSpace(notes.SummaryLine)
                 ? notes.SummaryLine
-                : "A new version of CloudRedirect is ready to install.";
+                : S.Get("AppUpdate_BannerReady");
 
             if (notes.HasNotes || !string.IsNullOrEmpty(result.HtmlUrl))
                 UpdateReleaseNotesButton.Visibility = Visibility.Visible;
@@ -224,7 +225,7 @@ public partial class MainWindow : FluentWindow
         UpdateNowButton.Visibility = Visibility.Collapsed;
         UpdateSkipButton.Visibility = Visibility.Collapsed;
         UpdateReleaseNotesButton.Visibility = Visibility.Collapsed;
-        UpdateBannerStatus.Text = $"Downloading v{versionStr}...";
+        UpdateBannerStatus.Text = S.Format("AppUpdate_DownloadingVersion", versionStr);
         UpdateProgressBar.Visibility = Visibility.Visible;
         UpdateProgressBar.IsIndeterminate = true;
 
@@ -243,11 +244,12 @@ public partial class MainWindow : FluentWindow
                     UpdateProgressBar.IsIndeterminate = true;
                 }
             }),
-            updateDllAfterRelaunch: alsoUpdateDll);
+            updateDllAfterRelaunch: alsoUpdateDll,
+            expectedSha256: _pendingUpdate.ExpectedSha256);
 
         if (error != null)
         {
-            UpdateBannerTitle.Text = "Update failed";
+            UpdateBannerTitle.Text = S.Get("Dashboard_UpdateFailed");
             UpdateBannerStatus.Text = error;
             UpdateProgressBar.Visibility = Visibility.Collapsed;
             UpdateBanner.Background = new System.Windows.Media.SolidColorBrush(
@@ -337,31 +339,31 @@ public partial class MainWindow : FluentWindow
         }
 
         bool installNow = await Services.Dialog.ChoiceAsync(
-            "CloudRedirect DLL Not Installed",
-            $"cloud_redirect.dll was not found in your Steam directory ({steamPath}).\n\nWould you like to install it now?",
-            "Install DLL",
-            "Later");
+            S.Get("MainWindow_MissingDllTitle"),
+            S.Format("MainWindow_MissingDllPrompt", steamPath),
+            S.Get("Settings_InstallDll"),
+            S.Get("ReleaseNotes_Later"));
 
         if (!installNow) return;
 
         var res = await Services.DllInstallerService.InstallOrReinstallAsync(steamPath);
         if (!res.Success)
         {
-            await Services.Dialog.ShowErrorAsync("Install Failed", res.Message);
+            await Services.Dialog.ShowErrorAsync(S.Get("MainWindow_InstallFailedTitle"), res.Message);
             return;
         }
 
         if (res.SteamWasRunning)
         {
             bool restart = await Services.Dialog.ConfirmAsync(
-                CloudRedirect.Resources.S.Get("Dashboard_DllUpdatedTitle"),
-                CloudRedirect.Resources.S.Get("Dashboard_DllUpdatedRestartPrompt"));
+                S.Get("Dashboard_DllUpdatedTitle"),
+                S.Get("Dashboard_DllUpdatedRestartPrompt"));
             if (restart)
                 Services.DllInstallerService.LaunchSteam(steamPath);
         }
         else
         {
-            await Services.Dialog.ShowInfoAsync("CloudRedirect DLL", res.Message);
+            await Services.Dialog.ShowInfoAsync(S.Get("Dashboard_CloudRedirectDll"), res.Message);
         }
 
         // Refresh Dashboard so DLL status flips to Installed immediately

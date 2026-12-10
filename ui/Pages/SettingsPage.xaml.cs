@@ -500,7 +500,7 @@ public partial class SettingsPage : Page
             }
             else
             {
-                await Services.Dialog.ShowInfoAsync("CloudRedirect DLL", res.Message);
+                await Services.Dialog.ShowInfoAsync(S.Get("Dashboard_CloudRedirectDll"), res.Message);
             }
         }
         finally
@@ -523,13 +523,23 @@ public partial class SettingsPage : Page
         _dllBusy = true;
         InstallReinstallDllButton.IsEnabled = false;
         UninstallDllButton.IsEnabled = false;
-        DllStatusText.Text = "Removing cloud_redirect.dll...";
+        DllStatusText.Text = S.Get("Settings_RemovingDll");
 
         try
         {
             var res = await DllInstallerService.UninstallAsync(_steamPath);
             if (!res.Success)
+            {
                 await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), res.Message);
+            }
+            else if (res.SteamWasRunning)
+            {
+                var restart = await Services.Dialog.ConfirmAsync(
+                    S.Get("Settings_DllRemovedTitle"),
+                    S.Get("Settings_DllRemovedRestartPrompt"));
+                if (restart)
+                    DllInstallerService.LaunchSteam(_steamPath);
+            }
         }
         finally
         {

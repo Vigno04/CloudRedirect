@@ -3,7 +3,32 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 Page {
-    title: "Settings"
+    title: root.tr("Settings_Title", "Settings")
+
+    property var languageOptions: [
+        { code: "system", label: root.tr("Settings_SystemDefault", "System Default") },
+        { code: "en",     label: root.tr("Settings_LanguageEnglish", "English") },
+        { code: "es",     label: root.tr("Settings_LanguageSpanish", "Español") },
+        { code: "it",     label: root.tr("Settings_LanguageItalian", "Italiano") },
+        { code: "pt-BR",  label: root.tr("Settings_LanguagePortuguese", "Português (Brasil)") },
+        { code: "zh-CN",  label: root.tr("Settings_LanguageSimplifiedChinese", "简体中文") }
+    ]
+
+    function currentLanguageIndex() {
+        var cfg = i18n ? i18n.configuredLanguage : "system"
+        for (var i = 0; i < languageOptions.length; i++) {
+            if (languageOptions[i].code.toLowerCase() === cfg.toLowerCase())
+                return i
+        }
+        return 0
+    }
+
+    Connections {
+        target: i18n
+        function onLanguageChanged() {
+            languageCombo.currentIndex = currentLanguageIndex()
+        }
+    }
 
     Dialog {
         id: purgeDialog
@@ -76,7 +101,7 @@ Page {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Cancel"
+                    text: root.tr("CloudProvider_Cancel", "Cancel")
                     onClicked: purgeDialog.close()
                 }
 
@@ -103,7 +128,7 @@ Page {
             Item { height: 8 }
 
             Label {
-                text: "Settings"
+                text: root.tr("Settings_Title", "Settings")
                 font.pointSize: 16
                 font.bold: true
                 Layout.leftMargin: 20
@@ -124,6 +149,35 @@ Page {
                 opacity: 0.7
             }
 
+            // Language selection
+            Frame {
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+
+                ColumnLayout {
+                    width: parent.width
+                    spacing: 8
+
+                    Label {
+                        text: root.tr("Settings_Language", "Language")
+                        font.bold: true
+                    }
+
+                    ComboBox {
+                        id: languageCombo
+                        Layout.fillWidth: true
+                        model: languageOptions.map(function(opt) { return opt.label })
+                        Component.onCompleted: currentIndex = currentLanguageIndex()
+                        onActivated: function(index) {
+                            if (i18n && index >= 0 && index < languageOptions.length) {
+                                i18n.setConfiguredLanguage(languageOptions[index].code)
+                            }
+                        }
+                    }
+                }
+            }
+
             // SLSsteam status
             Frame {
                 Layout.fillWidth: true
@@ -139,7 +193,9 @@ Page {
                         font.bold: true
                     }
                     Label {
-                        text: deployer && deployer.slssteamInstalled ? "Installed" : "Not found"
+                        text: deployer && deployer.slssteamInstalled
+                            ? root.tr("Dashboard_DllInstalled", "Installed")
+                            : root.tr("Dashboard_NotFound", "Not found")
                         opacity: 0.7
                     }
                     Label {
@@ -167,15 +223,15 @@ Page {
                     spacing: 4
 
                     Label {
-                        text: "CloudRedirect"
+                        text: root.tr("Settings_CloudRedirect", "CloudRedirect")
                         font.bold: true
                     }
                     Label {
                         text: {
-                            if (!deployer) return "Unknown"
-                            if (!deployer.alreadyDeployed) return "Not deployed"
-                            if (deployer.updateAvailable) return "Update available"
-                            return "Deployed, up to date"
+                            if (!deployer) return root.tr("Cleanup_Unknown", "Unknown")
+                            if (!deployer.alreadyDeployed) return root.tr("Dashboard_DllNotInstalled", "Not installed")
+                            if (deployer.updateAvailable) return root.tr("Dashboard_UpdateAvailable", "Update Available")
+                            return root.tr("Settings_UpToDate", "Up to Date")
                         }
                         opacity: 0.7
                     }
@@ -205,7 +261,9 @@ Page {
                 spacing: 8
 
                 Button {
-                    text: (deployer && deployer.alreadyDeployed) ? "Reinstall" : "Install"
+                    text: (deployer && deployer.alreadyDeployed)
+                        ? root.tr("Settings_ReinstallDll", "Reinstall")
+                        : root.tr("Setup_Deploy", "Deploy")
                     enabled: deployer && deployer.slssteamInstalled
                     highlighted: deployer && deployer.slssteamInstalled && !deployer.alreadyDeployed
                     onClicked: {
@@ -216,14 +274,14 @@ Page {
                 }
 
                 Button {
-                    text: "Update"
+                    text: root.tr("Dashboard_UpdateNow", "Update Now")
                     visible: deployer && deployer.updateAvailable
                     highlighted: true
                     onClicked: { if (deployer) deployer.update() }
                 }
 
                 Button {
-                    text: "Remove"
+                    text: root.tr("Pin_Remove", "Remove")
                     enabled: deployer && deployer.alreadyDeployed
                     onClicked: { if (deployer) deployer.undeploy() }
                 }
@@ -234,7 +292,7 @@ Page {
                 }
 
                 Button {
-                    text: "Refresh"
+                    text: root.tr("Apps_Refresh", "Refresh")
                     onClicked: { if (deployer) deployer.checkPrerequisites() }
                 }
             }

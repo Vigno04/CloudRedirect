@@ -508,7 +508,7 @@ private fun CloudRedirectApp(openSettingsSignal: Int = 0) {
             }
             limboProfiles = parsedLimbo
 
-            // 2. Auth check (also verify google_tokens.json matches any configured personal OAuth key)
+            // 2. Auth check (also verify tokens_gdrive.json matches any configured personal OAuth key)
             val authRes = client.authStatus(activeProvider)
             val authed = authRes.optBoolean("authenticated", false) &&
                 (activeProvider != "gdrive" || oauth.isGDriveTokenMatchingCustomKey())

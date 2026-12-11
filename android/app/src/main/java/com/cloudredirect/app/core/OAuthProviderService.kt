@@ -66,13 +66,28 @@ class OAuthProviderService(
 
     /**
      * Returns true when no custom Google Drive OAuth client_id is configured, or when
-     * google_tokens.json was actually issued for the currently configured custom client_id.
+     * the saved Google Drive token file was actually issued for the currently configured
+     * custom client_id.
      */
     fun isGDriveTokenMatchingCustomKey(): Boolean {
         val expected = getCustomGDriveClientId().trim()
         if (expected.isEmpty()) return true
-        val tokenFile = File(File(context.filesDir, "cloudredirect"), "google_tokens.json")
-        if (!tokenFile.exists()) return false
+        val crDir = File(context.filesDir, "CloudRedirect")
+        val configuredPath = runCatching {
+            val cfgFile = File(crDir, "config.json")
+            if (cfgFile.isFile) {
+                JSONObject(cfgFile.readText(Charsets.UTF_8))
+                    .optJSONObject("token_paths")
+                    ?.optString("gdrive")
+                    .orEmpty()
+            } else ""
+        }.getOrDefault("")
+        val tokenFile = if (configuredPath.isNotBlank()) {
+            File(configuredPath)
+        } else {
+            File(crDir, "tokens_gdrive.json")
+        }
+        if (!tokenFile.isFile) return false
         return try {
             val json = JSONObject(tokenFile.readText(Charsets.UTF_8))
             json.optString("refresh_token").isNotEmpty() &&

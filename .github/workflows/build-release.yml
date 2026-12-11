@@ -33,26 +33,50 @@ jobs:
             exit 1
           fi
 
+      - name: Setup ccache (Android)
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: android-ndk-${{ hashFiles('CMakeLists.txt') }}
+          max-size: 256M
+
       - name: Configure & Build Android (arm64-v8a & armeabi-v7a)
         run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ninja-build
+          fi
           NDK_TOOLCHAIN="${ANDROID_NDK_LATEST_HOME}/build/cmake/android.toolchain.cmake"
-          for ABI in arm64-v8a armeabi-v7a; do
-            cmake -S . -B "build-android-${ABI}" \
-              -DCMAKE_TOOLCHAIN_FILE="${NDK_TOOLCHAIN}" \
-              -DANDROID_ABI="${ABI}" \
-              -DANDROID_PLATFORM=android-24 \
-              -DCMAKE_BUILD_TYPE=Release
-            cmake --build "build-android-${ABI}" --target cloud_redirect_android --parallel
-          done
+          cmake -S . -B "build-android-arm64-v8a" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK_TOOLCHAIN}" \
+            -DANDROID_ABI="arm64-v8a" \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache &
+          PID1=$!
+          cmake -S . -B "build-android-armeabi-v7a" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK_TOOLCHAIN}" \
+            -DANDROID_ABI="armeabi-v7a" \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache &
+          PID2=$!
+          wait $PID1
+          wait $PID2
+          cmake --build "build-android-arm64-v8a" --target cloud_redirect_android --parallel
+          cmake --build "build-android-armeabi-v7a" --target cloud_redirect_android --parallel
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Build Android App (APK)
         env:
@@ -69,12 +93,12 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
             export KEYSTORE_PATH="$(pwd)/release.keystore"
-            ./gradlew assembleRelease --no-daemon --max-workers=2
+            ./gradlew assembleRelease --no-daemon --build-cache --parallel
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "::error::ANDROID_KEYSTORE_BASE64 secret is required for tagged releases to prevent publishing an unsigned/debug APK."
             exit 1
           else
-            ./gradlew assembleDebug --no-daemon --max-workers=2
+            ./gradlew assembleDebug --no-daemon --build-cache --parallel
           fi
 
       - name: Package Android Release Asset
@@ -109,18 +133,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux Build Dependencies
+      - name: Setup ccache (Linux)
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: linux-gcc-${{ hashFiles('CMakeLists.txt') }}
+          max-size: 256M
+
+      - name: Install Ninja
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libcurl4-openssl-dev libssl-dev
+          if ! command -v ninja >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ninja-build
+          fi
 
       - name: Configure & Build Linux Core, CLI and Tests
         run: |
-          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-linux --parallel
 
       - name: Run Native Tests (Linux)
-        run: ctest --test-dir build-linux --output-on-failure
+        run: ctest --test-dir build-linux --output-on-failure --parallel
 
       - name: Package Linux Release Asset
         run: |
@@ -139,8 +174,7 @@ jobs:
             dist/cloud_redirect_linux.tar.gz
             dist/cloud_redirect_linux.tar.gz.sha256
 
-  build:
-    needs: [build-android, build-linux]
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,29 +187,67 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Configure CMake
-        run: cmake -S . -B build -G "Ninja Multi-Config"
+      - name: Cache NuGet Packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('ui/CloudRedirect.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
 
-      - name: Build C++ DLL, CLI and Tests
-        run: cmake --build build --config Release --parallel
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Cache sccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-sccache-${{ hashFiles('CMakeLists.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-sccache-${{ hashFiles('CMakeLists.txt') }}-
+            ${{ runner.os }}-sccache-
+
+      - name: Configure CMake
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/sccache
+          SCCACHE_CACHE_SIZE: "512M"
+        run: cmake -S . -B build -G "Ninja Multi-Config" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build C++ DLL, CLI, Tests and WPF GUI
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/sccache
+          SCCACHE_CACHE_SIZE: "512M"
+        run: |
+          cmake --build build --config Release --parallel
+          sccache --show-stats
+          sccache --stop-server
 
       - name: Run Native Tests (Windows)
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --parallel
 
-      - name: Publish WPF GUI (CloudRedirect.exe)
-        run: dotnet publish ui/CloudRedirect.csproj -c Release -r win-x64 --self-contained false -o dist/publish
-
-      - name: Stage Release Assets
+      - name: Stage Windows Release Assets
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist/release -Force | Out-Null
-          Copy-Item dist/publish/CloudRedirect.exe dist/release/
+          Copy-Item ui/bin/publish/CloudRedirect.exe dist/release/
           Copy-Item build/Release/cloud_redirect.dll dist/release/
           Copy-Item build/Release/cloud_redirect_cli.exe dist/release/
           Get-ChildItem dist/release/* -Include *.exe,*.dll | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             [System.IO.File]::WriteAllText("$($_.FullName).sha256", "$hash  $($_.Name)`n", [System.Text.Encoding]::ASCII)
           }
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/release/*
+
+  release:
+    needs: [build-android, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Download Android Artifact
         uses: actions/download-artifact@v4
@@ -189,42 +261,53 @@ jobs:
           name: linux-release
           path: dist/release
 
-      - name: Determine Tag & Release Metadata
-        id: tag_name
-        shell: pwsh
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist/release
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if ($env:GITHUB_REF_NAME -match '^v[0-9]') {
-            $tag = $env:GITHUB_REF_NAME
-          } else {
-            $tag = '${{ github.event.inputs.version }}'
-            if (-not $tag) { $tag = 'v4.0.0' }
-          }
-          $isPrerelease = if ($tag -match '-(alpha|beta|rc|test|pre)') { 'true' } else { 'false' }
-          $notesFile = "docs/releases/$tag.md"
-          $hasNotes = if (Test-Path $notesFile) { 'true' } else { 'false' }
-          echo "tag=$tag" >> $env:GITHUB_OUTPUT
-          echo "prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
-          echo "notes_file=$notesFile" >> $env:GITHUB_OUTPUT
-          echo "has_notes=$hasNotes" >> $env:GITHUB_OUTPUT
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" =~ ^v[0-9] ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${INPUT_VERSION:-v4.0.0}"
+          fi
 
-      - name: Create GitHub Release (with release notes file)
-        if: steps.tag_name.outputs.has_notes == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag_name.outputs.tag }}
-          name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
-          prerelease: ${{ steps.tag_name.outputs.prerelease == 'true' }}
-          body_path: ${{ steps.tag_name.outputs.notes_file }}
-          files: |
-            dist/release/*
+          ARGS=("$TAG" --title "CloudRedirect $TAG" --draft)
+          if [[ "$TAG" =~ -(alpha|beta|rc|test|pre) ]]; then
+            ARGS+=(--prerelease)
+          fi
 
-      - name: Create GitHub Release (auto-generated notes)
-        if: steps.tag_name.outputs.has_notes != 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag_name.outputs.tag }}
-          name: CloudRedirect ${{ steps.tag_name.outputs.tag }}
-          prerelease: ${{ steps.tag_name.outputs.prerelease == 'true' }}
-          generate_release_notes: true
-          files: |
-            dist/release/*
+          NOTES_FILE="docs/releases/${TAG}.md"
+          if [[ -f "$NOTES_FILE" ]]; then
+            ARGS+=(--notes-file "$NOTES_FILE")
+          else
+            ARGS+=(--generate-notes)
+          fi
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "${ARGS[@]}"
+          fi
+
+          for asset in dist/release/*; do
+            echo "Uploading $(basename "$asset")..."
+            for attempt in 1 2 3 4; do
+              if gh release upload "$TAG" "$asset" --clobber; then
+                break
+              fi
+              if [ "$attempt" -eq 4 ]; then
+                echo "::error::Failed to upload $asset after 4 attempts"
+                exit 1
+              fi
+              echo "Upload failed (attempt $attempt/4), retrying in $((attempt * 5))s..."
+              sleep $((attempt * 5))
+            done
+          done
+
+          gh release edit "$TAG" --draft=false

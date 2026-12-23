@@ -16,6 +16,7 @@
 #include "common.h"
 #include "json.h"
 #include "v4/v4_paths.h"
+#include "v4/v4_format.h"
 #include "v4/v4_sync_engine.h"
 #include <fstream>
 #include <filesystem>
@@ -87,6 +88,48 @@ std::string CanonicalizeInternalMetadataName(std::string_view filename) {
 static std::string                       g_localRoot;     // local cache root (e.g. "C:\Games\Steam\cloud_redirect\")
 static std::unique_ptr<ICloudProvider>   g_provider;      // may be nullptr (local-only mode)
 static std::atomic<int>                  g_v4CloudMode{-1}; // -1=unknown, 0=v3, 1=v4
+
+struct V4StateCacheEntry {
+    CloudRedirectV4::V4GameState state;
+    std::chrono::steady_clock::time_point fetchedAt;
+};
+static std::mutex g_v4StateCacheMtx;
+static std::unordered_map<uint64_t, V4StateCacheEntry> g_v4StateCache;
+static constexpr int64_t kV4StateCacheTtlSec = 30;
+
+static bool GetCachedV4GameState(uint32_t accountId, uint32_t appId,
+                                 CloudRedirectV4::V4GameState& out) {
+    uint64_t cacheKey = (static_cast<uint64_t>(accountId) << 32) | appId;
+    {
+        std::lock_guard<std::mutex> lk(g_v4StateCacheMtx);
+        auto it = g_v4StateCache.find(cacheKey);
+        if (it != g_v4StateCache.end()) {
+            auto age = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now() - it->second.fetchedAt).count();
+            if (age >= 0 && age < kV4StateCacheTtlSec) {
+                out = it->second.state;
+                return true;
+            }
+        }
+    }
+    CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+    CloudRedirectV4::V4GameState fresh;
+    if (!CloudRedirectV4::SyncEngine::FetchGameState(g_provider.get(), key, fresh)) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_v4StateCacheMtx);
+        g_v4StateCache[cacheKey] = { fresh, std::chrono::steady_clock::now() };
+    }
+    out = std::move(fresh);
+    return true;
+}
+
+static void InvalidateV4StateCache(uint32_t accountId, uint32_t appId) {
+    uint64_t cacheKey = (static_cast<uint64_t>(accountId) << 32) | appId;
+    std::lock_guard<std::mutex> lk(g_v4StateCacheMtx);
+    g_v4StateCache.erase(cacheKey);
+}
 
 bool IsV4Cloud() {
     if (!g_provider || !g_provider->IsAuthenticated()) return false;
@@ -1428,17 +1471,33 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
         if (IsV4Cloud()) {
             CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
             CloudRedirectV4::V4GameState v4State;
-            if (CloudRedirectV4::SyncEngine::FetchGameState(g_provider.get(), key, v4State)) {
+            if (GetCachedV4GameState(accountId, appId, v4State)) {
                 auto vit = v4State.files.find(filename);
                 if (vit != v4State.files.end()) {
-                    std::vector<uint8_t> data;
-                    if (CloudRedirectV4::SyncEngine::DownloadGameFile(g_provider.get(), key, vit->second, data)) {
-                        LOG("[CloudStorage] RetrieveBlob v4: fetched %s (%zu bytes, CN=%llu)",
-                            filename.c_str(), data.size(), (unsigned long long)v4State.cn);
-                        const uint8_t* writeData = data.empty() ? nullptr : data.data();
-                        LocalStorage::WriteFileNoIncrement(accountId, appId, filename, writeData, data.size());
+                    // Cache-first: if the local file already matches the authoritative
+                    // v4 SHA-256, serve it immediately without hitting Google Drive.
+                    std::vector<uint8_t> cached;
+                    if (!vit->second.sha256.empty() &&
+                        TryReadCachedBlob(localPath, filename, cached) &&
+                        CloudRedirectV4::Format::Sha256Bytes(cached) == vit->second.sha256) {
+                        Telemetry::IncCacheHit();
+                        LOG("[CloudStorage] RetrieveBlob v4: cache hit %s (%zu bytes, CN=%llu)",
+                            filename.c_str(), cached.size(), (unsigned long long)v4State.cn);
                         if (found) *found = true;
-                        return data;
+                        return cached;
+                    }
+                    std::vector<uint8_t> data;
+                    {
+                        Telemetry::ScopedDownload dlScope(appId, filename);
+                        if (CloudRedirectV4::SyncEngine::DownloadGameFile(g_provider.get(), key, vit->second, data)) {
+                            Telemetry::IncCloudFetch();
+                            LOG("[CloudStorage] RetrieveBlob v4: fetched %s (%zu bytes, CN=%llu)",
+                                filename.c_str(), data.size(), (unsigned long long)v4State.cn);
+                            const uint8_t* writeData = data.empty() ? nullptr : data.data();
+                            LocalStorage::WriteFileNoIncrement(accountId, appId, filename, writeData, data.size());
+                            if (found) *found = true;
+                            return data;
+                        }
                     }
                 }
             }
@@ -1976,6 +2035,9 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
     }
 
     if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
+        std::string ulTarget = uploads.size() == 1 ? uploads[0]
+            : (std::to_string(uploads.size()) + " file(s)");
+        Telemetry::ScopedUpload ulScope(appId, ulTarget);
         CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
         CloudRedirectV4::PushOptions opts;
         opts.device = GetCurrentDesktopDevice();
@@ -1986,6 +2048,7 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
         if (pr.ok) {
             LOG("[CloudStorage] PromoteStagedBatch v4 app %u: published CN %llu (%d uploaded, %d reused)",
                 appId, (unsigned long long)pr.newCn, pr.uploadedBlobs, pr.reusedBlobs);
+            InvalidateV4StateCache(accountId, appId);
             InvalidateBlobIndex(accountId, appId);
             InvalidateBlobListingCache(accountId, appId);
             return true;
@@ -1995,6 +2058,9 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
     }
 
     if (!batchItems.empty()) {
+        std::string ulTarget = uploads.size() == 1 ? uploads[0]
+            : (std::to_string(uploads.size()) + " file(s)");
+        Telemetry::ScopedUpload ulScope(appId, ulTarget);
         // CAS dedup moved into UploadBatch's parallel workers (per-file, native-faithful).
         if (!g_provider->UploadBatch(batchItems)) {
             LOG("[CloudStorage] PromoteStagedBatch app %u batch %llu: batch upload failed",

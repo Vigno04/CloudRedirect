@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CloudRedirect.Resources;
 using CloudRedirect.Services;
 using Wpf.Ui.Controls;
 
@@ -67,18 +68,18 @@ public partial class ActivityPage : Page
     {
         if (!snap.Connected)
         {
-            ConnectionBadgeText.Text = "Steam / DLL Not Running";
+            ConnectionBadgeText.Text = S.Get("Activity_NotRunning");
             ConnectionBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0x88, 0x88, 0x88));
             ConnectionBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x88, 0x88, 0x88));
             ConnectionBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA));
-            ProviderLabel.Text = "Provider: —";
+            ProviderLabel.Text = string.Format(S.Get("Activity_Provider"), "—");
             DownSpeedText.Text = "0 B/s";
             UpSpeedText.Text = "0 B/s";
-            ConcurrencyText.Text = "0 active";
+            ConcurrencyText.Text = string.Format(S.Get("Activity_ActiveCount"), 0);
             ConcurrencyDetailText.Text = "0 DL • 0 UL";
             ActiveOpsList.Visibility = Visibility.Collapsed;
             IdleText.Visibility = Visibility.Visible;
-            IdleText.Text = "Waiting for Steam with cloud_redirect.dll loaded...";
+            IdleText.Text = S.Get("Activity_WaitingDll");
             return;
         }
 
@@ -87,18 +88,18 @@ public partial class ActivityPage : Page
         ConnectionBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
         ConnectionBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xDC, 0x6B));
 
-        ProviderLabel.Text = $"Provider: {snap.Provider}  •  127.0.0.1:{snap.Port}";
+        ProviderLabel.Text = $"{string.Format(S.Get("Activity_Provider"), snap.Provider)}  •  127.0.0.1:{snap.Port}";
 
         DownSpeedText.Text = $"{LiveTelemetryService.FormatBytes(snap.DownloadBytesPerSec)}/s";
-        DownTotalText.Text = $"Total: {LiveTelemetryService.FormatBytes(snap.BytesDownloaded)}";
+        DownTotalText.Text = string.Format(S.Get("Activity_Total"), LiveTelemetryService.FormatBytes(snap.BytesDownloaded));
 
         UpSpeedText.Text = $"{LiveTelemetryService.FormatBytes(snap.UploadBytesPerSec)}/s";
-        UpTotalText.Text = $"Total: {LiveTelemetryService.FormatBytes(snap.BytesUploaded)}";
+        UpTotalText.Text = string.Format(S.Get("Activity_Total"), LiveTelemetryService.FormatBytes(snap.BytesUploaded));
 
-        ConcurrencyText.Text = $"{snap.ActiveRequests} active";
+        ConcurrencyText.Text = string.Format(S.Get("Activity_ActiveCount"), snap.ActiveRequests);
         ConcurrencyDetailText.Text = $"{snap.ActiveDownloads} DL • {snap.ActiveUploads} UL";
 
-        CacheHitsText.Text = $"{snap.CacheHits} hits";
+        CacheHitsText.Text = string.Format(S.Get("Activity_CacheHits"), snap.CacheHits);
         RateLimitText.Text = $"{snap.CloudFetches} cloud • {snap.RateLimitHits} 403s";
         if (snap.RateLimitHits > 0)
             RateLimitText.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
@@ -109,7 +110,7 @@ public partial class ActivityPage : Page
         {
             ActiveOpsList.Visibility = Visibility.Collapsed;
             IdleText.Visibility = Visibility.Visible;
-            IdleText.Text = "Idle — no cloud transfers in progress.";
+            IdleText.Text = S.Get("Activity_Idle");
         }
         else
         {
@@ -144,14 +145,14 @@ public partial class ActivityPage : Page
         if (_paused)
         {
             _timer.Stop();
-            PauseButton.Content = "Resume";
+            PauseButton.Content = S.Get("Activity_Resume");
             PauseButton.Icon = new SymbolIcon(SymbolRegular.Play20);
         }
         else
         {
             _telemetry.ResetSpeedBaseline();
             _timer.Start();
-            PauseButton.Content = "Pause";
+            PauseButton.Content = S.Get("Activity_Pause");
             PauseButton.Icon = new SymbolIcon(SymbolRegular.Pause20);
         }
     }

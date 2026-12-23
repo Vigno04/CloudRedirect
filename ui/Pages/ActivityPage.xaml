@@ -3,7 +3,7 @@
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
       xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
       xmlns:res="clr-namespace:CloudRedirect.Resources"
-      Title="Live Activity"
+      Title="{res:Loc Activity_Title}"
       ScrollViewer.CanContentScroll="False">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto"
@@ -15,7 +15,7 @@
             <DockPanel Margin="0,0,0,18">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                     <ui:Button x:Name="PauseButton"
-                               Content="Pause"
+                               Content="{res:Loc Activity_Pause}"
                                Icon="{ui:SymbolIcon Pause20}"
                                Appearance="Secondary"
                                Margin="0,0,8,0"
@@ -28,7 +28,7 @@
 
                 <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="Live Activity"
+                        <TextBlock Text="{res:Loc Activity_Title}"
                                    FontSize="28" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                    VerticalAlignment="Center" />
@@ -41,14 +41,14 @@
                                 Background="#22888888"
                                 BorderBrush="#66888888">
                             <TextBlock x:Name="ConnectionBadgeText"
-                                       Text="Connecting..."
+                                       Text="{res:Loc Activity_Connecting}"
                                        FontSize="11"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </Border>
                     </StackPanel>
                     <TextBlock x:Name="SubtitleText"
-                               Text="Real-time throughput, concurrency, cache hits, and debug telemetry from cloud_redirect.dll."
+                               Text="{res:Loc Activity_Subtitle}"
                                FontSize="12.5"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                Margin="0,4,0,0" />
@@ -59,7 +59,7 @@
             <UniformGrid Columns="4" Margin="0,0,0,14">
                 <ui:Card Margin="0,0,10,0" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Download Speed" FontSize="11.5"
+                        <TextBlock Text="{res:Loc Activity_DownloadSpeed}" FontSize="11.5"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="DownSpeedText" Text="0 B/s" FontSize="20" FontWeight="SemiBold"
                                    Foreground="#FF4CC2FF" Margin="0,2,0,2" />
@@ -70,7 +70,7 @@
 
                 <ui:Card Margin="0,0,10,0" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Upload Speed" FontSize="11.5"
+                        <TextBlock Text="{res:Loc Activity_UploadSpeed}" FontSize="11.5"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="UpSpeedText" Text="0 B/s" FontSize="20" FontWeight="SemiBold"
                                    Foreground="#FF6ACC5B" Margin="0,2,0,2" />
@@ -81,7 +81,7 @@
 
                 <ui:Card Margin="0,0,10,0" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Concurrency" FontSize="11.5"
+                        <TextBlock Text="{res:Loc Activity_Concurrency}" FontSize="11.5"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="ConcurrencyText" Text="0 active" FontSize="20" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,2" />
@@ -92,7 +92,7 @@
 
                 <ui:Card Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Cache &amp; Rate Limits" FontSize="11.5"
+                        <TextBlock Text="{res:Loc Activity_CacheRateLimits}" FontSize="11.5"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         <TextBlock x:Name="CacheHitsText" Text="0 hits" FontSize="20" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,2,0,2" />
@@ -112,13 +112,13 @@
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="Active Operations"
+                        <TextBlock Text="{res:Loc Activity_ActiveOps}"
                                    FontSize="15" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
                     </DockPanel>
 
                     <TextBlock x:Name="IdleText"
-                               Text="Idle — no cloud transfers in progress."
+                               Text="{res:Loc Activity_Idle}"
                                FontSize="12.5"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                Margin="0,2,0,2" />
@@ -168,7 +168,7 @@
             <!-- Recent Telemetry Events (Debug) -->
             <ui:Card Padding="16,14">
                 <StackPanel>
-                    <TextBlock Text="Recent Events (Debug)"
+                    <TextBlock Text="{res:Loc Activity_RecentEvents}"
                                FontSize="15" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                Margin="0,0,0,10" />

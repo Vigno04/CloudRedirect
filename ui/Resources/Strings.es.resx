@@ -2918,10 +2918,10 @@ Nota: Actualizar la DLL cerrará y reiniciará Steam automáticamente.</value>
     <value>Logros</value>
   </data>
   <data name="Dashboard_TamperOk" xml:space="preserve">
-    <value>OK</value>
+    <value>Verificada</value>
   </data>
   <data name="Dashboard_TamperTitle" xml:space="preserve">
-    <value>Another program replaced cloud_redirect.dll</value>
+    <value>Integridad de la DLL</value>
   </data>
   <data name="Dashboard_TamperText" xml:space="preserve">
     <value>CloudRedirect installed version {0}, but the DLL on disk now looks like version {1}. A program seems to be rewriting it. Disable its auto-update and detach it from CloudRedirect (for tools like LuaTools, click Disable on its CloudRedirect add-on or turn off its auto-updates), then click Update now to reinstall.</value>
@@ -3085,5 +3085,62 @@ Nota: Actualizar la DLL cerrará y reiniciará Steam automáticamente.</value>
   </data>
   <data name="Settings_OpenCleanup" xml:space="preserve">
     <value>Abrir Limpieza</value>
+  </data>
+  <data name="Common_Cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="Activity_Title" xml:space="preserve">
+    <value>Actividad en vivo</value>
+  </data>
+  <data name="Activity_Subtitle" xml:space="preserve">
+    <value>Velocidad en tiempo real, concurrencia, aciertos de caché y telemetría de depuración de cloud_redirect.dll.</value>
+  </data>
+  <data name="Activity_Pause" xml:space="preserve">
+    <value>Pausar</value>
+  </data>
+  <data name="Activity_Resume" xml:space="preserve">
+    <value>Reanudar</value>
+  </data>
+  <data name="Activity_Connecting" xml:space="preserve">
+    <value>Conectando...</value>
+  </data>
+  <data name="Activity_NotRunning" xml:space="preserve">
+    <value>Steam / DLL no en ejecución</value>
+  </data>
+  <data name="Activity_WaitingDll" xml:space="preserve">
+    <value>Esperando a Steam con cloud_redirect.dll cargada...</value>
+  </data>
+  <data name="Activity_DownloadSpeed" xml:space="preserve">
+    <value>Velocidad de descarga</value>
+  </data>
+  <data name="Activity_UploadSpeed" xml:space="preserve">
+    <value>Velocidad de subida</value>
+  </data>
+  <data name="Activity_Total" xml:space="preserve">
+    <value>Total: {0}</value>
+  </data>
+  <data name="Activity_Concurrency" xml:space="preserve">
+    <value>Concurrencia</value>
+  </data>
+  <data name="Activity_ActiveCount" xml:space="preserve">
+    <value>{0} activas</value>
+  </data>
+  <data name="Activity_CacheRateLimits" xml:space="preserve">
+    <value>Caché y límites de tasa</value>
+  </data>
+  <data name="Activity_CacheHits" xml:space="preserve">
+    <value>{0} aciertos</value>
+  </data>
+  <data name="Activity_ActiveOps" xml:space="preserve">
+    <value>Operaciones activas</value>
+  </data>
+  <data name="Activity_Provider" xml:space="preserve">
+    <value>Proveedor: {0}</value>
+  </data>
+  <data name="Activity_Idle" xml:space="preserve">
+    <value>Inactivo — no hay transferencias en la nube en curso.</value>
+  </data>
+  <data name="Activity_RecentEvents" xml:space="preserve">
+    <value>Eventos recientes (Depuración)</value>
   </data>
 </root>

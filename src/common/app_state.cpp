@@ -1,5 +1,7 @@
 #include "app_state.h"
+#include "v4/v4_format.h"
 #include "v4/v4_sync_engine.h"
+#include "file_util.h"
 #include "cloud_storage.h"
 #include "cloud_metadata_paths.h"
 #include "coop_yield.h"
@@ -362,7 +364,18 @@ static StateFetchResult FetchCloudStateLive(uint32_t accountId, uint32_t appId,
             FileEntry fe;
             fe.size = v4Entry.size;
             fe.timestamp = v4Entry.timestamp;
-            if (v4Entry.sha256.size() >= 40) {
+            // If the local cached file already matches the v4 SHA-256, compute its
+            // real SHA-1 so Steam sees an exact match and skips re-downloading it.
+            bool matchedLocal = false;
+            if (!v4Entry.sha256.empty()) {
+                auto localData = LocalStorage::ReadFile(accountId, appId, relPath);
+                if (!localData.empty() &&
+                    CloudRedirectV4::Format::Sha256Bytes(localData) == v4Entry.sha256) {
+                    fe.sha = FileUtil::SHA1(localData.data(), localData.size());
+                    matchedLocal = true;
+                }
+            }
+            if (!matchedLocal && v4Entry.sha256.size() >= 40) {
                 fe.sha = HexToSha(v4Entry.sha256.substr(0, 40));
             }
             state.files[relPath] = std::move(fe);

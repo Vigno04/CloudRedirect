@@ -88,7 +88,7 @@ static std::string                       g_localRoot;     // local cache root (e
 static std::unique_ptr<ICloudProvider>   g_provider;      // may be nullptr (local-only mode)
 static std::atomic<int>                  g_v4CloudMode{-1}; // -1=unknown, 0=v3, 1=v4
 
-static bool IsV4Cloud() {
+bool IsV4Cloud() {
     if (!g_provider || !g_provider->IsAuthenticated()) return false;
     int cached = g_v4CloudMode.load(std::memory_order_acquire);
     if (cached >= 0) return cached == 1;
@@ -1085,6 +1085,15 @@ uint64_t FetchCloudCN(uint32_t accountId, uint32_t appId) {
     if (!guard) return 0;
     if (!g_provider || !g_provider->IsAuthenticated()) return 0;
 
+    if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
+        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+        CloudRedirectV4::V4GameState v4State;
+        if (CloudRedirectV4::SyncEngine::FetchGameState(g_provider.get(), key, v4State)) {
+            return v4State.cn;
+        }
+        return 0;
+    }
+
     std::vector<uint8_t> data;
     bool usedLegacy = false;
     if (!DownloadCloudMetadataWithLegacyFallback(accountId, appId,
@@ -1416,6 +1425,34 @@ std::vector<uint8_t> RetrieveBlob(uint32_t accountId, uint32_t appId,
 
     // CAS: resolve filename->SHA, download by SHA.
     if (cloudActive) {
+        if (IsV4Cloud()) {
+            CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+            CloudRedirectV4::V4GameState v4State;
+            if (CloudRedirectV4::SyncEngine::FetchGameState(g_provider.get(), key, v4State)) {
+                auto vit = v4State.files.find(filename);
+                if (vit != v4State.files.end()) {
+                    std::vector<uint8_t> data;
+                    if (CloudRedirectV4::SyncEngine::DownloadGameFile(g_provider.get(), key, vit->second, data)) {
+                        LOG("[CloudStorage] RetrieveBlob v4: fetched %s (%zu bytes, CN=%llu)",
+                            filename.c_str(), data.size(), (unsigned long long)v4State.cn);
+                        const uint8_t* writeData = data.empty() ? nullptr : data.data();
+                        LocalStorage::WriteFileNoIncrement(accountId, appId, filename, writeData, data.size());
+                        if (found) *found = true;
+                        return data;
+                    }
+                }
+            }
+            // Fall through to local cache if offline / download failed
+            std::vector<uint8_t> cached;
+            if (TryReadCachedBlob(localPath, filename, cached)) {
+                LOG("[CloudStorage] RetrieveBlob v4: serving from cache: %s (%zu bytes)",
+                    filename.c_str(), cached.size());
+                if (found) *found = true;
+                return cached;
+            }
+            LOG("[CloudStorage] RetrieveBlob v4: blob not found: %s", filename.c_str());
+            return {};
+        }
         // Prefer the SHA from cloud state (the record the changelist served Steam);
         // the local manifest is a cache and goes stale before a download. Priority:
         // cloud state -> local manifest (offline) -> caller's expectedShaHex.
@@ -2143,6 +2180,10 @@ bool HasLocalBlob(uint32_t accountId, uint32_t appId, const std::string& filenam
 int GarbageCollectBlobs(uint32_t accountId, uint32_t appId) {
     if (appId == CloudIntercept::kAccountScopeAppId) {
         LOG("[GC] Skipping GC for account-scope (appId=0) -- filename-addressed");
+        return 0;
+    }
+    if (IsV4Cloud()) {
+        // v4 PushGame handles snapshot retention & blob GC directly.
         return 0;
     }
 

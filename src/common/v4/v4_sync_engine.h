@@ -55,6 +55,10 @@ public:
     // --- Game state & Git-style snapshots ---
     static bool FetchGameState(ICloudProvider* prov, const GameKey& key, V4GameState& out);
     static bool FetchSnapshot(ICloudProvider* prov, const GameKey& key, uint64_t cn, Snapshot& out);
+    static bool DownloadGameFile(ICloudProvider* prov,
+                                 const GameKey& key,
+                                 const BlobFileEntry& entry,
+                                 std::vector<uint8_t>& out);
 
     static PullResult PullGame(ICloudProvider* prov,
                                const GameKey& key,

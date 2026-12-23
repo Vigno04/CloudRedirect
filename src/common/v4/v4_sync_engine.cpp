@@ -487,6 +487,26 @@ bool SyncEngine::FetchSnapshot(ICloudProvider* prov, const GameKey& key, uint64_
     return Format::DeserializeSnapshot(text, out);
 }
 
+bool SyncEngine::DownloadGameFile(ICloudProvider* prov,
+                                  const GameKey& key,
+                                  const BlobFileEntry& entry,
+                                  std::vector<uint8_t>& out) {
+    if (!prov || !prov->IsAuthenticated() || !key.valid() || entry.sha256.empty()) return false;
+    std::vector<uint8_t> blobData;
+    bool compressed = entry.compressed;
+    if (!prov->Download(Paths::BlobFile(key, entry.sha256, compressed), blobData)) {
+        compressed = !compressed;
+        if (!prov->Download(Paths::BlobFile(key, entry.sha256, compressed), blobData)) {
+            return false;
+        }
+    }
+    if (compressed) {
+        return Format::DecompressBlob(blobData, entry.size, out);
+    }
+    out = std::move(blobData);
+    return true;
+}
+
 static void CreateLocalPrePullBackup(const std::string& localV4Root,
                                      const GameKey& key,
                                      const fs::path& saveRoot,
@@ -825,6 +845,13 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
         std::string relUtf8 = FileUtil::PathToUtf8(relPath);
         FileUtil::NormalizeSlashesInPlace(relUtf8);
         if (!Paths::IsSafeRelativePath(relUtf8)) continue;
+        // Skip CloudRedirect internal metadata/staging files so v3 artifacts
+        // in LocalStoragePath never pollute v4 snapshots.
+        if (relUtf8.rfind(".cloudredirect/", 0) == 0 ||
+            relUtf8.rfind(".cr_staging/", 0) == 0 ||
+            (relUtf8.size() >= 14 && relUtf8.compare(relUtf8.size() - 14, 14, ".cloudredirect") == 0)) {
+            continue;
+        }
 
         std::vector<uint8_t> raw;
         if (!ReadLocalFileBytes(it->path(), raw)) {

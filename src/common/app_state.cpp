@@ -1,4 +1,5 @@
 #include "app_state.h"
+#include "v4/v4_sync_engine.h"
 #include "cloud_storage.h"
 #include "cloud_metadata_paths.h"
 #include "coop_yield.h"
@@ -345,6 +346,32 @@ static StateFetchResult FetchCloudStateLive(uint32_t accountId, uint32_t appId,
     if (!g_stateProvider || !g_stateProvider->IsAuthenticated())
         return { StateFetchStatus::FetchFailed, {} };
 
+    if (IsV4Cloud()) {
+        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+        CloudRedirectV4::V4GameState v4State;
+        if (!CloudRedirectV4::SyncEngine::FetchGameState(g_stateProvider, key, v4State)) {
+            return { StateFetchStatus::NotFound, {} };
+        }
+        CloudAppState state;
+        state.cn = v4State.cn;
+        for (const auto& [relPath, v4Entry] : v4State.files) {
+            if (relPath.size() >= 14 &&
+                relPath.compare(relPath.size() - 14, 14, ".cloudredirect") == 0) {
+                continue;
+            }
+            FileEntry fe;
+            fe.size = v4Entry.size;
+            fe.timestamp = v4Entry.timestamp;
+            if (v4Entry.sha256.size() >= 40) {
+                fe.sha = HexToSha(v4Entry.sha256.substr(0, 40));
+            }
+            state.files[relPath] = std::move(fe);
+        }
+        LOG("[AppState] FetchCloudState v4 app %u: loaded state CN=%llu, %zu files",
+            appId, (unsigned long long)state.cn, state.files.size());
+        return { StateFetchStatus::Ok, std::move(state) };
+    }
+
     std::string statePath = CloudMetadataPath(accountId, appId, kStateFilename);
     std::vector<uint8_t> data;
     if (g_stateProvider->Download(statePath, data)) {
@@ -626,6 +653,12 @@ bool PublishCloudState(uint32_t accountId, uint32_t appId,
         LOG("[AppState] PublishCloudState app %u: provider unavailable", appId);
         return false;
     }
+    if (IsV4Cloud()) {
+        // v4 clouds are updated exclusively by SyncEngine::PushGame in
+        // PromoteStagedBatch; never write legacy v3 state.cloudredirect files.
+        InvalidateServeCache(accountId, appId);
+        return true;
+    }
 
     // Heal or drop any manifest entry whose blob isn't durable on the provider, so
     // we never publish a state pointing at blobs that 404 elsewhere. lockOnly skips
@@ -694,6 +727,7 @@ void ReleaseCloudSession(uint32_t accountId, uint32_t appId, uint64_t clientId) 
     // session. This ensures the cloud state is durable (at the batch CN) before
     // another machine can acquire and fetch it.
     WaitForPendingPublish(accountId, appId);
+    if (IsV4Cloud()) return;
 
     // Sync mutex: serialize state RMW to prevent interleaved publishes.
     auto syncMtx = AcquireAppSyncMutex(accountId, appId);

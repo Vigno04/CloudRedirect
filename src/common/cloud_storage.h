@@ -20,6 +20,7 @@ struct CloudAppState; // defined in app_state.h
 void Init(const std::string& localRoot, std::unique_ptr<ICloudProvider> provider);
 void Shutdown();
 bool IsCloudActive();
+bool IsV4Cloud();
 
 bool StoreBlob(uint32_t accountId, uint32_t appId,
                const std::string& filename,

@@ -515,14 +515,14 @@ static void ReconcileLocalConfig(const std::string& cloudRoot, const std::string
                         // Include other platforms' fields from the migrated bucket
                         // to prevent double-counting across platforms.
 #ifdef _WIN32
-                        otherTotal += (uint64_t)dp.mac + dp.lin;
+                        otherTotal += (uint64_t)dp.mac + dp.lin + dp.android;
 #elif defined(__APPLE__)
-                        otherTotal += (uint64_t)dp.windows + dp.lin;
+                        otherTotal += (uint64_t)dp.windows + dp.lin + dp.android;
 #else
-                        otherTotal += (uint64_t)dp.windows + dp.mac;
+                        otherTotal += (uint64_t)dp.windows + dp.mac + dp.android;
 #endif
                     } else {
-                        otherTotal += (uint64_t)dp.windows + dp.mac + dp.lin;
+                        otherTotal += (uint64_t)dp.windows + dp.mac + dp.lin + dp.android;
                     }
                 }
                 uint32_t shortfall = (vdfPlaytime > otherTotal)

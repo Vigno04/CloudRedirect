@@ -5950,13 +5950,14 @@ static uint8_t __fastcall BAsyncSendHook(void* pMsg, uint32_t connHandle) {
                 // Observe games-played for playtime session tracking (gated by sync_playtime).
                 if (MetadataSync::PlaytimeEnabled()) {
                     auto observeBytes = SerializeBodyToBytes(bodyObj);
-                    if (!observeBytes.empty()) {
-                        LOG("[Stats] GamesPlayed observed (emsg=%u, %zu bytes) -> session tracking",
-                            emsg, observeBytes.size());
-                        auto ended = StatsHandlers::ObserveGamesPlayed(
-                            observeBytes.data(), observeBytes.size());
-                        QueueLocalPlaytimePush(ended);
-                    }
+                    // Pass empty payloads through too: closing the last game can
+                    // serialize to 0 bytes, and ObserveGamesPlayed must end the
+                    // active session instead of leaving the timer running.
+                    LOG("[Stats] GamesPlayed observed (emsg=%u, %zu bytes) -> session tracking",
+                        emsg, observeBytes.size());
+                    auto ended = StatsHandlers::ObserveGamesPlayed(
+                        observeBytes.data(), observeBytes.size());
+                    QueueLocalPlaytimePush(ended);
                 }
                 // Non-Steam-game spoof (hard-gated to ST clients).
                 if (g_showNonSteamGame.load(std::memory_order_relaxed) &&

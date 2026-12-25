@@ -31,7 +31,13 @@ static std::string EscapeJson(const std::string& s) {
     return Json::Stringify(Json::String(s));
 }
 
-static std::string MakeError(const std::string& msg) {
+static std::string MakeError(const std::string& msg, ICloudProvider* prov = nullptr) {
+    if (prov && prov->HasAuthFailure()) {
+        std::string authErr = prov->LastAuthError();
+        std::string detail = msg.empty() ? authErr : msg;
+        return "{\"success\":false,\"auth_expired\":true,\"auth_error\":" + EscapeJson(authErr) +
+               ",\"error\":" + EscapeJson(detail) + "}";
+    }
     return "{\"success\":false,\"error\":" + EscapeJson(msg) + "}";
 }
 
@@ -117,13 +123,14 @@ bool DispatchCommand(const std::string& cmd,
                      std::string& outJson) {
     if (cmd.rfind("v4-", 0) != 0) return false;
 
-    if (cmd == "v4-detect-format" && args.size() >= 1) {
+    // Combined single-session bootstrap for mobile/desktop UI: detects format and,
+    // when v4, loads registry + game catalog in one provider lifecycle (1x init, 1x registry GET).
+    if (cmd == "v4-bootstrap" && args.size() >= 1) {
         std::string err;
         auto prov = OpenProvider(args[0], err);
         if (!prov) { outJson = MakeError(err); return true; }
-        auto chk = SyncEngine::DetectCloudFormat(prov.get());
-        prov->Shutdown();
 
+        auto chk = SyncEngine::DetectCloudFormat(prov.get());
         Json::Value root = Json::Object();
         Json::Value ok; ok.type = Json::Type::Bool; ok.boolVal = (chk.kind != CloudFormatKind::Error);
         root.objVal["success"] = ok;
@@ -132,6 +139,87 @@ bool DispatchCommand(const std::string& cmd,
         Json::Value accts = Json::Array();
         for (const auto& a : chk.v3AccountIds) accts.arrVal.push_back(Json::String(a));
         root.objVal["v3_accounts"] = std::move(accts);
+
+        if (prov->HasAuthFailure()) {
+            Json::Value ae; ae.type = Json::Type::Bool; ae.boolVal = true;
+            root.objVal["auth_expired"] = ae;
+            root.objVal["auth_error"] = Json::String(prov->LastAuthError());
+        }
+        if (!chk.error.empty()) {
+            root.objVal["error"] = Json::String(chk.error);
+        }
+
+        if (chk.kind == CloudFormatKind::V4) {
+            Registry reg;
+            bool hasReg = SyncEngine::LoadRegistry(prov.get(), reg);
+            std::vector<GameCatalogEntry> catalog;
+            if (hasReg && !reg.games.empty()) {
+                catalog.reserve(reg.games.size());
+                for (const auto& [_, entry] : reg.games) {
+                    catalog.push_back(entry);
+                }
+            } else if (!prov->HasAuthFailure()) {
+                SyncEngine::ListCatalogGames(prov.get(), catalog, /*forceRescan=*/false);
+                if (!hasReg) hasReg = SyncEngine::LoadRegistry(prov.get(), reg);
+            }
+
+            if (prov->HasAuthFailure()) {
+                Json::Value ae; ae.type = Json::Type::Bool; ae.boolVal = true;
+                root.objVal["auth_expired"] = ae;
+                root.objVal["auth_error"] = Json::String(prov->LastAuthError());
+                Json::Value okFalse; okFalse.type = Json::Type::Bool; okFalse.boolVal = false;
+                root.objVal["success"] = okFalse;
+                root.objVal["kind"] = Json::String("error");
+                root.objVal["error"] = Json::String("Authentication expired: " + prov->LastAuthError());
+            } else {
+                Json::Value gamesArr = Json::Array();
+                for (const auto& entry : catalog) {
+                    Json::Value g = Json::Object();
+                    g.objVal["system"] = Json::String(entry.system);
+                    g.objVal["profile"] = Json::String(entry.profile);
+                    g.objVal["game_id"] = Json::String(entry.gameId);
+                    g.objVal["cn"] = Json::Number(static_cast<double>(entry.cn));
+                    g.objVal["updated_at"] = Json::Number(static_cast<double>(entry.updatedAt));
+                    g.objVal["device_name"] = Json::String(entry.deviceName);
+                    g.objVal["platform"] = Json::String(entry.platform);
+                    g.objVal["title"] = Json::String(entry.title);
+                    g.objVal["file_count"] = Json::Number(static_cast<double>(entry.fileCount));
+                    gamesArr.arrVal.push_back(std::move(g));
+                }
+                root.objVal["games"] = std::move(gamesArr);
+                if (hasReg) {
+                    root.objVal["registry"] = Json::Parse(Format::SerializeRegistry(reg));
+                }
+            }
+        }
+
+        prov->Shutdown();
+        outJson = Json::Stringify(root);
+        return true;
+    }
+
+    if (cmd == "v4-detect-format" && args.size() >= 1) {
+        std::string err;
+        auto prov = OpenProvider(args[0], err);
+        if (!prov) { outJson = MakeError(err); return true; }
+        auto chk = SyncEngine::DetectCloudFormat(prov.get());
+        bool authExpired = prov->HasAuthFailure();
+        std::string authErr = prov->LastAuthError();
+        prov->Shutdown();
+
+        Json::Value root = Json::Object();
+        Json::Value ok; ok.type = Json::Type::Bool; ok.boolVal = (chk.kind != CloudFormatKind::Error && !authExpired);
+        root.objVal["success"] = ok;
+        root.objVal["kind"] = Json::String(authExpired ? "error" : FormatKindToStr(chk.kind));
+        root.objVal["version"] = Json::Number(chk.detectedVersion);
+        Json::Value accts = Json::Array();
+        for (const auto& a : chk.v3AccountIds) accts.arrVal.push_back(Json::String(a));
+        root.objVal["v3_accounts"] = std::move(accts);
+        if (authExpired) {
+            Json::Value ae; ae.type = Json::Type::Bool; ae.boolVal = true;
+            root.objVal["auth_expired"] = ae;
+            root.objVal["auth_error"] = Json::String(authErr);
+        }
         if (!chk.error.empty()) root.objVal["error"] = Json::String(chk.error);
         outJson = Json::Stringify(root);
         return true;
@@ -143,8 +231,8 @@ bool DispatchCommand(const std::string& cmd,
         if (!prov) { outJson = MakeError(err); return true; }
         DeviceInfo dev{args[1], args[2], args[3], 0};
         bool ok = SyncEngine::InitV4Cloud(prov.get(), dev);
+        outJson = ok ? "{\"success\":true}" : MakeError("Failed to initialize v4 cloud root", prov.get());
         prov->Shutdown();
-        outJson = ok ? "{\"success\":true}" : MakeError("Failed to initialize v4 cloud root");
         return true;
     }
 
@@ -154,8 +242,12 @@ bool DispatchCommand(const std::string& cmd,
         if (!prov) { outJson = MakeError(err); return true; }
         Registry reg;
         bool ok = SyncEngine::LoadRegistry(prov.get(), reg);
+        if (!ok) {
+            outJson = MakeError("Registry not found", prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
-        if (!ok) { outJson = MakeError("Registry not found"); return true; }
         outJson = "{\"success\":true,\"registry\":" + Format::SerializeRegistry(reg) + "}";
         return true;
     }
@@ -167,6 +259,11 @@ bool DispatchCommand(const std::string& cmd,
         bool forceRescan = (args.size() >= 2 && (args[1] == "1" || args[1] == "true" || args[1] == "rescan"));
         std::vector<GameCatalogEntry> catalog;
         SyncEngine::ListCatalogGames(prov.get(), catalog, forceRescan);
+        if (prov->HasAuthFailure()) {
+            outJson = MakeError("Authentication expired", prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
 
         Json::Value root = Json::Object();
@@ -198,11 +295,27 @@ bool DispatchCommand(const std::string& cmd,
         GameKey key{args[1], args[2], args[3]};
         V4GameState state;
         bool found = SyncEngine::FetchGameState(prov.get(), key, state);
-        prov->Shutdown();
-        if (!found) {
-            outJson = "{\"success\":true,\"found\":false}";
+        if (prov->HasAuthFailure()) {
+            outJson = MakeError("Authentication expired", prov.get());
+            prov->Shutdown();
             return true;
         }
+        if (!found) {
+            auto exists = prov->CheckExists(Paths::GameState(key));
+            if (prov->HasAuthFailure()) {
+                outJson = MakeError("Authentication expired", prov.get());
+                prov->Shutdown();
+                return true;
+            }
+            prov->Shutdown();
+            if (exists == ICloudProvider::ExistsStatus::Missing) {
+                outJson = "{\"success\":true,\"found\":false}";
+            } else {
+                outJson = MakeError("Could not reach cloud provider to read game state");
+            }
+            return true;
+        }
+        prov->Shutdown();
         outJson = "{\"success\":true,\"found\":true,\"state\":" + Format::SerializeGameState(state) + "}";
         return true;
     }
@@ -213,8 +326,12 @@ bool DispatchCommand(const std::string& cmd,
         if (!prov) { outJson = MakeError(err); return true; }
         GameKey key{args[1], args[2], args[3]};
         auto pr = SyncEngine::PullGame(prov.get(), key, args[4], args[5]);
+        if (!pr.ok) {
+            outJson = MakeError(pr.error, prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
-        if (!pr.ok) { outJson = MakeError(pr.error); return true; }
         outJson = "{\"success\":true,\"had_newer\":" + std::string(pr.hadNewer ? "true" : "false") +
                   ",\"cloud_cn\":" + std::to_string(pr.cloudCn) +
                   ",\"downloaded_blobs\":" + std::to_string(pr.downloadedBlobs) +
@@ -234,10 +351,13 @@ bool DispatchCommand(const std::string& cmd,
         if (args.size() >= 12) opts.forceBypassGuardrails = (args[11] == "1" || args[11] == "true");
         if (args.size() >= 13) opts.gameTitle = args[12];
         auto pr = SyncEngine::PushGame(prov.get(), key, args[4], args[5], opts);
+        bool authExpired = prov->HasAuthFailure();
+        std::string authErr = prov->LastAuthError();
         prov->Shutdown();
         if (!pr.ok) {
             outJson = "{\"success\":false,\"guardrail_triggered\":" +
                       std::string(pr.guardrailTriggered ? "true" : "false") +
+                      (authExpired ? (",\"auth_expired\":true,\"auth_error\":" + EscapeJson(authErr)) : "") +
                       ",\"error\":" + EscapeJson(pr.error) + "}";
             return true;
         }
@@ -258,8 +378,12 @@ bool DispatchCommand(const std::string& cmd,
         opts.device = DeviceInfo{args[7], args[8], args[9], 0};
         opts.source = "rollback";
         auto pr = SyncEngine::RollbackGame(prov.get(), key, targetCn, args[5], args[6], opts);
+        if (!pr.ok) {
+            outJson = MakeError(pr.error, prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
-        if (!pr.ok) { outJson = MakeError(pr.error); return true; }
         outJson = "{\"success\":true,\"new_cn\":" + std::to_string(pr.newCn) + "}";
         return true;
     }
@@ -272,8 +396,8 @@ bool DispatchCommand(const std::string& cmd,
         uint64_t targetCn = std::strtoull(args[4].c_str(), nullptr, 10);
         bool pinned = (args[5] == "1" || args[5] == "true");
         bool ok = SyncEngine::PinSnapshot(prov.get(), key, targetCn, pinned);
+        outJson = ok ? "{\"success\":true}" : MakeError("Failed to pin snapshot", prov.get());
         prov->Shutdown();
-        outJson = ok ? "{\"success\":true}" : MakeError("Failed to pin snapshot");
         return true;
     }
 
@@ -313,8 +437,12 @@ bool DispatchCommand(const std::string& cmd,
         int flushed = 0;
         bool ok = SyncEngine::AssignPendingProfile(prov.get(), args[1], args[2], args[3],
                                                    args[4], args[5], opts, &flushed);
+        if (!ok) {
+            outJson = MakeError("Failed to assign pending profile", prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
-        if (!ok) { outJson = MakeError("Failed to assign pending profile"); return true; }
         outJson = "{\"success\":true,\"flushed_games\":" + std::to_string(flushed) + "}";
         return true;
     }
@@ -325,8 +453,8 @@ bool DispatchCommand(const std::string& cmd,
         if (!prov) { outJson = MakeError(err); return true; }
         Registry reg;
         if (!SyncEngine::LoadRegistry(prov.get(), reg)) {
+            outJson = MakeError("Registry not found", prov.get());
             prov->Shutdown();
-            outJson = MakeError("Registry not found");
             return true;
         }
         std::string key = args[1] + "/" + args[2];
@@ -343,8 +471,8 @@ bool DispatchCommand(const std::string& cmd,
             std::vector<uint8_t> bytes(profJson.begin(), profJson.end());
             prov->Upload(Paths::ProfileMeta(args[1], args[2]), bytes.data(), bytes.size());
         }
+        outJson = ok ? "{\"success\":true}" : MakeError("Failed to save renamed profile", prov.get());
         prov->Shutdown();
-        outJson = ok ? "{\"success\":true}" : MakeError("Failed to save renamed profile");
         return true;
     }
 
@@ -360,8 +488,8 @@ bool DispatchCommand(const std::string& cmd,
         s.platform = args[8];
         s.source = args[9];
         bool ok = SyncEngine::RecordSession(prov.get(), args[1], args[2], args[3], s);
+        outJson = ok ? "{\"success\":true}" : MakeError("Failed to record session", prov.get());
         prov->Shutdown();
-        outJson = ok ? "{\"success\":true}" : MakeError("Failed to record session");
         return true;
     }
 
@@ -372,6 +500,11 @@ bool DispatchCommand(const std::string& cmd,
         int year = std::atoi(args[3].c_str());
         std::vector<ActivitySession> sessions;
         SyncEngine::LoadActivityYear(prov.get(), args[1], args[2], year, sessions);
+        if (prov->HasAuthFailure()) {
+            outJson = MakeError("Authentication expired", prov.get());
+            prov->Shutdown();
+            return true;
+        }
         prov->Shutdown();
         outJson = "{\"success\":true,\"activity\":" + Format::SerializeActivitySessions(sessions) + "}";
         return true;
@@ -384,8 +517,13 @@ bool DispatchCommand(const std::string& cmd,
         std::vector<uint8_t> raw;
         bool found = prov->Download(Paths::ProfileStats(args[1], args[2]), raw) && !raw.empty();
         // Fallback to v3 <profile>/0/stats.json if v4 stats.json isn't present yet
-        if (!found && args[1] == "steam") {
+        if (!found && !prov->HasAuthFailure() && args[1] == "steam") {
             found = prov->Download(args[2] + "/0/stats.json", raw) && !raw.empty();
+        }
+        if (prov->HasAuthFailure()) {
+            outJson = MakeError("Authentication expired", prov.get());
+            prov->Shutdown();
+            return true;
         }
         prov->Shutdown();
         if (!found) {

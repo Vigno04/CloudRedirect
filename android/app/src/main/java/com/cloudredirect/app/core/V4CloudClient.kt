@@ -30,6 +30,21 @@ class V4CloudClient(context: Context) {
         private fun sanitizeKey(raw: String): String =
             raw.lowercase().replace(Regex("[^a-z0-9_-]"), "_").ifBlank { "default" }
 
+        private const val STEAM_ID64_BASE = 76561197960265728L
+        private val STEAM_ID64_RE = Regex("7656119\\d{10}")
+
+        /**
+         * Extracts a Steam3 account ID from a path containing a 64-bit SteamID
+         * (e.g. `My Games/DRAGON QUEST.../Steam/76561198302610528` -> `"342344800"`).
+         */
+        internal fun extractSteamAccountIdFromSubPath(subPath: String?): String? {
+            if (subPath.isNullOrBlank()) return null
+            val match = STEAM_ID64_RE.find(subPath) ?: return null
+            val id64 = match.value.toLongOrNull() ?: return null
+            if (id64 <= STEAM_ID64_BASE) return null
+            return (id64 - STEAM_ID64_BASE).toString()
+        }
+
         internal fun writeTextAtomically(target: File, text: String, ownerOnly: Boolean = false) {
             target.parentFile?.mkdirs()
             val tmp = File(target.parentFile, "${target.name}.${UUID.randomUUID().toString().take(8)}.tmp")
@@ -66,6 +81,9 @@ class V4CloudClient(context: Context) {
     private fun gamesCacheFile(provider: String): File =
         File(v4LocalRoot, "cache_games_${sanitizeKey(provider)}.json")
 
+    private fun registryCacheFile(provider: String): File =
+        File(v4LocalRoot, "cache_registry_${sanitizeKey(provider)}.json")
+
     fun loadCachedGamesJson(provider: String = activeProvider): JSONArray? {
         val f = gamesCacheFile(provider)
         if (!f.isFile) return null
@@ -76,6 +94,214 @@ class V4CloudClient(context: Context) {
         runCatching {
             writeTextAtomically(gamesCacheFile(provider), arr.toString())
         }
+    }
+
+    fun loadCachedRegistryJson(provider: String = activeProvider): JSONObject? {
+        val f = registryCacheFile(provider)
+        if (!f.isFile) return null
+        return runCatching { JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull()
+    }
+
+    fun saveCachedRegistryJson(provider: String = activeProvider, obj: JSONObject) {
+        runCatching {
+            writeTextAtomically(registryCacheFile(provider), obj.toString())
+        }
+    }
+
+    fun lastKnownAuthenticated(provider: String = activeProvider): Boolean =
+        prefs.getBoolean("last_auth_ok_${sanitizeKey(provider)}", false)
+
+    fun lastKnownFormatKind(provider: String = activeProvider): String =
+        prefs.getString("last_format_kind_${sanitizeKey(provider)}", "").orEmpty()
+
+    fun isAuthExpiredFlag(provider: String = activeProvider): Boolean =
+        prefs.getBoolean("auth_expired_${sanitizeKey(provider)}", false)
+
+    fun lastAuthError(provider: String = activeProvider): String =
+        prefs.getString("last_auth_error_${sanitizeKey(provider)}", "").orEmpty()
+
+    fun lastSyncedAtMs(provider: String = activeProvider): Long =
+        prefs.getLong("last_synced_ms_${sanitizeKey(provider)}", 0L)
+
+    private fun lastSyncedCnKey(provider: String, system: String, profile: String, gameId: String): String =
+        "last_cn_${sanitizeKey(provider)}_${sanitizeKey(system)}_${sanitizeKey(profile)}_${sanitizeKey(gameId)}"
+
+    fun getLastSyncedCn(
+        system: String,
+        profile: String,
+        gameId: String,
+        provider: String = activeProvider
+    ): Long {
+        if (profile.isBlank() || gameId.isBlank()) return 0L
+        return prefs.getLong(lastSyncedCnKey(provider, system, profile, gameId), 0L)
+    }
+
+    fun setLastSyncedCn(
+        system: String,
+        profile: String,
+        gameId: String,
+        cn: Long,
+        provider: String = activeProvider
+    ) {
+        if (profile.isBlank() || gameId.isBlank() || cn <= 0L) return
+        prefs.edit().putLong(lastSyncedCnKey(provider, system, profile, gameId), cn).apply()
+    }
+
+    private fun resolveFallbackSteamProfile(gameId: String?, provider: String): String? {
+        // 1. Prefer an exact cached game match if present
+        val cachedGames = loadCachedGamesJson(provider)
+        if (cachedGames != null) {
+            val steamProfiles = linkedSetOf<String>()
+            for (i in 0 until cachedGames.length()) {
+                val o = cachedGames.optJSONObject(i) ?: continue
+                if (!o.optString("system").equals("steam", ignoreCase = true)) continue
+                val prof = o.optString("profile").trim()
+                if (prof.isBlank()) continue
+                if (!gameId.isNullOrBlank() && o.optString("game_id") == gameId) {
+                    return prof
+                }
+                steamProfiles.add(prof)
+            }
+            if (steamProfiles.size == 1) return steamProfiles.first()
+        }
+        // 2. Fall back to a single Steam profile in cached registry.json
+        val regProfiles = loadCachedRegistryJson(provider)?.optJSONObject("profiles")
+        if (regProfiles != null) {
+            val steamProfiles = linkedSetOf<String>()
+            val keys = regProfiles.keys()
+            while (keys.hasNext()) {
+                val po = regProfiles.optJSONObject(keys.next()) ?: continue
+                if (!po.optString("system").equals("steam", ignoreCase = true)) continue
+                val pid = po.optString("profile_id").trim()
+                if (pid.isNotBlank()) steamProfiles.add(pid)
+            }
+            if (steamProfiles.size == 1) return steamProfiles.first()
+        }
+        return null
+    }
+
+    fun saveConnectionSnapshot(provider: String = activeProvider, authenticated: Boolean, formatKind: String) {
+        val k = sanitizeKey(provider)
+        prefs.edit()
+            .putBoolean("last_auth_ok_$k", authenticated)
+            .putString("last_format_kind_$k", formatKind)
+            .apply {
+                if (authenticated) {
+                    putBoolean("auth_expired_$k", false)
+                    putString("last_auth_error_$k", "")
+                    putLong("last_synced_ms_$k", System.currentTimeMillis())
+                }
+            }
+            .apply()
+    }
+
+    fun markAuthExpired(reason: String, provider: String = activeProvider) {
+        val k = sanitizeKey(provider)
+        prefs.edit()
+            .putBoolean("last_auth_ok_$k", false)
+            .putBoolean("auth_expired_$k", true)
+            .putString("last_auth_error_$k", reason.take(300))
+            .apply()
+    }
+
+    fun clearAuthExpired(provider: String = activeProvider) {
+        val k = sanitizeKey(provider)
+        prefs.edit()
+            .putBoolean("auth_expired_$k", false)
+            .putString("last_auth_error_$k", "")
+            .apply()
+    }
+
+    fun isNetworkConnected(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    fun isAuthExpiredResult(json: JSONObject): Boolean {
+        if (json.optBoolean("auth_expired", false)) return true
+        val err = json.optString("error").lowercase()
+        val authErr = json.optString("auth_error").lowercase()
+        val combined = "$err $authErr"
+        return combined.contains("auth_expired") ||
+            combined.contains("invalid_grant") ||
+            combined.contains("authentication expired") ||
+            combined.contains("token has been expired") ||
+            combined.contains("token expired") ||
+            combined.contains("401 unauthorized") ||
+            combined.contains("not authenticated")
+    }
+
+    data class ProfileResolution(
+        val profileId: String? = null,
+        val authExpired: Boolean = false,
+        val networkError: Boolean = false,
+        val error: String = ""
+    )
+
+    private fun lookupProfileInRegistryObj(reg: JSONObject?, system: String, localProfileId: String): String? {
+        val profiles = reg?.optJSONObject("profiles") ?: return null
+        val keys = profiles.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val p = profiles.optJSONObject(k) ?: continue
+            if (!p.optString("system").equals(system, ignoreCase = true)) continue
+            val map = p.optJSONObject("device_local_ids") ?: continue
+            if (map.optString(deviceId) == localProfileId) {
+                return p.optString("profile_id").ifBlank { null }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolves an emulator's local profile ID to a cloud profile ID using the local cached
+     * registry first (0 network calls, works offline / when OAuth expired), falling back to
+     * the cloud registry only when not found locally.
+     */
+    suspend fun resolveCloudProfileOfflineFirst(
+        system: String,
+        localProfileId: String,
+        subPath: String? = null,
+        gameId: String? = null,
+        provider: String = activeProvider
+    ): ProfileResolution {
+        if (system.equals("steam", ignoreCase = true)) {
+            val resolved = localProfileId.ifBlank {
+                extractSteamAccountIdFromSubPath(subPath)
+                    ?: resolveFallbackSteamProfile(gameId, provider)
+            }
+            return ProfileResolution(profileId = resolved)
+        }
+        if (localProfileId.isBlank()) return ProfileResolution()
+
+        // 1. Instant offline lookup in cached registry.json
+        lookupProfileInRegistryObj(loadCachedRegistryJson(provider), system, localProfileId)?.let {
+            return ProfileResolution(profileId = it)
+        }
+
+        // 2. Not in local cache -> try cloud registry if network available
+        if (!isNetworkConnected()) {
+            return ProfileResolution(networkError = true, error = "Device is offline")
+        }
+        val regRes = getRegistry(provider)
+        if (isAuthExpiredResult(regRes)) {
+            val err = regRes.optString("auth_error").ifBlank { regRes.optString("error", "Authentication expired") }
+            return ProfileResolution(authExpired = true, error = err)
+        }
+        val regObj = regRes.optJSONObject("registry")
+        if (regObj != null) {
+            saveCachedRegistryJson(provider, regObj)
+            return ProfileResolution(profileId = lookupProfileInRegistryObj(regObj, system, localProfileId))
+        }
+        if (!regRes.optBoolean("success", false)) {
+            val err = regRes.optString("error")
+            // "Registry not found" on a fresh cloud means unmapped; anything else is a reachability error
+            val isUnreachable = !err.contains("Registry not found", ignoreCase = true)
+            return ProfileResolution(networkError = isUnreachable, error = err)
+        }
+        return ProfileResolution()
     }
 
     val activeProvider: String
@@ -156,6 +382,9 @@ class V4CloudClient(context: Context) {
 
     suspend fun authStatus(provider: String = activeProvider): JSONObject =
         runCmd("auth-status", provider)
+
+    suspend fun bootstrap(provider: String = activeProvider): JSONObject =
+        runCmd("v4-bootstrap", provider)
 
     suspend fun detectFormat(provider: String = activeProvider): JSONObject =
         runCmd("v4-detect-format", provider)

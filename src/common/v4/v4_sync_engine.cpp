@@ -149,6 +149,11 @@ CloudFormatCheck SyncEngine::DetectCloudFormat(ICloudProvider* prov) {
         }
         return res;
     }
+    if (prov->HasAuthFailure()) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "auth_expired: " + prov->LastAuthError();
+        return res;
+    }
 
     // 2. Fast check: FORMAT_VERSION.txt (1 GET)
     std::string verText;
@@ -176,9 +181,38 @@ CloudFormatCheck SyncEngine::DetectCloudFormat(ICloudProvider* prov) {
         }
         return res;
     }
+    if (prov->HasAuthFailure()) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "auth_expired: " + prov->LastAuthError();
+        return res;
+    }
+
+    // Verify whether FORMAT_VERSION.txt is genuinely absent vs unreachable/auth-failed
+    // so an offline phone or expired OAuth token is NEVER misreported as an empty cloud!
+    auto verExists = prov->CheckExists(Paths::kFormatVersionFile);
+    if (prov->HasAuthFailure()) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "auth_expired: " + prov->LastAuthError();
+        return res;
+    }
+    if (verExists == ICloudProvider::ExistsStatus::Error) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "Could not reach cloud provider (network or server error)";
+        return res;
+    }
+    if (verExists == ICloudProvider::ExistsStatus::Exists) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "FORMAT_VERSION.txt exists but could not be downloaded";
+        return res;
+    }
 
     // 3. No FORMAT_VERSION.txt: check root folders for legacy v3 numeric <accountId>/ directories
     auto folders = prov->ListSubfolders("");
+    if (prov->HasAuthFailure()) {
+        res.kind = CloudFormatKind::Error;
+        res.error = "auth_expired: " + prov->LastAuthError();
+        return res;
+    }
     bool hasSystems = false;
     for (const auto& f : folders) {
         if (f == "systems") hasSystems = true;
@@ -624,7 +658,18 @@ PullResult SyncEngine::PullGame(ICloudProvider* prov,
     // 1 GET for HEAD state.json
     V4GameState cloudState;
     if (!FetchGameState(prov, key, cloudState)) {
-        res.error = "Cloud state not found";
+        if (prov->HasAuthFailure()) {
+            res.error = "Authentication expired: " + prov->LastAuthError();
+        } else {
+            auto st = prov->CheckExists(Paths::GameState(key));
+            if (prov->HasAuthFailure()) {
+                res.error = "Authentication expired: " + prov->LastAuthError();
+            } else if (st == ICloudProvider::ExistsStatus::Error) {
+                res.error = "Could not reach cloud provider (network or server error)";
+            } else {
+                res.error = "Cloud state not found";
+            }
+        }
         return res;
     }
     res.cloudCn = cloudState.cn;
@@ -710,7 +755,11 @@ PullResult SyncEngine::PullGame(ICloudProvider* prov,
 
         if (failed.load(std::memory_order_acquire)) {
             cleanupStaging();
-            res.error = firstError.empty() ? "Failed to download one or more blobs" : firstError;
+            if (prov->HasAuthFailure()) {
+                res.error = "Authentication expired: " + prov->LastAuthError();
+            } else {
+                res.error = firstError.empty() ? "Failed to download one or more blobs" : firstError;
+            }
             return res;
         }
         stagedToPromote.reserve(tasks.size());
@@ -913,6 +962,10 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
     // 1. Fetch existing cloud HEAD (if any)
     V4GameState prevState;
     bool hasPrev = FetchGameState(prov, key, prevState);
+    if (!hasPrev && prov->HasAuthFailure()) {
+        res.error = "Authentication expired: " + prov->LastAuthError();
+        return res;
+    }
 
     // 2. Build known SHAs from previous HEAD so unchanged files don't stay buffered in RAM.
     std::unordered_map<std::string, BlobFileEntry> knownShas;
@@ -1044,7 +1097,9 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
 
     if (!batch.empty()) {
         if (!prov->UploadBatch(batch)) {
-            res.error = "Failed to upload one or more blobs";
+            res.error = prov->HasAuthFailure()
+                ? ("Authentication expired: " + prov->LastAuthError())
+                : "Failed to upload one or more blobs";
             return res;
         }
         res.uploadedBlobs = static_cast<int>(batch.size());
@@ -1068,7 +1123,9 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
 
     const std::string snapJson = Format::SerializeSnapshot(snap);
     if (!UploadString(prov, Paths::SnapshotFile(key, newCn), snapJson)) {
-        res.error = "Failed to upload snapshot " + std::to_string(newCn);
+        res.error = prov->HasAuthFailure()
+            ? ("Authentication expired: " + prov->LastAuthError())
+            : ("Failed to upload snapshot " + std::to_string(newCn));
         return res;
     }
     SaveLocalCachedSnapshot(localV4Root, key, newCn, snapJson);
@@ -1093,7 +1150,9 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
     }
 
     if (!UploadString(prov, Paths::GameState(key), Format::SerializeGameState(newState))) {
-        res.error = "Failed to upload state.json";
+        res.error = prov->HasAuthFailure()
+            ? ("Authentication expired: " + prov->LastAuthError())
+            : "Failed to upload state.json";
         return res;
     }
 

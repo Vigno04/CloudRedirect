@@ -22,6 +22,11 @@ public:
 
     virtual bool IsAuthenticated() const = 0;
 
+    // Returns true if the provider encountered a permanent authentication failure
+    // (e.g. OAuth refresh token expired/revoked with invalid_grant or HTTP 401).
+    virtual bool HasAuthFailure() const { return false; }
+    virtual std::string LastAuthError() const { return {}; }
+
     virtual bool Upload(const std::string& path,
                         const uint8_t* data, size_t len) = 0;
 

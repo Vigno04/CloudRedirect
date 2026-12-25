@@ -420,6 +420,41 @@ int main() {
         CHECK(preBlocked.blocked);
     }
 
+    // 8. DetectCloudFormat must NEVER misreport auth failure or network error as Empty!
+    {
+        class FailingMockProvider final : public ICloudProvider {
+        public:
+            bool authFailed = false;
+            std::string authErr;
+            ExistsStatus existsMode = ExistsStatus::Error;
+
+            const char* Name() const override { return "MockFail"; }
+            bool Init(const std::string&) override { return true; }
+            void Shutdown() override {}
+            bool IsAuthenticated() const override { return true; }
+            bool HasAuthFailure() const override { return authFailed; }
+            std::string LastAuthError() const override { return authErr; }
+            bool Upload(const std::string&, const uint8_t*, size_t) override { return false; }
+            bool Download(const std::string&, std::vector<uint8_t>&) override { return false; }
+            bool Remove(const std::string&) override { return false; }
+            ExistsStatus CheckExists(const std::string&) override { return existsMode; }
+            std::vector<FileInfo> List(const std::string&) override { return {}; }
+        };
+
+        FailingMockProvider authProv;
+        authProv.authFailed = true;
+        authProv.authErr = "invalid_grant: Token has been expired or revoked.";
+        auto chkAuth = SyncEngine::DetectCloudFormat(&authProv);
+        CHECK(chkAuth.kind == CloudFormatKind::Error);
+        CHECK(chkAuth.error.find("auth_expired") != std::string::npos);
+
+        FailingMockProvider netProv;
+        netProv.authFailed = false;
+        netProv.existsMode = ICloudProvider::ExistsStatus::Error;
+        auto chkNet = SyncEngine::DetectCloudFormat(&netProv);
+        CHECK(chkNet.kind == CloudFormatKind::Error);
+    }
+
     fs::remove_all(root, ec);
 
     if (g_failures == 0) {

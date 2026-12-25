@@ -39,8 +39,18 @@
   </recommends>
   
   <content_rating type="oars-1.1" />
+
+  <categories>
+    <category>Utility</category>
+    <category>Game</category>
+  </categories>
   
   <releases>
+    <release version="4.2.1" date="2026-12-25">
+      <description>
+        <p>Android sync reliability hotfix: instant cached startup, durable on-device pending-upload outbox with automatic retry, high-priority auth-expiry and offline notifications, and interactive cloud-vs-local save conflict resolution.</p>
+      </description>
+    </release>
     <release version="4.2.0" date="2026-12-25">
       <description>
         <p>Cross-platform security hardening, hot-path performance optimizations, modular C++ and Android UI architecture, and expanded test coverage.</p>

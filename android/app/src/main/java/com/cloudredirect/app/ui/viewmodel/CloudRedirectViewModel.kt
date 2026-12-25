@@ -6,6 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.cloudredirect.app.R
 import com.cloudredirect.app.core.MigrationRunner
 import com.cloudredirect.app.core.OAuthProviderService
+import com.cloudredirect.app.core.PendingUploadItem
+import com.cloudredirect.app.core.PendingUploadManager
+import com.cloudredirect.app.core.PendingUploadStore
+import com.cloudredirect.app.core.SyncNotificationManager
 import com.cloudredirect.app.core.V4CloudClient
 import com.cloudredirect.app.security.AppApprovalStore
 import com.cloudredirect.app.security.ApprovedApp
@@ -19,6 +23,9 @@ import com.cloudredirect.app.ui.model.PendingLimboProfile
 import com.cloudredirect.app.ui.model.parseProfileStatsMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,13 +39,19 @@ import java.util.Calendar
 data class CloudRedirectUiState(
     val activeProvider: String = "gdrive",
     val isAuthenticated: Boolean = false,
+    val authExpired: Boolean = false,
+    val authError: String = "",
+    val connectionError: String = "",
     val formatKind: String = "checking",
     val v3Accounts: List<String> = emptyList(),
     val statusMessage: String = "",
     val isErrorBanner: Boolean = false,
     val isBusy: Boolean = false,
+    val isSyncing: Boolean = false,
+    val isFlushingPending: Boolean = false,
     val games: List<GameSummary> = emptyList(),
     val statsByApp: Map<String, AppStatsSummary> = emptyMap(),
+    val pendingUploads: List<PendingUploadItem> = emptyList(),
     val pendingApps: List<PendingAppRequest> = emptyList(),
     val approvedApps: List<ApprovedApp> = emptyList(),
     val blockedApps: List<BlockedApp> = emptyList(),
@@ -53,40 +66,58 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
     val client = V4CloudClient(application)
     val oauth = OAuthProviderService(application)
 
-    private val _uiState = MutableStateFlow(
-        CloudRedirectUiState(
-            activeProvider = client.activeProvider,
-            wifiOnlyLargeFiles = client.wifiOnlyLargeFiles
-        )
-    )
+    private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<CloudRedirectUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
     private var activityJob: Job? = null
+    private var flushJob: Job? = null
     private var activityLoadedForProvider: String? = null
 
     init {
         hydrateFromDiskCache(client.activeProvider)
-        refreshAll()
+        refreshAll(userInitiated = false)
     }
 
     private fun appCtx() = getApplication<Application>()
 
+    private fun buildInitialUiState(): CloudRedirectUiState {
+        val prov = client.activeProvider
+        val lastAuth = client.lastKnownAuthenticated(prov)
+        val lastFormat = client.lastKnownFormatKind(prov)
+        val authExp = client.isAuthExpiredFlag(prov)
+        val authErr = client.lastAuthError(prov)
+        return CloudRedirectUiState(
+            activeProvider = prov,
+            isAuthenticated = lastAuth && !authExp,
+            authExpired = authExp,
+            authError = authErr,
+            formatKind = if (lastFormat.isNotBlank()) lastFormat else if (authExp) "auth_expired" else "checking",
+            wifiOnlyLargeFiles = client.wifiOnlyLargeFiles
+        )
+    }
+
     private fun hydrateFromDiskCache(provider: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val cachedGames = parseCachedGames(provider)
+            val cachedProfiles = parseProfilesFromRegistry(client.loadCachedRegistryJson(provider))
             val cachedStats = parseProfileStatsMap(client.loadCachedStatsJson(provider))
             val pending = AppApprovalStore.listPending(appCtx())
             val approved = AppApprovalStore.listApproved(appCtx())
             val blocked = AppApprovalStore.listBlocked(appCtx())
+            val queued = PendingUploadStore.listAll(appCtx())
+            val limbo = loadLimboProfiles()
             _uiState.update { st ->
                 if (st.activeProvider != provider) st
                 else st.copy(
                     games = if (st.games.isEmpty()) cachedGames else st.games,
+                    cloudProfiles = if (st.cloudProfiles.isEmpty()) cachedProfiles else st.cloudProfiles,
                     statsByApp = if (st.statsByApp.isEmpty()) cachedStats else st.statsByApp,
+                    pendingUploads = queued,
                     pendingApps = pending,
                     approvedApps = approved,
-                    blockedApps = blocked
+                    blockedApps = blocked,
+                    limboProfiles = limbo
                 )
             }
         }
@@ -94,16 +125,24 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
 
     fun refreshLocalSecurityAndLimbo() {
         viewModelScope.launch(Dispatchers.IO) {
+            val prov = _uiState.value.activeProvider
             val pending = AppApprovalStore.listPending(appCtx())
             val approved = AppApprovalStore.listApproved(appCtx())
             val blocked = AppApprovalStore.listBlocked(appCtx())
             val limbo = loadLimboProfiles()
-            _uiState.update {
-                it.copy(
+            val queued = PendingUploadStore.listAll(appCtx())
+            val authExp = client.isAuthExpiredFlag(prov)
+            val authErr = client.lastAuthError(prov)
+            _uiState.update { st ->
+                st.copy(
                     pendingApps = pending,
                     approvedApps = approved,
                     blockedApps = blocked,
-                    limboProfiles = limbo
+                    limboProfiles = limbo,
+                    pendingUploads = queued,
+                    authExpired = if (authExp) true else st.authExpired,
+                    authError = if (authExp && authErr.isNotBlank()) authErr else st.authError,
+                    isAuthenticated = if (authExp) false else st.isAuthenticated
                 )
             }
         }
@@ -134,6 +173,17 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
         )
     }
 
+    fun reauthenticateOAuthActiveProvider() {
+        val prov = _uiState.value.activeProvider.lowercase()
+        if (prov == "gdrive" || prov == "onedrive") {
+            switchAndAuthorizeOAuth(
+                prov,
+                if (prov == "gdrive") appCtx().getString(R.string.android_opening_gdrive_login)
+                else appCtx().getString(R.string.android_opening_provider_login, prov.uppercase())
+            )
+        }
+    }
+
     private fun switchAndAuthorizeOAuth(provider: String, statusText: String) {
         client.setActiveProvider(provider)
         activityLoadedForProvider = null
@@ -149,10 +199,17 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             val res = oauth.authorizeOAuth(provider)
             res.fold(
-                onSuccess = { setStatus(it, error = false) },
-                onFailure = { setStatus(appCtx().getString(R.string.android_login_error, it.message ?: ""), error = true) }
+                onSuccess = {
+                    client.clearAuthExpired(provider)
+                    SyncNotificationManager.cancelAuthExpired(appCtx())
+                    _uiState.update { st -> st.copy(authExpired = false, authError = "", connectionError = "") }
+                    setStatus(it, error = false)
+                },
+                onFailure = {
+                    setStatus(appCtx().getString(R.string.android_login_error, it.message ?: ""), error = true)
+                }
             )
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
@@ -161,11 +218,13 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
             withContext(Dispatchers.IO) {
                 oauth.saveR2Credentials(accountId, accessKey, secret, bucket, endpoint)
                 client.setActiveProvider("r2")
+                client.clearAuthExpired("r2")
+                SyncNotificationManager.cancelAuthExpired(appCtx())
             }
             activityLoadedForProvider = null
-            _uiState.update { it.copy(activeProvider = "r2", activityRows = emptyList()) }
+            _uiState.update { it.copy(activeProvider = "r2", authExpired = false, authError = "", connectionError = "", activityRows = emptyList()) }
             setStatus(appCtx().getString(R.string.android_r2_saved))
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
@@ -174,11 +233,13 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
             withContext(Dispatchers.IO) {
                 oauth.saveS3Credentials(endpoint, region, bucket, accessKey, secret, prefix)
                 client.setActiveProvider("s3")
+                client.clearAuthExpired("s3")
+                SyncNotificationManager.cancelAuthExpired(appCtx())
             }
             activityLoadedForProvider = null
-            _uiState.update { it.copy(activeProvider = "s3", activityRows = emptyList()) }
+            _uiState.update { it.copy(activeProvider = "s3", authExpired = false, authError = "", connectionError = "", activityRows = emptyList()) }
             setStatus(appCtx().getString(R.string.android_s3_saved))
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
@@ -187,11 +248,104 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
             withContext(Dispatchers.IO) {
                 oauth.saveWebDavCredentials(url, username, password)
                 client.setActiveProvider("webdav")
+                client.clearAuthExpired("webdav")
+                SyncNotificationManager.cancelAuthExpired(appCtx())
             }
             activityLoadedForProvider = null
-            _uiState.update { it.copy(activeProvider = "webdav", activityRows = emptyList()) }
+            _uiState.update { it.copy(activeProvider = "webdav", authExpired = false, authError = "", connectionError = "", activityRows = emptyList()) }
             setStatus(appCtx().getString(R.string.android_web_dav_saved))
-            refreshAll()
+            refreshAll(userInitiated = true)
+        }
+    }
+
+    fun retryPendingUploads(notifyOnRecovery: Boolean = false) {
+        if (flushJob?.isActive == true) return
+        flushJob = viewModelScope.launch {
+            _uiState.update { it.copy(isFlushingPending = true) }
+            val summary = PendingUploadManager.flushAll(appCtx(), client, notifyOnRecovery = notifyOnRecovery)
+            val remainingList = withContext(Dispatchers.IO) { PendingUploadStore.listAll(appCtx()) }
+            _uiState.update { st ->
+                st.copy(
+                    isFlushingPending = false,
+                    pendingUploads = remainingList,
+                    authExpired = if (summary.authExpired) true else st.authExpired,
+                    authError = if (summary.authExpired) summary.authError else st.authError,
+                    isAuthenticated = if (summary.authExpired) false else st.isAuthenticated
+                )
+            }
+            when {
+                summary.uploaded > 0 && summary.remaining == 0 -> {
+                    setStatus(appCtx().getString(R.string.android_pending_uploaded_all, summary.uploaded.toString()), error = false)
+                    refreshAll(userInitiated = false)
+                }
+                summary.uploaded > 0 -> {
+                    setStatus(
+                        appCtx().getString(
+                            R.string.android_pending_uploaded_partial,
+                            summary.uploaded.toString(),
+                            summary.remaining.toString()
+                        ),
+                        error = false
+                    )
+                    refreshAll(userInitiated = false)
+                }
+                summary.authExpired -> {
+                    setStatus(appCtx().getString(R.string.android_auth_expired_banner_desc, _uiState.value.activeProvider.uppercase()), error = true)
+                }
+                summary.conflictCount > 0 -> {
+                    // Conflict dialog will automatically open for user choice
+                }
+                summary.lastError.isNotBlank() -> {
+                    setStatus(appCtx().getString(R.string.android_push_error, summary.lastError), error = true)
+                }
+            }
+        }
+    }
+
+    fun resolveConflictKeepLocal(item: PendingUploadItem) = forcePushPendingUpload(item)
+
+    fun resolveConflictKeepCloud(item: PendingUploadItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            PendingUploadStore.remove(appCtx(), item)
+            SyncNotificationManager.cancelGameSyncError(appCtx(), item.system, item.gameId)
+            val remaining = PendingUploadStore.listAll(appCtx())
+            if (remaining.isEmpty()) PendingUploadManager.cancelScheduledRetry(appCtx())
+            _uiState.update { it.copy(pendingUploads = remaining) }
+            setStatus(appCtx().getString(R.string.android_conflict_kept_cloud), error = false)
+        }
+    }
+
+    fun forcePushPendingUpload(item: PendingUploadItem) {
+        if (flushJob?.isActive == true) return
+        flushJob = viewModelScope.launch {
+            _uiState.update { it.copy(isFlushingPending = true) }
+            val summary = PendingUploadManager.flushSingleItem(appCtx(), client, item, forceBypassGuardrails = true)
+            val remainingList = withContext(Dispatchers.IO) { PendingUploadStore.listAll(appCtx()) }
+            _uiState.update { st ->
+                st.copy(
+                    isFlushingPending = false,
+                    pendingUploads = remainingList,
+                    authExpired = if (summary.authExpired) true else st.authExpired,
+                    authError = if (summary.authExpired) summary.authError else st.authError,
+                    isAuthenticated = if (summary.authExpired) false else st.isAuthenticated
+                )
+            }
+            if (summary.uploaded > 0) {
+                setStatus(appCtx().getString(R.string.android_pending_uploaded_all, "1"), error = false)
+                refreshAll(userInitiated = false)
+            } else if (summary.lastError.isNotBlank()) {
+                setStatus(appCtx().getString(R.string.android_push_error, summary.lastError), error = true)
+            }
+        }
+    }
+
+    fun discardPendingUpload(item: PendingUploadItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            PendingUploadStore.remove(appCtx(), item)
+            SyncNotificationManager.cancelGameSyncError(appCtx(), item.system, item.gameId)
+            val remaining = PendingUploadStore.listAll(appCtx())
+            if (remaining.isEmpty()) PendingUploadManager.cancelScheduledRetry(appCtx())
+            _uiState.update { it.copy(pendingUploads = remaining) }
         }
     }
 
@@ -206,14 +360,14 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                 else appCtx().getString(R.string.android_error_prefix, r.optString("error")),
                 error = !ok
             )
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
     fun startMigration(steamAccountId: String) {
         val prov = _uiState.value.activeProvider
         MigrationRunner.startMigration(appCtx(), prov, steamAccountId) {
-            refreshAll()
+            refreshAll(userInitiated = false)
         }
     }
 
@@ -229,7 +383,7 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
             viewModelScope.launch {
                 _uiState.update { it.copy(isBusy = true) }
                 client.listGames(st.activeProvider, forceRescan = true)
-                refreshAll()
+                refreshAll(userInitiated = true)
             }
         }
     }
@@ -254,7 +408,7 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                 else appCtx().getString(R.string.android_error_prefix, res.optString("error")),
                 error = !ok
             )
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
@@ -269,7 +423,7 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                 else appCtx().getString(R.string.android_rename_error, res.optString("error")),
                 error = !ok
             )
-            refreshAll()
+            refreshAll(userInitiated = true)
         }
     }
 
@@ -321,7 +475,7 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
 
     fun ensureActivityLoaded() {
         val st = _uiState.value
-        if (st.formatKind != "v4" || st.cloudProfiles.isEmpty()) return
+        if (st.formatKind != "v4" || st.cloudProfiles.isEmpty() || st.authExpired) return
         if (activityLoadedForProvider == st.activeProvider && st.activityRows.isNotEmpty()) return
         if (activityJob?.isActive == true) return
 
@@ -329,22 +483,29 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
         val profiles = st.cloudProfiles
         activityJob = viewModelScope.launch {
             val year = Calendar.getInstance().get(Calendar.YEAR)
-            val actList = mutableListOf<ActivityRow>()
-            for (prof in profiles) {
-                val actRes = client.getActivity(prof.system, prof.profileId, year, prov)
-                val sArr = actRes.optJSONObject("activity")?.optJSONArray("sessions") ?: continue
-                for (i in 0 until sArr.length()) {
-                    val so = sArr.optJSONObject(i) ?: continue
-                    actList.add(
-                        ActivityRow(
-                            gameId = so.optString("game"),
-                            startTs = so.optLong("start"),
-                            endTs = so.optLong("end"),
-                            platform = so.optString("platform"),
-                            source = so.optString("source")
-                        )
-                    )
-                }
+            val actList = coroutineScope {
+                profiles.map { prof ->
+                    async {
+                        val actRes = client.getActivity(prof.system, prof.profileId, year, prov)
+                        val rows = mutableListOf<ActivityRow>()
+                        val sArr = actRes.optJSONObject("activity")?.optJSONArray("sessions")
+                        if (sArr != null) {
+                            for (i in 0 until sArr.length()) {
+                                val so = sArr.optJSONObject(i) ?: continue
+                                rows.add(
+                                    ActivityRow(
+                                        gameId = so.optString("game"),
+                                        startTs = so.optLong("start"),
+                                        endTs = so.optLong("end"),
+                                        platform = so.optString("platform"),
+                                        source = so.optString("source")
+                                    )
+                                )
+                            }
+                        }
+                        rows
+                    }
+                }.awaitAll().flatten()
             }
             activityLoadedForProvider = prov
             _uiState.update { cur ->
@@ -353,17 +514,24 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    fun refreshAll() {
+    fun refreshAll(userInitiated: Boolean = true) {
         refreshJob?.cancel()
         val provider = _uiState.value.activeProvider
         refreshJob = viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true) }
+            val hasCachedContent = _uiState.value.games.isNotEmpty() || client.lastKnownAuthenticated(provider)
+            _uiState.update {
+                it.copy(
+                    isBusy = userInitiated || !hasCachedContent,
+                    isSyncing = !userInitiated && hasCachedContent
+                )
+            }
 
-            val (pending, approved, blocked) = withContext(Dispatchers.IO) {
-                Triple(
+            val (pending, approved, blocked, queued) = withContext(Dispatchers.IO) {
+                Quad(
                     AppApprovalStore.listPending(appCtx()),
                     AppApprovalStore.listApproved(appCtx()),
-                    AppApprovalStore.listBlocked(appCtx())
+                    AppApprovalStore.listBlocked(appCtx()),
+                    PendingUploadStore.listAll(appCtx())
                 )
             }
             val parsedLimbo = loadLimboProfiles()
@@ -372,32 +540,89 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                     pendingApps = pending,
                     approvedApps = approved,
                     blockedApps = blocked,
+                    pendingUploads = queued,
                     limboProfiles = parsedLimbo
                 )
             }
 
-            // Auth check (also verify tokens_gdrive.json matches any configured personal OAuth key)
+            // Local token presence check (fast, 0 network)
             val authRes = client.authStatus(provider)
             val customKeyOk = withContext(Dispatchers.IO) {
                 provider != "gdrive" || oauth.isGDriveTokenMatchingCustomKey()
             }
-            val authed = authRes.optBoolean("authenticated", false) && customKeyOk
-            if (!authed) {
-                _uiState.update {
-                    it.copy(
+            val hasLocalCreds = authRes.optBoolean("authenticated", false) && customKeyOk
+            if (!hasLocalCreds) {
+                val hadPriorSession = client.lastKnownAuthenticated(provider) || _uiState.value.games.isNotEmpty()
+                client.saveConnectionSnapshot(provider, authenticated = false, formatKind = "not_logged_in")
+                _uiState.update { st ->
+                    st.copy(
                         isAuthenticated = false,
+                        authExpired = hadPriorSession,
+                        authError = if (!customKeyOk) appCtx().getString(R.string.android_custom_oauth_mismatch) else "",
+                        connectionError = "",
                         formatKind = "not_logged_in",
-                        games = emptyList(),
-                        isBusy = false
+                        // Keep cached games visible if the user previously had saves on this provider
+                        games = if (hadPriorSession) st.games else emptyList(),
+                        isBusy = false,
+                        isSyncing = false
                     )
                 }
                 return@launch
             }
 
-            val fmt = client.detectFormat(provider)
-            val kind = fmt.optString("kind", "error")
+            // Offline fast-path: keep cached games/profiles visible and show a clear offline banner
+            if (!client.isNetworkConnected()) {
+                _uiState.update { st ->
+                    st.copy(
+                        connectionError = appCtx().getString(R.string.android_offline_error),
+                        isBusy = false,
+                        isSyncing = false
+                    )
+                }
+                return@launch
+            }
+
+            // Single-session bootstrap: detects format + loads registry & games in ONE provider lifecycle!
+            val boot = client.bootstrap(provider)
+            val bootAuthExpired = client.isAuthExpiredResult(boot)
+            if (bootAuthExpired) {
+                val errDetail = boot.optString("auth_error").ifBlank { boot.optString("error", "Session expired") }
+                client.markAuthExpired(errDetail, provider)
+                SyncNotificationManager.notifyAuthExpired(appCtx(), provider, errDetail, queued.size, force = false)
+                _uiState.update { st ->
+                    st.copy(
+                        isAuthenticated = false,
+                        authExpired = true,
+                        authError = errDetail,
+                        connectionError = "",
+                        formatKind = if (st.formatKind == "checking") "auth_expired" else st.formatKind,
+                        // NEVER wipe cached games or pending local saves when auth expires!
+                        isBusy = false,
+                        isSyncing = false
+                    )
+                }
+                return@launch
+            }
+
+            val kind = boot.optString("kind", "error")
+            if (kind == "error") {
+                val errDetail = boot.optString("error").ifBlank { appCtx().getString(R.string.android_cloud_unreachable) }
+                _uiState.update { st ->
+                    st.copy(
+                        connectionError = errDetail,
+                        isBusy = false,
+                        isSyncing = false
+                    )
+                }
+                return@launch
+            }
+
+            // Connection & auth verified!
+            client.saveConnectionSnapshot(provider, authenticated = true, formatKind = kind)
+            SyncNotificationManager.cancelAuthExpired(appCtx())
+
             if (kind == "v3" || kind == "migration_in_progress") {
-                val aArr = fmt.optJSONArray("v3_accounts")
+                val aArr = boot.optJSONArray("v3_accounts")
                 val accounts = mutableListOf<String>()
                 if (aArr != null) for (i in 0 until aArr.length()) accounts.add(aArr.optString(i))
 
@@ -431,15 +656,18 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
+                        authExpired = false,
+                        authError = "",
+                        connectionError = "",
                         formatKind = kind,
                         v3Accounts = accounts,
                         games = v3List,
-                        isBusy = false
+                        isBusy = false,
+                        isSyncing = false
                     )
                 }
             } else if (kind == "v4") {
-                val lg = client.listGames(provider)
-                val gArr = lg.optJSONArray("games")
+                val gArr = boot.optJSONArray("games")
                 val v4List = mutableListOf<GameSummary>()
                 if (gArr != null) {
                     for (i in 0 until gArr.length()) {
@@ -466,80 +694,110 @@ class CloudRedirectViewModel(application: Application) : AndroidViewModel(applic
                     }
                 }
                 val sortedGames = v4List.sortedByDescending { it.updatedAt }
-                withContext(Dispatchers.IO) { persistGamesCache(provider, sortedGames) }
+                val regObj = boot.optJSONObject("registry")
+                val rows = parseProfilesFromRegistry(regObj)
 
-                val regRes = client.getRegistry(provider)
-                val profsObj = regRes.optJSONObject("registry")?.optJSONObject("profiles")
-                val rows = mutableListOf<CloudProfileRow>()
-                if (profsObj != null) {
-                    val keys = profsObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val po = profsObj.optJSONObject(k) ?: continue
-                        val dm = mutableMapOf<String, String>()
-                        val dObj = po.optJSONObject("device_local_ids")
-                        if (dObj != null) {
-                            val dk = dObj.keys()
-                            while (dk.hasNext()) {
-                                val dKey = dk.next()
-                                dm[dKey] = dObj.optString(dKey)
-                            }
-                        }
-                        rows.add(
-                            CloudProfileRow(
-                                system = po.optString("system"),
-                                profileId = po.optString("profile_id"),
-                                displayName = po.optString("display_name"),
-                                mappedDevices = dm
-                            )
-                        )
-                    }
+                withContext(Dispatchers.IO) {
+                    persistGamesCache(provider, sortedGames)
+                    if (regObj != null) client.saveCachedRegistryJson(provider, regObj)
                 }
 
+                // Publish games & profiles IMMEDIATELY so the UI finishes loading without waiting for stats!
+                _uiState.update { st ->
+                    st.copy(
+                        isAuthenticated = true,
+                        authExpired = false,
+                        authError = "",
+                        connectionError = "",
+                        formatKind = kind,
+                        games = sortedGames,
+                        cloudProfiles = rows,
+                        isBusy = false,
+                        isSyncing = false
+                    )
+                }
+
+                // Auto-flush / confront any locally queued saves now that we have a confirmed healthy v4 connection
+                if (queued.any { !it.needsUserResolution }) {
+                    retryPendingUploads(notifyOnRecovery = false)
+                }
+
+                // Fetch per-profile stats in parallel in the background
                 val profilePairs = linkedSetOf<Pair<String, String>>()
                 rows.forEach { if (it.system.isNotBlank() && it.profileId.isNotBlank()) profilePairs.add(it.system to it.profileId) }
                 v4List.forEach { if (it.system.isNotBlank() && it.profile.isNotBlank()) profilePairs.add(it.system to it.profile) }
                 _uiState.value.v3Accounts.firstOrNull()?.takeIf { it.isNotBlank() }?.let { profilePairs.add("steam" to it) }
 
-                val mergedStatsJson = JSONObject()
-                val mergedStatsMap = mutableMapOf<String, AppStatsSummary>()
-                for ((sys, profId) in profilePairs) {
-                    val stRes = client.getProfileStats(sys, profId, provider)
-                    val stObj = stRes.optJSONObject("stats")
-                    if (stRes.optBoolean("found", false) && stObj != null) {
-                        val parsed = parseProfileStatsMap(stObj)
-                        mergedStatsMap.putAll(parsed)
-                        val kIt = stObj.keys()
-                        while (kIt.hasNext()) {
-                            val k = kIt.next()
-                            mergedStatsJson.put(k, stObj.opt(k))
+                if (profilePairs.isNotEmpty()) {
+                    val statResults = coroutineScope {
+                        profilePairs.map { (sys, profId) ->
+                            async { client.getProfileStats(sys, profId, provider) }
+                        }.awaitAll()
+                    }
+                    val mergedStatsJson = JSONObject()
+                    val mergedStatsMap = mutableMapOf<String, AppStatsSummary>()
+                    for (stRes in statResults) {
+                        val stObj = stRes.optJSONObject("stats")
+                        if (stRes.optBoolean("found", false) && stObj != null) {
+                            mergedStatsMap.putAll(parseProfileStatsMap(stObj))
+                            val kIt = stObj.keys()
+                            while (kIt.hasNext()) {
+                                val k = kIt.next()
+                                mergedStatsJson.put(k, stObj.opt(k))
+                            }
                         }
                     }
-                }
-                if (mergedStatsMap.isNotEmpty()) {
-                    withContext(Dispatchers.IO) { client.saveCachedStatsJson(provider, mergedStatsJson) }
-                }
-
-                _uiState.update { st ->
-                    st.copy(
-                        isAuthenticated = true,
-                        formatKind = kind,
-                        games = sortedGames,
-                        cloudProfiles = rows,
-                        statsByApp = if (mergedStatsMap.isNotEmpty()) mergedStatsMap else st.statsByApp,
-                        isBusy = false
-                    )
+                    if (mergedStatsMap.isNotEmpty()) {
+                        withContext(Dispatchers.IO) { client.saveCachedStatsJson(provider, mergedStatsJson) }
+                        _uiState.update { st ->
+                            if (st.activeProvider == provider) st.copy(statsByApp = mergedStatsMap) else st
+                        }
+                    }
                 }
             } else {
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
+                        authExpired = false,
+                        authError = "",
+                        connectionError = "",
                         formatKind = kind,
-                        isBusy = false
+                        isBusy = false,
+                        isSyncing = false
                     )
                 }
             }
         }
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun parseProfilesFromRegistry(regObj: JSONObject?): List<CloudProfileRow> {
+        val profsObj = regObj?.optJSONObject("profiles") ?: return emptyList()
+        val rows = mutableListOf<CloudProfileRow>()
+        val keys = profsObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val po = profsObj.optJSONObject(k) ?: continue
+            val dm = mutableMapOf<String, String>()
+            val dObj = po.optJSONObject("device_local_ids")
+            if (dObj != null) {
+                val dk = dObj.keys()
+                while (dk.hasNext()) {
+                    val dKey = dk.next()
+                    dm[dKey] = dObj.optString(dKey)
+                }
+            }
+            rows.add(
+                CloudProfileRow(
+                    system = po.optString("system"),
+                    profileId = po.optString("profile_id"),
+                    displayName = po.optString("display_name"),
+                    mappedDevices = dm
+                )
+            )
+        }
+        return rows
     }
 
     private suspend fun loadLimboProfiles(): List<PendingLimboProfile> {

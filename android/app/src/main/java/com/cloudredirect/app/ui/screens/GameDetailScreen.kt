@@ -24,7 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cloudredirect.app.R
+import com.cloudredirect.app.core.PendingUploadManager
+import com.cloudredirect.app.core.PendingUploadStore
 import com.cloudredirect.app.core.SteamMetadataStore
+import com.cloudredirect.app.core.SyncNotificationManager
 import com.cloudredirect.app.core.V4CloudClient
 import com.cloudredirect.app.ui.model.ActivityRow
 import com.cloudredirect.app.ui.model.AppStatsSummary
@@ -143,12 +146,47 @@ fun GameDetailScreen(
             )
             if (r.optBoolean("success")) {
                 conflictReason = null
-                msg = ctx.getString(R.string.android_push_completed, r.optLong("new_cn").toString())
+                val newCn = r.optLong("new_cn", 0L)
+                withContext(Dispatchers.IO) {
+                    if (newCn > 0L) {
+                        client.setLastSyncedCn(game.system, game.profile, game.gameId, newCn, activeProvider)
+                    }
+                    PendingUploadStore.findForGame(ctx, game.system, game.profile, null, game.gameId)?.let {
+                        PendingUploadStore.remove(ctx, it)
+                    }
+                    SyncNotificationManager.cancelGameSyncError(ctx, game.system, game.gameId)
+                    SyncNotificationManager.cancelAuthExpired(ctx)
+                    client.clearAuthExpired(activeProvider)
+                }
+                msg = ctx.getString(R.string.android_push_completed, newCn.toString())
                 loadTimeline()
             } else if (r.optBoolean("guardrail_triggered", false)) {
                 conflictReason = r.optString("error", ctx.getString(R.string.android_diff_detected))
             } else {
-                msg = ctx.getString(R.string.android_push_error, r.optString("error"))
+                val err = r.optString("error").ifBlank { "Upload failed" }
+                val authExp = client.isAuthExpiredResult(r)
+                withContext(Dispatchers.IO) {
+                    val baseCn = client.getLastSyncedCn(game.system, game.profile, game.gameId, activeProvider)
+                    PendingUploadStore.enqueueFromDir(
+                        ctx = ctx,
+                        system = game.system,
+                        localProfileId = "",
+                        cloudProfile = game.profile,
+                        gameId = game.gameId,
+                        source = "manual",
+                        saveDir = localManualDir,
+                        lastError = err,
+                        authError = authExp,
+                        baseCloudCn = baseCn
+                    )
+                    if (authExp) {
+                        client.markAuthExpired(err, activeProvider)
+                        SyncNotificationManager.notifyAuthExpired(ctx, activeProvider, err, force = true)
+                    } else {
+                        PendingUploadManager.scheduleRetry(ctx, requireUnmetered = false)
+                    }
+                }
+                msg = ctx.getString(R.string.android_push_queued_locally, err)
             }
             busy = false
         }

@@ -124,6 +124,8 @@ public:
     bool Init(const std::string& configPath) override;
     void Shutdown() override;
     bool IsAuthenticated() const override;
+    bool HasAuthFailure() const override { return m_authFailed.load(std::memory_order_acquire); }
+    std::string LastAuthError() const override;
 
     // Utility
 
@@ -166,6 +168,8 @@ protected:
     static constexpr int64_t REFRESH_BACKOFF_SECS = 30;
     std::atomic<uint64_t> m_lastApiCallTick{0};
     bool m_initialized = false;
+    std::atomic<bool> m_authFailed{false};
+    std::string m_lastAuthError;
     AuthFailureCallback m_authFailureCb;
 
     std::unique_ptr<IHttpTransport> m_transport;
@@ -183,6 +187,8 @@ protected:
     bool SaveTokens();
     bool TokenValid() const;
     std::string GetAccessToken();
+    std::string ForceRefreshAccessToken();
+    void RecordAuthFailure(const std::string& reason);
 
     // Authenticated API GET with retry on rate limit (3 attempts + final).
     HttpUtil::HttpResp ApiGet(const std::string& path);

@@ -7,7 +7,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.cloudredirect.app.core.PendingUploadManager
+import com.cloudredirect.app.core.PendingUploadStore
+import com.cloudredirect.app.core.SteamMetadataStore
 import com.cloudredirect.app.core.SyncKeepAliveService
+import com.cloudredirect.app.core.SyncNotificationManager
 import com.cloudredirect.app.core.V4CloudClient
 import com.cloudredirect.app.security.AppApprovalStore
 import kotlinx.coroutines.runBlocking
@@ -53,6 +57,9 @@ class CloudRedirectBridgeProvider : ContentProvider() {
 
         // Track active session start timestamps for automatic playtime logging.
         private val activeSessions = ConcurrentHashMap<String, Long>()
+        // Track whether pre-launch actually verified/pulled cloud state for this session.
+        // If false (e.g., Airplane Mode / offline launch / auth expired), post-exit confronts cloud HEAD.
+        private val sessionSyncedPreLaunch = ConcurrentHashMap<String, Boolean>()
         // Opaque single-use download tokens returned by sync_pre_launch.
         private val outTokens = ConcurrentHashMap<String, OutArchiveToken>()
 
@@ -62,6 +69,27 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                 return false
             }
             return SAFE_SEGMENT_RE.matches(seg)
+        }
+
+        /**
+         * Parses modern 3-segment (`/cloud_in/<system>/<gameId>`) and legacy 2-segment
+         * (`/cloud_in/<appId>`, defaulting system to `"steam"`) bridge file URIs.
+         */
+        internal fun parseBridgeFilePath(segs: List<String>): Triple<String, String, String>? {
+            if (segs.size < 2) return null
+            val kind = segs[0]
+            if (kind != "cloud_in" && kind != "cloud_out") return null
+            val system: String
+            val gameId: String
+            if (segs.size >= 3) {
+                system = segs[1].lowercase()
+                gameId = segs[2]
+            } else {
+                system = "steam"
+                gameId = segs[1]
+            }
+            if (!isSafeBridgeSegment(system) || !isSafeBridgeSegment(gameId)) return null
+            return Triple(kind, system, gameId)
         }
 
         private fun callerScopeHash(callerPackage: String): String {
@@ -124,18 +152,15 @@ class CloudRedirectBridgeProvider : ContentProvider() {
             return ParcelFileDescriptor.open(rec.file, ParcelFileDescriptor.MODE_READ_ONLY)
         }
 
-        if (segs.size < 3) throw FileNotFoundException("Invalid bridge URI: $uri")
-        val system = segs[1].lowercase()
-        val gameId = segs[2]
-        if (!isSafeBridgeSegment(system) || !isSafeBridgeSegment(gameId)) {
-            throw SecurityException("Invalid system or gameId segment")
-        }
+        val parsed = parseBridgeFilePath(segs)
+            ?: throw SecurityException("Invalid bridge URI path: $uri")
+        val (fileKind, system, gameId) = parsed
         if (!AppApprovalStore.isCallerApproved(ctx, caller, system)) {
             throw SecurityException("Caller not approved for system $system: $caller")
         }
 
         val scopedKey = "${callerScopeHash(caller)}_${system}_${gameId}"
-        return when (kind) {
+        return when (fileKind) {
             "cloud_out" -> {
                 if (mode.contains('w') || mode.contains('t')) {
                     throw SecurityException("cloud_out is read-only")
@@ -156,7 +181,7 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                         ParcelFileDescriptor.MODE_WRITE_ONLY
                 )
             }
-            else -> throw FileNotFoundException("Unknown path kind: $kind")
+            else -> throw FileNotFoundException("Unknown path kind: $fileKind")
         }
     }
 
@@ -252,14 +277,69 @@ class CloudRedirectBridgeProvider : ContentProvider() {
             return res
         }
 
+        val subPath = extras?.getString("sub_path")
         val scopedKey = "${callerScopeHash(caller)}_${system}_${gameId}"
         val stagingDir = File(ctx.cacheDir, "v4_stage_${scopedKey}_${System.nanoTime()}")
+        val displayTitle = SteamMetadataStore.getCachedTitle(ctx, gameId)
+            ?.takeIf { it.isNotBlank() }
+            ?: "${system.uppercase()} $gameId"
 
         try {
             when (method) {
                 "sync_pre_launch" -> {
-                    var cloudProfile = resolveCloudProfile(client, system, localProfileId)
+                    val resolution = runBlocking {
+                        client.resolveCloudProfileOfflineFirst(system, localProfileId, subPath = subPath, gameId = gameId)
+                    }
+                    var cloudProfile = resolution.profileId
+
                     if (cloudProfile == null) {
+                        // Do NOT treat auth-expired or offline registry errors as an unmapped new profile!
+                        if (resolution.authExpired || resolution.networkError) {
+                            val pendingLocal = PendingUploadStore.findForGame(ctx, system, null, localProfileId, gameId)
+                            if (resolution.authExpired) {
+                                client.markAuthExpired(resolution.error)
+                                SyncNotificationManager.notifyAuthExpired(ctx, client.activeProvider, resolution.error)
+                            }
+                            if (pendingLocal != null) {
+                                val pendingFiles = PendingUploadStore.getFilesDir(ctx, pendingLocal)
+                                if (pendingFiles.isDirectory) {
+                                    pruneExpiredTokens()
+                                    val token = generateToken()
+                                    val outZip = File(ctx.cacheDir, "v4_out_${scopedKey}_$token.zip")
+                                    val fileCount = zipDir(pendingFiles, outZip)
+                                    SyncNotificationManager.notifyPullError(
+                                        ctx, system, gameId, displayTitle, resolution.error,
+                                        authExpired = resolution.authExpired, usedLocalPending = fileCount > 0
+                                    )
+                                    res.putBoolean("ok", fileCount > 0)
+                                    res.putBoolean("has_files", fileCount > 0)
+                                    res.putBoolean("from_local_pending", true)
+                                    res.putBoolean("auth_expired", resolution.authExpired)
+                                    res.putInt("file_count", fileCount)
+                                    res.putString("error", resolution.error)
+                                    if (fileCount > 0) {
+                                        outTokens[token] = OutArchiveToken(
+                                            callerPackage = caller,
+                                            system = system,
+                                            file = outZip,
+                                            expiresAtMs = System.currentTimeMillis() + OUT_TOKEN_TTL_MS
+                                        )
+                                        res.putString("zip_uri", "content://$AUTHORITY/cloud_out_tok/$token")
+                                    }
+                                    return res
+                                }
+                            }
+                            SyncNotificationManager.notifyPullError(
+                                ctx, system, gameId, displayTitle, resolution.error,
+                                authExpired = resolution.authExpired, usedLocalPending = false
+                            )
+                            res.putBoolean("ok", false)
+                            res.putBoolean("has_files", false)
+                            res.putBoolean("auth_expired", resolution.authExpired)
+                            res.putString("error", resolution.error.ifBlank { "Cloud unavailable" })
+                            return res
+                        }
+
                         if (localProfileId.isBlank()) {
                             res.putBoolean("ok", true)
                             res.putBoolean("profile_unmapped", true)
@@ -284,7 +364,9 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                             if (remaining <= 0L) break
                             AppApprovalStore.waitForProfileAssignment(system, localProfileId, remaining.coerceAtMost(2_000L))
                             if (!pendingProfDir.exists()) {
-                                cloudProfile = resolveCloudProfile(client, system, localProfileId)
+                                cloudProfile = runBlocking {
+                                    client.resolveCloudProfileOfflineFirst(system, localProfileId, subPath = subPath, gameId = gameId)
+                                }.profileId
                                 if (cloudProfile != null) {
                                     Log.i(TAG, "Profile $system/$localProfileId assigned to '$cloudProfile' during pre-launch wait; continuing sync")
                                     break
@@ -302,14 +384,148 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                     }
 
                     // Start session timer for playtime tracking (Steam + Switch + emulators)
-                    activeSessions["$system/$cloudProfile/$gameId"] = System.currentTimeMillis() / 1000L
+                    val sessionKey = "$system/$cloudProfile/$gameId"
+                    activeSessions[sessionKey] = System.currentTimeMillis() / 1000L
+
+                    // If this game already has a locally queued unsynced save on this device:
+                    // 1. If a conflict/guardrail is awaiting user decision, NEVER overwrite local saves!
+                    // 2. If online, confront it against cloud HEAD first (uploading only if safe, or flagging conflict).
+                    // 3. If still offline/auth-expired, keep/serve the local save safely.
+                    val existingPending = PendingUploadStore.findForGame(ctx, system, cloudProfile, localProfileId, gameId)
+                    if (existingPending != null) {
+                        if (existingPending.needsUserResolution) {
+                            sessionSyncedPreLaunch[sessionKey] = false
+                            if (existingPending.conflictDetected) {
+                                SyncNotificationManager.notifySyncConflict(
+                                    ctx, system, gameId, displayTitle,
+                                    existingPending.conflictCloudCn, existingPending.conflictCloudDeviceName
+                                )
+                            } else {
+                                SyncNotificationManager.notifyUploadQueuedError(
+                                    ctx, system, gameId, displayTitle, existingPending.lastError,
+                                    authExpired = false, deferredWifi = false
+                                )
+                            }
+                            res.putBoolean("ok", true)
+                            res.putBoolean("has_conflict", true)
+                            res.putBoolean("has_files", false)
+                            res.putString("error", existingPending.lastError)
+                            return res
+                        }
+
+                        var stillPending: com.cloudredirect.app.core.PendingUploadItem? = existingPending
+                        if (client.isNetworkConnected() && !client.shouldDeferForWifi(existingPending.totalBytes)) {
+                            val flushRes = runBlocking { PendingUploadManager.flushSingleItem(ctx, client, existingPending) }
+                            if (flushRes.conflictCount > 0 || flushRes.guardrailCount > 0) {
+                                sessionSyncedPreLaunch[sessionKey] = false
+                                res.putBoolean("ok", true)
+                                res.putBoolean("has_conflict", true)
+                                res.putBoolean("has_files", false)
+                                res.putString("error", flushRes.lastError)
+                                return res
+                            }
+                            stillPending = if (flushRes.uploaded > 0) null
+                            else PendingUploadStore.findForGame(ctx, system, cloudProfile, localProfileId, gameId)
+                        }
+                        if (stillPending != null) {
+                            sessionSyncedPreLaunch[sessionKey] = false
+                            val pendingFiles = PendingUploadStore.getFilesDir(ctx, stillPending)
+                            val offlineNow = !client.isNetworkConnected()
+                            SyncNotificationManager.notifyPullError(
+                                ctx, system, gameId, displayTitle,
+                                stillPending.lastError.ifBlank { ctx.getString(com.cloudredirect.app.R.string.android_offline_error) },
+                                authExpired = stillPending.authError,
+                                usedLocalPending = true
+                            )
+                            if (offlineNow && system == "steam") {
+                                res.putBoolean("ok", true)
+                                res.putBoolean("offline", true)
+                                res.putBoolean("from_local_pending", true)
+                                res.putBoolean("has_files", false)
+                                return res
+                            }
+                            if (pendingFiles.isDirectory) {
+                                pruneExpiredTokens()
+                                val token = generateToken()
+                                val outZip = File(ctx.cacheDir, "v4_out_${scopedKey}_$token.zip")
+                                val fileCount = zipDir(pendingFiles, outZip)
+                                Log.i(TAG, "Serving locally queued unsynced save for $sessionKey ($fileCount files)")
+                                res.putBoolean("ok", true)
+                                res.putBoolean("has_files", fileCount > 0)
+                                res.putBoolean("from_local_pending", true)
+                                res.putBoolean("auth_expired", stillPending.authError)
+                                res.putInt("file_count", fileCount)
+                                if (fileCount > 0) {
+                                    outTokens[token] = OutArchiveToken(
+                                        callerPackage = caller,
+                                        system = system,
+                                        file = outZip,
+                                        expiresAtMs = System.currentTimeMillis() + OUT_TOKEN_TTL_MS
+                                    )
+                                    res.putString("zip_uri", "content://$AUTHORITY/cloud_out_tok/$token")
+                                }
+                                return res
+                            }
+                        }
+                    }
+
+                    // Offline fast-path (e.g., Airplane Mode): do NOT wait for network timeouts,
+                    // preserve local device files untouched, and mark this session as launched offline
+                    // so post-exit will confront the cloud on next reconnect.
+                    if (!client.isNetworkConnected()) {
+                        val offlineMsg = ctx.getString(com.cloudredirect.app.R.string.android_offline_error)
+                        sessionSyncedPreLaunch[sessionKey] = false
+                        SyncNotificationManager.notifyPullError(
+                            ctx, system, gameId, displayTitle, offlineMsg,
+                            authExpired = false, usedLocalPending = false
+                        )
+                        res.putBoolean("ok", true)
+                        res.putBoolean("offline", true)
+                        res.putBoolean("has_files", false)
+                        res.putString("error", offlineMsg)
+                        return res
+                    }
 
                     stagingDir.mkdirs()
 
                     val pullJson = runBlocking { client.pullGame(system, cloudProfile, gameId, stagingDir) }
-                    if (system == "steam") {
-                        val gseOut = File(stagingDir, ".cloudredirect_gse/achievements.json")
-                        runBlocking { client.exportGseAchievements(system, cloudProfile, gameId, gseOut) }
+                    val pullOk = pullJson.optBoolean("success", false)
+                    val pullErr = pullJson.optString("error")
+                    val pullAuthExp = !pullOk && client.isAuthExpiredResult(pullJson)
+                    val pullCloudCn = pullJson.optLong("cloud_cn", 0L)
+                    val pullNotFound = !pullOk && pullErr.contains("Cloud state not found", ignoreCase = true)
+
+                    if (pullOk) {
+                        sessionSyncedPreLaunch[sessionKey] = true
+                        if (pullCloudCn > 0L) {
+                            client.setLastSyncedCn(system, cloudProfile, gameId, pullCloudCn)
+                        }
+                        client.clearAuthExpired()
+                        SyncNotificationManager.cancelAuthExpired(ctx)
+                        SyncNotificationManager.cancelGameSyncError(ctx, system, gameId)
+                        if (system == "steam") {
+                            val gseOut = File(stagingDir, ".cloudredirect_gse/achievements.json")
+                            runBlocking { client.exportGseAchievements(system, cloudProfile, gameId, gseOut) }
+                        }
+                        if (PendingUploadStore.count(ctx) > 0) {
+                            PendingUploadManager.flushInBackground(ctx, notifyOnRecovery = true)
+                        }
+                    } else if (pullNotFound) {
+                        sessionSyncedPreLaunch[sessionKey] = true
+                    } else if (pullAuthExp) {
+                        sessionSyncedPreLaunch[sessionKey] = false
+                        client.markAuthExpired(pullErr)
+                        SyncNotificationManager.notifyAuthExpired(ctx, client.activeProvider, pullErr)
+                        SyncNotificationManager.notifyPullError(
+                            ctx, system, gameId, displayTitle, pullErr,
+                            authExpired = true, usedLocalPending = false
+                        )
+                    } else if (pullErr.isNotBlank()) {
+                        sessionSyncedPreLaunch[sessionKey] = false
+                        SyncNotificationManager.notifyPullError(
+                            ctx, system, gameId, displayTitle, pullErr,
+                            authExpired = false, usedLocalPending = false
+                        )
                     }
 
                     pruneExpiredTokens()
@@ -317,8 +533,10 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                     val outZip = File(ctx.cacheDir, "v4_out_${scopedKey}_$token.zip")
                     val fileCount = zipDir(stagingDir, outZip)
 
-                    res.putBoolean("ok", pullJson.optBoolean("success", false))
+                    res.putBoolean("ok", pullOk)
                     res.putBoolean("has_files", fileCount > 0)
+                    res.putBoolean("auth_expired", pullAuthExp)
+                    if (!pullOk && pullErr.isNotBlank()) res.putString("error", pullErr)
                     res.putInt("file_count", fileCount)
                     res.putLong("cloud_cn", pullJson.optLong("cloud_cn", 0L))
                     if (fileCount > 0) {
@@ -337,14 +555,23 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                 "sync_post_exit" -> {
                     val sessionOnly = extras?.getBoolean("session_only", false) == true
                     if (sessionOnly) {
-                        val cloudProfile = resolveCloudProfile(client, system, localProfileId)
+                        val resolution = runBlocking {
+                            client.resolveCloudProfileOfflineFirst(system, localProfileId, subPath = subPath, gameId = gameId)
+                        }
+                        val cloudProfile = resolution.profileId
                         if (cloudProfile != null) {
                             val sessionKey = "$system/$cloudProfile/$gameId"
                             val startTs = activeSessions.remove(sessionKey)
+                            sessionSyncedPreLaunch.remove(sessionKey)
                             val endTs = System.currentTimeMillis() / 1000L
                             if (startTs != null && endTs > startTs) {
-                                runBlocking {
+                                val sRes = runBlocking {
                                     client.recordSession(system, cloudProfile, gameId, startTs, endTs, caller)
+                                }
+                                if (!sRes.optBoolean("success", false) && client.isAuthExpiredResult(sRes)) {
+                                    val err = sRes.optString("error", "Authentication expired")
+                                    client.markAuthExpired(err)
+                                    SyncNotificationManager.notifyAuthExpired(ctx, client.activeProvider, err)
                                 }
                             }
                         }
@@ -360,12 +587,7 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                         return res
                     }
 
-                    if (client.shouldDeferForWifi(inZip.length())) {
-                        res.putBoolean("ok", false)
-                        res.putBoolean("deferred_wifi", true)
-                        res.putString("error", ctx.getString(com.cloudredirect.app.R.string.android_bridge_deferred_wifi))
-                        return res
-                    }
+                    val deferredForWifi = client.shouldDeferForWifi(inZip.length())
 
                     stagingDir.mkdirs()
                     try {
@@ -390,7 +612,125 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                         }
                         if (gseDir.exists()) gseDir.deleteRecursively()
 
-                        val cloudProfile = resolveCloudProfile(client, system, localProfileId)
+                        val resolution = runBlocking {
+                            client.resolveCloudProfileOfflineFirst(system, localProfileId, subPath = subPath, gameId = gameId)
+                        }
+                        val cloudProfile = resolution.profileId
+                        val sessionKey = if (cloudProfile != null) "$system/$cloudProfile/$gameId" else null
+                        val startTs = if (sessionKey != null) activeSessions.remove(sessionKey) ?: 0L else 0L
+                        val launchedOffline = if (sessionKey != null) (sessionSyncedPreLaunch.remove(sessionKey) != true) else true
+                        val baseCn = if (cloudProfile != null) client.getLastSyncedCn(system, cloudProfile, gameId) else 0L
+                        val endTs = if (startTs > 0L) System.currentTimeMillis() / 1000L else 0L
+
+                        // Case A: Offline fast-path (e.g., Airplane Mode) -> save locally right away,
+                        // notify the user immediately, and confront with cloud on next reconnect!
+                        if (!client.isNetworkConnected()) {
+                            val offlineMsg = ctx.getString(com.cloudredirect.app.R.string.android_offline_error)
+                            PendingUploadStore.enqueueFromDir(
+                                ctx = ctx,
+                                system = system,
+                                localProfileId = localProfileId,
+                                cloudProfile = cloudProfile.orEmpty(),
+                                gameId = gameId,
+                                source = caller,
+                                saveDir = stagingDir,
+                                gseFile = tempGseFile,
+                                lastError = offlineMsg,
+                                authError = false,
+                                deferredWifi = deferredForWifi,
+                                sessionStartTs = startTs,
+                                sessionEndTs = endTs,
+                                baseCloudCn = baseCn,
+                                launchedOffline = launchedOffline
+                            )
+                            PendingUploadManager.scheduleRetry(ctx, requireUnmetered = deferredForWifi)
+                            SyncNotificationManager.notifyUploadQueuedError(
+                                ctx, system, gameId, displayTitle, offlineMsg,
+                                authExpired = false, deferredWifi = false
+                            )
+                            Log.w(TAG, "Offline during sync_post_exit for $system/$cloudProfile/$gameId -- saved durably in PendingUploadStore")
+                            res.putBoolean("ok", false)
+                            res.putBoolean("offline", true)
+                            res.putBoolean("saved_locally", true)
+                            res.putBoolean("queued_for_upload", true)
+                            res.putString("error", offlineMsg)
+                            return res
+                        }
+
+                        // Case B: Deferred for Wi-Fi -> store durably in PendingUploadStore (never leave in cacheDir!)
+                        if (deferredForWifi) {
+                            val wifiMsg = ctx.getString(com.cloudredirect.app.R.string.android_bridge_deferred_wifi)
+                            PendingUploadStore.enqueueFromDir(
+                                ctx = ctx,
+                                system = system,
+                                localProfileId = localProfileId,
+                                cloudProfile = cloudProfile.orEmpty(),
+                                gameId = gameId,
+                                source = caller,
+                                saveDir = stagingDir,
+                                gseFile = tempGseFile,
+                                lastError = wifiMsg,
+                                authError = false,
+                                deferredWifi = true,
+                                sessionStartTs = startTs,
+                                sessionEndTs = endTs,
+                                baseCloudCn = baseCn,
+                                launchedOffline = launchedOffline
+                            )
+                            PendingUploadManager.scheduleRetry(ctx, requireUnmetered = true)
+                            SyncNotificationManager.notifyUploadQueuedError(
+                                ctx, system, gameId, displayTitle, wifiMsg,
+                                authExpired = false, deferredWifi = true
+                            )
+                            res.putBoolean("ok", true)
+                            res.putBoolean("saved_locally", true)
+                            res.putBoolean("queued_for_upload", true)
+                            res.putBoolean("deferred_wifi", true)
+                            res.putString("error", wifiMsg)
+                            return res
+                        }
+
+                        // Case C: Profile could not be resolved because auth expired or device is offline ->
+                        // preserve save durably in PendingUploadStore instead of dumping into unmapped limbo!
+                        if (cloudProfile == null && (resolution.authExpired || resolution.networkError)) {
+                            val reason = resolution.error.ifBlank {
+                                if (resolution.authExpired) "Authentication expired" else "Cloud unreachable"
+                            }
+                            PendingUploadStore.enqueueFromDir(
+                                ctx = ctx,
+                                system = system,
+                                localProfileId = localProfileId,
+                                cloudProfile = "",
+                                gameId = gameId,
+                                source = caller,
+                                saveDir = stagingDir,
+                                gseFile = tempGseFile,
+                                lastError = reason,
+                                authError = resolution.authExpired,
+                                sessionStartTs = startTs,
+                                sessionEndTs = endTs,
+                                baseCloudCn = baseCn,
+                                launchedOffline = launchedOffline
+                            )
+                            if (resolution.authExpired) {
+                                client.markAuthExpired(reason)
+                                SyncNotificationManager.notifyAuthExpired(ctx, client.activeProvider, reason, force = true)
+                            } else {
+                                PendingUploadManager.scheduleRetry(ctx, requireUnmetered = false)
+                            }
+                            SyncNotificationManager.notifyUploadQueuedError(
+                                ctx, system, gameId, displayTitle, reason,
+                                authExpired = resolution.authExpired, deferredWifi = false
+                            )
+                            res.putBoolean("ok", false)
+                            res.putBoolean("saved_locally", true)
+                            res.putBoolean("queued_for_upload", true)
+                            res.putBoolean("auth_expired", resolution.authExpired)
+                            res.putString("error", reason)
+                            return res
+                        }
+
+                        // Case D: Genuinely unmapped emulator profile -> stage in limbo
                         if (cloudProfile == null) {
                             val stageRes = runBlocking {
                                 client.stagePendingProfileSave(system, localProfileId, gameId, stagingDir)
@@ -400,6 +740,65 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                             res.putBoolean("staged_in_limbo", true)
                             res.putString("result_json", stageRes.toString())
                             return res
+                        }
+
+                        // Case E: If this session started offline (e.g. Airplane Mode was turned off mid-game),
+                        // check cloud HEAD before overwriting so we confront the user instead of clobbering PC saves!
+                        if (launchedOffline) {
+                            val stateRes = runBlocking { client.fetchState(system, cloudProfile, gameId) }
+                            if (stateRes.optBoolean("success", false) && stateRes.optBoolean("found", false)) {
+                                val stObj = stateRes.optJSONObject("state")
+                                val remoteCn = stObj?.optLong("cn", 0L) ?: 0L
+                                if (remoteCn > 0L) {
+                                    val remoteUpdatedAt = stObj?.optLong("updated_at", 0L) ?: 0L
+                                    val remoteDeviceName = stObj?.optString("device_name").orEmpty()
+                                    val remoteFileCount = stObj?.optJSONObject("files")?.length() ?: 0
+                                    val devLabel = remoteDeviceName.ifBlank {
+                                        ctx.getString(com.cloudredirect.app.R.string.android_conflict_unknown_device)
+                                    }
+                                    val conflictMsg = ctx.getString(
+                                        com.cloudredirect.app.R.string.android_conflict_short_summary,
+                                        remoteCn.toString(),
+                                        devLabel
+                                    )
+                                    val queuedItem = PendingUploadStore.enqueueFromDir(
+                                        ctx = ctx,
+                                        system = system,
+                                        localProfileId = localProfileId,
+                                        cloudProfile = cloudProfile,
+                                        gameId = gameId,
+                                        source = caller,
+                                        saveDir = stagingDir,
+                                        gseFile = tempGseFile,
+                                        lastError = conflictMsg,
+                                        authError = false,
+                                        sessionStartTs = startTs,
+                                        sessionEndTs = endTs,
+                                        baseCloudCn = baseCn,
+                                        launchedOffline = true
+                                    )
+                                    if (queuedItem != null) {
+                                        PendingUploadStore.recordConflict(
+                                            ctx = ctx,
+                                            item = queuedItem,
+                                            cloudCn = remoteCn,
+                                            cloudUpdatedAt = remoteUpdatedAt,
+                                            cloudDeviceName = remoteDeviceName,
+                                            cloudFileCount = remoteFileCount,
+                                            summaryError = conflictMsg
+                                        )
+                                    }
+                                    SyncNotificationManager.notifySyncConflict(
+                                        ctx, system, gameId, displayTitle, remoteCn, remoteDeviceName
+                                    )
+                                    res.putBoolean("ok", false)
+                                    res.putBoolean("has_conflict", true)
+                                    res.putBoolean("saved_locally", true)
+                                    res.putBoolean("queued_for_upload", true)
+                                    res.putString("error", conflictMsg)
+                                    return res
+                                }
+                            }
                         }
 
                         val pushJson = runBlocking {
@@ -412,24 +811,83 @@ class CloudRedirectBridgeProvider : ContentProvider() {
                             )
                         }
 
-                        tempGseFile?.let { gseFile ->
-                            if (system == "steam" && gseFile.isFile) {
-                                runBlocking { client.mergeGseAchievements(system, cloudProfile, gameId, gseFile) }
+                        val pushOk = pushJson.optBoolean("success", false)
+                        if (pushOk) {
+                            val newCn = pushJson.optLong("new_cn", 0L)
+                            if (newCn > 0L) {
+                                client.setLastSyncedCn(system, cloudProfile, gameId, newCn)
                             }
+                            // Clear any previously queued pending upload for this game now that cloud has latest
+                            PendingUploadStore.findForGame(ctx, system, cloudProfile, localProfileId, gameId)?.let {
+                                PendingUploadStore.remove(ctx, it)
+                            }
+                            client.clearAuthExpired()
+                            SyncNotificationManager.cancelAuthExpired(ctx)
+                            SyncNotificationManager.cancelGameSyncError(ctx, system, gameId)
+
+                            tempGseFile?.let { gseFile ->
+                                if (system == "steam" && gseFile.isFile) {
+                                    runBlocking { client.mergeGseAchievements(system, cloudProfile, gameId, gseFile) }
+                                }
+                            }
+                            if (startTs > 0L && endTs > startTs) {
+                                runBlocking {
+                                    client.recordSession(system, cloudProfile, gameId, startTs, endTs, caller)
+                                }
+                            }
+                            // Piggyback flush of any other previously queued saves now that cloud is healthy
+                            if (PendingUploadStore.count(ctx) > 0) {
+                                PendingUploadManager.flushInBackground(ctx, notifyOnRecovery = true)
+                            }
+
+                            res.putBoolean("ok", true)
+                            res.putLong("new_cn", newCn)
+                            res.putString("result_json", pushJson.toString())
+                            return res
                         }
 
-                        val sessionKey = "$system/$cloudProfile/$gameId"
-                        val startTs = activeSessions.remove(sessionKey)
-                        val endTs = System.currentTimeMillis() / 1000L
-                        if (startTs != null && endTs > startTs) {
-                            runBlocking {
-                                client.recordSession(system, cloudProfile, gameId, startTs, endTs, caller)
-                            }
-                        }
+                        // Case F: Push failed (auth expired, offline, server error, or guardrail conflict) ->
+                        // ALWAYS keep the save safely on this device in PendingUploadStore and notify the user!
+                        val err = pushJson.optString("error").ifBlank { "Cloud upload failed" }
+                        val authExp = client.isAuthExpiredResult(pushJson)
+                        val guardrail = pushJson.optBoolean("guardrail_triggered", false)
 
-                        res.putBoolean("ok", pushJson.optBoolean("success", false))
-                        res.putBoolean("guardrail_triggered", pushJson.optBoolean("guardrail_triggered", false))
-                        res.putLong("new_cn", pushJson.optLong("new_cn", 0L))
+                        PendingUploadStore.enqueueFromDir(
+                            ctx = ctx,
+                            system = system,
+                            localProfileId = localProfileId,
+                            cloudProfile = cloudProfile,
+                            gameId = gameId,
+                            source = caller,
+                            saveDir = stagingDir,
+                            gseFile = tempGseFile,
+                            lastError = err,
+                            authError = authExp,
+                            guardrailTriggered = guardrail,
+                            sessionStartTs = startTs,
+                            sessionEndTs = endTs,
+                            baseCloudCn = baseCn,
+                            launchedOffline = launchedOffline
+                        )
+                        Log.w(TAG, "Push failed for $system/$cloudProfile/$gameId (authExp=$authExp guardrail=$guardrail): $err -- kept safely in PendingUploadStore")
+
+                        if (authExp) {
+                            client.markAuthExpired(err)
+                            SyncNotificationManager.notifyAuthExpired(ctx, client.activeProvider, err, force = true)
+                        } else if (!guardrail) {
+                            PendingUploadManager.scheduleRetry(ctx, requireUnmetered = false)
+                        }
+                        SyncNotificationManager.notifyUploadQueuedError(
+                            ctx, system, gameId, displayTitle, err,
+                            authExpired = authExp, deferredWifi = false
+                        )
+
+                        res.putBoolean("ok", false)
+                        res.putBoolean("saved_locally", true)
+                        res.putBoolean("queued_for_upload", true)
+                        res.putBoolean("auth_expired", authExp)
+                        res.putBoolean("guardrail_triggered", guardrail)
+                        res.putString("error", err)
                         res.putString("result_json", pushJson.toString())
                         return res
                     } finally {
@@ -446,29 +904,6 @@ class CloudRedirectBridgeProvider : ContentProvider() {
         } finally {
             stagingDir.deleteRecursively()
         }
-    }
-
-    private fun resolveCloudProfile(
-        client: V4CloudClient,
-        system: String,
-        localProfileId: String
-    ): String? {
-        if (system == "steam") return localProfileId.ifBlank { null }
-        if (localProfileId.isBlank()) return null
-
-        val regRes = runBlocking { client.getRegistry() }
-        val profiles = regRes.optJSONObject("registry")?.optJSONObject("profiles") ?: return null
-        val keys = profiles.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            val p = profiles.optJSONObject(k) ?: continue
-            if (p.optString("system") != system) continue
-            val map = p.optJSONObject("device_local_ids") ?: continue
-            if (map.optString(client.deviceId) == localProfileId) {
-                return p.optString("profile_id").ifBlank { null }
-            }
-        }
-        return null
     }
 
     private fun zipDir(rootDir: File, outZip: File): Int {

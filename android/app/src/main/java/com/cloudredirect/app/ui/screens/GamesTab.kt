@@ -31,12 +31,14 @@ import com.cloudredirect.app.ui.model.GameSummary
 @Composable
 fun GamesTab(
     isAuthenticated: Boolean,
+    authExpired: Boolean = false,
     formatKind: String,
     batteryOk: Boolean,
     notifGranted: Boolean,
     pendingAppsCount: Int,
     limboCount: Int,
     games: List<GameSummary>,
+    pendingUploadGameKeys: Set<String> = emptySet(),
     onOpenProvider: () -> Unit,
     onRequestBattery: () -> Unit,
     onRequestNotif: () -> Unit,
@@ -111,7 +113,7 @@ fun GamesTab(
             }
         }
 
-        if (!isAuthenticated) {
+        if (!isAuthenticated && !authExpired && games.isEmpty() && pendingUploadGameKeys.isEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -129,7 +131,7 @@ fun GamesTab(
                     }
                 }
             }
-        } else if (formatKind == "empty") {
+        } else if (isAuthenticated && formatKind == "empty" && games.isEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -239,6 +241,7 @@ fun GamesTab(
                         }
                     }
 
+                    val hasPendingLocal = pendingUploadGameKeys.contains("${game.system}/${game.gameId}")
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(16.dp),
@@ -246,6 +249,16 @@ fun GamesTab(
                             onSelectGame(game.copy(title = resolvedTitle))
                         }
                     ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                        if (hasPendingLocal) {
+                            Text(
+                                text = stringResource(R.string.android_game_pending_upload_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -317,6 +330,7 @@ fun GamesTab(
                                 )
                             }
                             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         }
                     }
                 }

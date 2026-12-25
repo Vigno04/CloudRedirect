@@ -148,6 +148,22 @@ bool CloudProviderBase::TokenValid() const {
     return !m_tok.access.empty() && (int64_t)time(nullptr) < m_tok.expiresAt - 60;
 }
 
+std::string CloudProviderBase::LastAuthError() const {
+    std::lock_guard<std::mutex> lock(m_mtx);
+    return m_lastAuthError;
+}
+
+void CloudProviderBase::RecordAuthFailure(const std::string& reason) {
+    AuthFailureCallback cb;
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_authFailed.store(true, std::memory_order_release);
+        if (!reason.empty()) m_lastAuthError = reason;
+        cb = m_authFailureCb;
+    }
+    if (cb) cb(AuthFailureName());
+}
+
 bool CloudProviderBase::RefreshAccessToken() {
     std::string refreshTok;
     {
@@ -162,15 +178,28 @@ bool CloudProviderBase::RefreshAccessToken() {
         // Network errors / 5xx / 429 are transient: retry soon and do NOT report
         // an auth failure (that would lock out every thread and show a dialog).
         const bool transient = (r.status == 0 || r.status == 429 || r.status >= 500);
-        LOG("%s Token refresh failed: HTTP %d%s", LogTag(), r.status,
-            transient ? " (transient, will retry)" : "");
+        std::string oauthErr;
+        if (!transient && !r.body.empty()) {
+            auto ej = Json::Parse(r.body);
+            std::string code = ej["error"].str();
+            std::string desc = ej["error_description"].str();
+            if (!code.empty() && !desc.empty()) oauthErr = code + ": " + desc;
+            else if (!code.empty()) oauthErr = code;
+            else if (!desc.empty()) oauthErr = desc;
+        }
+        if (oauthErr.empty() && !transient) {
+            oauthErr = "HTTP " + std::to_string(r.status) + " during token refresh";
+        }
+        LOG("%s Token refresh failed: HTTP %d%s%s", LogTag(), r.status,
+            transient ? " (transient, will retry)" : "",
+            oauthErr.empty() ? "" : (" - " + oauthErr).c_str());
         {
             std::lock_guard<std::mutex> lock(m_mtx);
             // Transient: back off only ~3s instead of the full REFRESH_BACKOFF_SECS.
             m_lastRefreshFailTime = (int64_t)time(nullptr) -
                 (transient ? (REFRESH_BACKOFF_SECS - 3) : 0);
         }
-        if (!transient && m_authFailureCb) m_authFailureCb(AuthFailureName());
+        if (!transient) RecordAuthFailure(oauthErr);
         return false;
     }
     auto j = Json::Parse(r.body);
@@ -181,7 +210,7 @@ bool CloudProviderBase::RefreshAccessToken() {
             std::lock_guard<std::mutex> lock(m_mtx);
             m_lastRefreshFailTime = (int64_t)time(nullptr);
         }
-        if (m_authFailureCb) m_authFailureCb(AuthFailureName());
+        RecordAuthFailure("Token refresh response missing access_token");
         return false;
     }
     int64_t expiresIn = j["expires_in"].integer();
@@ -192,6 +221,8 @@ bool CloudProviderBase::RefreshAccessToken() {
     m_tok.access = std::move(newAccess);
     m_tok.expiresAt = (int64_t)time(nullptr) + expiresIn;
     if (!newRefresh.empty()) m_tok.refresh = std::move(newRefresh);
+    m_authFailed.store(false, std::memory_order_release);
+    m_lastAuthError.clear();
     if (!SaveTokens()) {
         LOG("%s WARNING: rotated refresh token may be lost if process crashes!", LogTag());
     }
@@ -200,15 +231,24 @@ bool CloudProviderBase::RefreshAccessToken() {
     return true;
 }
 
+std::string CloudProviderBase::ForceRefreshAccessToken() {
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_tok.access.clear();
+        m_tok.expiresAt = 0;
+        m_lastRefreshFailTime = 0;
+    }
+    return GetAccessToken();
+}
+
 std::string CloudProviderBase::GetAccessToken() {
     std::unique_lock<std::mutex> lock(m_mtx);
 
     if (TokenValid()) return m_tok.access;
     if (m_tok.refresh.empty()) {
-        auto cb = m_authFailureCb;
         lock.unlock();
         LOG("%s GetAccessToken: no refresh token", LogTag());
-        if (cb) cb(AuthFailureName());
+        RecordAuthFailure("No refresh token stored");
         return {};
     }
 
@@ -292,6 +332,7 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
 
     HttpResp lastResp;
     bool lastTimedOut = false;
+    bool retriedUnauthorized = false;
     for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
         if (attempt > 0 && lastTimedOut) {
             // Rate limits are paced by the shared cooldown in ThrottleApiCall();
@@ -321,6 +362,21 @@ HttpResp CloudProviderBase::ApiRequest(const char* method, const std::string& pa
         // A rejected TLS handshake or untrusted certificate fails identically on every attempt.
         if (lastResp.tlsFailure) {
             LOG("%s TLS failure for %s %s, not retrying", LogTag(), method, path.c_str());
+            return lastResp;
+        }
+        // HTTP 401: access token was rejected/revoked before expiresAt. Force-refresh once.
+        if (lastResp.status == 401) {
+            if (!retriedUnauthorized) {
+                retriedUnauthorized = true;
+                LOG("%s HTTP 401 on %s %s -- forcing token refresh", LogTag(), method, path.c_str());
+                auto refreshed = ForceRefreshAccessToken();
+                if (!refreshed.empty()) {
+                    lastTimedOut = false;
+                    continue;
+                }
+                return lastResp;
+            }
+            RecordAuthFailure("HTTP 401 Unauthorized (session expired or revoked)");
             return lastResp;
         }
         bool rateLimited = IsRateLimited(lastResp.status, lastResp.body);

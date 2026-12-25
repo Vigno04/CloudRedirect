@@ -17,6 +17,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -35,9 +37,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cloudredirect.app.R
 import com.cloudredirect.app.core.MigrationRunner
+import com.cloudredirect.app.core.PendingUploadItem
 import com.cloudredirect.app.ui.dialogs.ProviderSetupDialog
 import com.cloudredirect.app.ui.model.GameSummary
 import com.cloudredirect.app.ui.model.MainTab
+import com.cloudredirect.app.ui.model.formatTs
 import com.cloudredirect.app.ui.screens.GameDetailScreen
 import com.cloudredirect.app.ui.screens.GamesTab
 import com.cloudredirect.app.ui.screens.SettingsTab
@@ -47,16 +51,20 @@ import com.cloudredirect.app.ui.viewmodel.CloudRedirectViewModel
 
 class MainActivity : ComponentActivity() {
     private val openSettingsNonce = mutableStateOf(0)
+    private val openReauthNonce = mutableStateOf(0)
+    private val openConflictNonce = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (intent?.getStringExtra("open_tab") == "settings") {
-            openSettingsNonce.value += 1
-        }
+        handleLaunchIntent(intent)
         setContent {
             CloudRedirectTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    CloudRedirectApp(openSettingsSignal = openSettingsNonce.value)
+                    CloudRedirectApp(
+                        openSettingsSignal = openSettingsNonce.value,
+                        openReauthSignal = openReauthNonce.value,
+                        openConflictSignal = openConflictNonce.value
+                    )
                 }
             }
         }
@@ -65,10 +73,26 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getStringExtra("open_tab") == "settings") {
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.getStringExtra("open_tab") == "settings") {
             openSettingsNonce.value += 1
         }
+        when (intent?.getStringExtra("open_action")) {
+            "reauth" -> openReauthNonce.value += 1
+            "resolve_conflict" -> openConflictNonce.value += 1
+        }
     }
+}
+
+private fun formatFileSizeShort(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(java.util.Locale.getDefault(), "%.1f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(java.util.Locale.getDefault(), "%.2f MB", mb)
 }
 
 private fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
@@ -114,6 +138,8 @@ private fun openAppSettings(ctx: Context) {
 @Composable
 private fun CloudRedirectApp(
     openSettingsSignal: Int = 0,
+    openReauthSignal: Int = 0,
+    openConflictSignal: Int = 0,
     vm: CloudRedirectViewModel = viewModel()
 ) {
     val ctx = LocalContext.current
@@ -127,6 +153,8 @@ private fun CloudRedirectApp(
     var providerDialogInitialMode by remember { mutableStateOf("menu") }
     var providerDialogLocked by remember { mutableStateOf(false) }
     var showConnectionStatusDialog by remember { mutableStateOf(false) }
+    var manualConflictItem by remember { mutableStateOf<PendingUploadItem?>(null) }
+    var dismissedConflictIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var notifGranted by remember { mutableStateOf(hasNotificationPermission(ctx)) }
     var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations(ctx)) }
@@ -158,6 +186,177 @@ private fun CloudRedirectApp(
             activeTab = MainTab.Settings
             vm.refreshLocalSecurityAndLimbo()
         }
+    }
+
+    LaunchedEffect(openReauthSignal) {
+        if (openReauthSignal > 0) {
+            selectedGame = null
+            val prov = ui.activeProvider.lowercase()
+            providerDialogInitialMode = when (prov) {
+                "gdrive", "r2", "s3", "webdav", "onedrive" -> prov
+                else -> "menu"
+            }
+            providerDialogLocked = (providerDialogInitialMode != "menu")
+            showProviderDialog = true
+        }
+    }
+
+    LaunchedEffect(openConflictSignal) {
+        if (openConflictSignal > 0) {
+            selectedGame = null
+            activeTab = MainTab.Games
+            dismissedConflictIds = emptySet()
+            vm.refreshLocalSecurityAndLimbo()
+        }
+    }
+
+    val activeConflictItem: PendingUploadItem? = manualConflictItem?.takeIf { sel ->
+        ui.pendingUploads.any { it.id == sel.id }
+    } ?: ui.pendingUploads.firstOrNull { it.needsUserResolution && it.id !in dismissedConflictIds }
+
+    if (activeConflictItem != null) {
+        val conflictGameTitle = ui.games.firstOrNull {
+            it.system == activeConflictItem.system && it.gameId == activeConflictItem.gameId
+        }?.title ?: "${activeConflictItem.system.uppercase()} ${activeConflictItem.gameId}"
+        val neverStr = stringResource(R.string.android_never)
+        val unknownDev = stringResource(R.string.android_conflict_unknown_device)
+
+        AlertDialog(
+            onDismissRequest = {
+                manualConflictItem = null
+                dismissedConflictIds = dismissedConflictIds + activeConflictItem.id
+            },
+            icon = {
+                Icon(Icons.AutoMirrored.Filled.CompareArrows, contentDescription = null, tint = Color(0xFFF59E0B))
+            },
+            title = { Text(stringResource(R.string.android_conflict_dialog_title, conflictGameTitle)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.android_conflict_dialog_desc),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Surface(
+                        color = Color(0xFF1A2536),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.android_conflict_local_card_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF38BDF8)
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.android_conflict_local_card_meta,
+                                    formatTs(activeConflictItem.updatedAt, neverStr),
+                                    activeConflictItem.fileCount.toString(),
+                                    formatFileSizeShort(activeConflictItem.totalBytes)
+                                ),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (activeConflictItem.source.isNotBlank()) {
+                                Text(
+                                    text = activeConflictItem.source,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        color = Color(0xFF262015),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = if (activeConflictItem.conflictCloudCn > 0L) {
+                                    stringResource(
+                                        R.string.android_conflict_cloud_card_title,
+                                        activeConflictItem.conflictCloudCn.toString()
+                                    )
+                                } else {
+                                    stringResource(R.string.android_conflict_cloud_card_title_generic)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF59E0B)
+                            )
+                            if (activeConflictItem.conflictCloudCn > 0L) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.android_conflict_cloud_card_meta,
+                                        activeConflictItem.conflictCloudDeviceName.ifBlank { unknownDev },
+                                        formatTs(activeConflictItem.conflictCloudUpdatedAt, neverStr),
+                                        activeConflictItem.conflictCloudFileCount.toString()
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else if (activeConflictItem.lastError.isNotBlank()) {
+                                Text(
+                                    text = activeConflictItem.lastError,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.android_conflict_dialog_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        enabled = !ui.isFlushingPending,
+                        onClick = {
+                            val chosen = activeConflictItem
+                            manualConflictItem = null
+                            dismissedConflictIds = dismissedConflictIds - chosen.id
+                            vm.resolveConflictKeepLocal(chosen)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.android_conflict_keep_phone))
+                    }
+                    OutlinedButton(
+                        enabled = !ui.isFlushingPending,
+                        onClick = {
+                            val chosen = activeConflictItem
+                            manualConflictItem = null
+                            dismissedConflictIds = dismissedConflictIds - chosen.id
+                            vm.resolveConflictKeepCloud(chosen)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.android_conflict_keep_cloud))
+                    }
+                    TextButton(
+                        onClick = {
+                            manualConflictItem = null
+                            dismissedConflictIds = dismissedConflictIds + activeConflictItem.id
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(stringResource(R.string.android_later))
+                    }
+                }
+            }
+        )
     }
 
     LaunchedEffect(activeTab, ui.cloudProfiles, ui.formatKind) {
@@ -318,6 +517,7 @@ private fun CloudRedirectApp(
     }
 
     val settingsBadge = ui.pendingApps.size + ui.limboProfiles.size +
+        (if (ui.authExpired) 1 else 0) +
         (if (!batteryOk) 1 else 0) + (if (!notifGranted) 1 else 0)
 
     Scaffold(
@@ -330,21 +530,31 @@ private fun CloudRedirectApp(
                     Column {
                         Text("CloudRedirect", fontWeight = FontWeight.Bold)
                         Text(
-                            text = if (ui.isAuthenticated) "${ui.activeProvider.uppercase()} • ${ui.formatKind.uppercase()}"
-                            else stringResource(R.string.android_status_disconnected),
+                            text = when {
+                                ui.authExpired -> stringResource(R.string.android_status_auth_expired, ui.activeProvider.uppercase())
+                                ui.connectionError.isNotBlank() -> stringResource(R.string.android_status_offline_cached, ui.activeProvider.uppercase())
+                                ui.isAuthenticated -> "${ui.activeProvider.uppercase()} • ${ui.formatKind.uppercase()}"
+                                else -> stringResource(R.string.android_status_disconnected)
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when {
+                                ui.authExpired -> Color(0xFFEF4444)
+                                ui.connectionError.isNotBlank() -> Color(0xFFF59E0B)
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 },
                 actions = {
                     val cloudColor = when {
-                        !ui.isAuthenticated || ui.formatKind == "error" -> Color(0xFFEF4444)
+                        ui.authExpired || !ui.isAuthenticated || ui.formatKind == "error" -> Color(0xFFEF4444)
+                        ui.connectionError.isNotBlank() -> Color(0xFFF59E0B)
                         ui.formatKind == "v4" -> Color(0xFF22C55E)
                         else -> Color(0xFFF59E0B)
                     }
                     val cloudIcon = when {
-                        !ui.isAuthenticated -> Icons.Default.CloudOff
+                        ui.authExpired || !ui.isAuthenticated -> Icons.Default.CloudOff
+                        ui.connectionError.isNotBlank() -> Icons.Default.CloudQueue
                         ui.formatKind == "v4" -> Icons.Default.CloudDone
                         else -> Icons.Default.CloudSync
                     }
@@ -390,7 +600,7 @@ private fun CloudRedirectApp(
     ) { padding ->
         PullToRefreshBox(
             isRefreshing = ui.isBusy,
-            onRefresh = { vm.refreshAll() },
+            onRefresh = { vm.refreshAll(userInitiated = true) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
@@ -400,6 +610,193 @@ private fun CloudRedirectApp(
                     .fillMaxSize()
                     .padding(horizontal = 16.dp)
             ) {
+                if (ui.isSyncing && !ui.isBusy) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    )
+                }
+
+                if (ui.authExpired) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1518)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = Color(0xFFEF4444))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.android_auth_expired_banner_title, ui.activeProvider.uppercase()),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.android_auth_expired_banner_desc, ui.activeProvider.uppercase()),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (ui.authError.isNotBlank()) {
+                                        Text(
+                                            text = ui.authError,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFFCA5A5)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                Button(onClick = {
+                                    val prov = ui.activeProvider.lowercase()
+                                    if (prov == "gdrive" || prov == "onedrive") {
+                                        vm.reauthenticateOAuthActiveProvider()
+                                    } else {
+                                        providerDialogInitialMode = prov
+                                        providerDialogLocked = true
+                                        showProviderDialog = true
+                                    }
+                                }) {
+                                    Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.android_sign_in_again))
+                                }
+                            }
+                        }
+                    }
+                } else if (ui.connectionError.isNotBlank()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF2D2310)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.CloudOff, contentDescription = null, tint = Color(0xFFF59E0B))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.android_offline_banner_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = ui.connectionError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(onClick = { vm.refreshAll(userInitiated = true) }) {
+                                Text(stringResource(R.string.android_retry))
+                            }
+                        }
+                    }
+                }
+
+                if (ui.pendingUploads.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2536)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, tint = Color(0xFF38BDF8))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.android_pending_uploads_title, ui.pendingUploads.size.toString()),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.android_pending_uploads_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            ui.pendingUploads.take(4).forEach { item ->
+                                val itemTitle = ui.games.firstOrNull { it.system == item.system && it.gameId == item.gameId }?.title
+                                    ?: "${item.system.uppercase()} ${item.gameId}"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(itemTitle, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                        if (item.lastError.isNotBlank()) {
+                                            Text(
+                                                item.lastError,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (item.needsUserResolution || item.authError) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (item.needsUserResolution) {
+                                        FilledTonalButton(
+                                            enabled = !ui.isFlushingPending,
+                                            onClick = { manualConflictItem = item }
+                                        ) {
+                                            Text(stringResource(R.string.android_conflict_resolve_btn))
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (ui.authExpired) {
+                                    Button(onClick = {
+                                        val prov = ui.activeProvider.lowercase()
+                                        if (prov == "gdrive" || prov == "onedrive") {
+                                            vm.reauthenticateOAuthActiveProvider()
+                                        } else {
+                                            providerDialogInitialMode = prov
+                                            providerDialogLocked = true
+                                            showProviderDialog = true
+                                        }
+                                    }) {
+                                        Text(stringResource(R.string.android_sign_in_to_upload))
+                                    }
+                                } else {
+                                    Button(
+                                        enabled = !ui.isFlushingPending,
+                                        onClick = { vm.retryPendingUploads(notifyOnRecovery = false) }
+                                    ) {
+                                        if (ui.isFlushingPending) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                        }
+                                        Text(stringResource(R.string.android_upload_now))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 val isStillV3 = (ui.formatKind == "v3" || ui.formatKind == "migration_in_progress")
                 if (migrationState.running || (migrationState.paused && isStillV3) || migrationState.finishedOk != null) {
                     Card(
@@ -519,12 +916,14 @@ private fun CloudRedirectApp(
                 when (activeTab) {
                     MainTab.Games -> GamesTab(
                         isAuthenticated = ui.isAuthenticated,
+                        authExpired = ui.authExpired,
                         formatKind = ui.formatKind,
                         batteryOk = batteryOk,
                         notifGranted = notifGranted,
                         pendingAppsCount = ui.pendingApps.size,
                         limboCount = ui.limboProfiles.size,
                         games = ui.games,
+                        pendingUploadGameKeys = ui.pendingUploads.map { "${it.system}/${it.gameId}" }.toSet(),
                         onOpenProvider = {
                             providerDialogInitialMode = "menu"
                             providerDialogLocked = false

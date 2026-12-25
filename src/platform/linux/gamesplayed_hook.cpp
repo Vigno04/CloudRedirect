@@ -172,11 +172,14 @@ static bool BuildTrampoline(uint8_t* hookPoint) {
     p += STOLEN_LEN;
 
     emit({0x60});                         // pushad
+    emit({0x89, 0xE3});                   // mov ebx, esp (save original esp; callee-saved)
+    emit({0x83, 0xE4, 0xF0});             // and esp, -16 (16-byte stack alignment)
+    emit({0x83, 0xEC, 0x08});             // sub esp, 8 (8 + 8 = 16 before call)
     emit({0x50});                         // push eax (a2=msg)
     emit({0x56});                         // push esi (a1=cmInterface)
     emit({0xB8}); emit32((uint32_t)(uintptr_t)&GamesPlayedHook_OnSend); // mov eax, OnSend
     emit({0xFF, 0xD0});                   // call eax
-    emit({0x83, 0xC4, 0x08});             // add esp, 8
+    emit({0x89, 0xDC});                   // mov esp, ebx (restore original esp)
     emit({0x85, 0xC0});                   // test eax, eax
     // jnz block_path (offset filled below)
     uint8_t* jnzPatch = p;
@@ -199,6 +202,7 @@ static bool BuildTrampoline(uint8_t* hookPoint) {
     emit({0x5F});                         // pop edi
     emit({0x5D});                         // pop ebp
     emit({0xC3});                         // ret
+    mprotect(g_trampoline, pageSize, PROT_READ | PROT_EXEC);
     return true;
 }
 

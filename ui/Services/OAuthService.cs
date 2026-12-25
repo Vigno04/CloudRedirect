@@ -83,12 +83,11 @@ public sealed class OAuthService : IDisposable
         "https://login.microsoftonline.com/common/oauth2/v2.0/token";
     private const int OneDrivePort = 53682; // rclone's Azure AD app only has this port registered
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(30) };
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private string? _oauthState;      // CSRF protection
     private string? _codeVerifier;    // PKCE code verifier
-    private string? _currentProvider; // Track current provider for state validation
 
     /// <summary>
     /// Run the full OAuth flow for the given provider.
@@ -110,9 +109,10 @@ public sealed class OAuthService : IDisposable
         string effectiveGDriveId = string.IsNullOrWhiteSpace(customClientId) ? GDriveClientId : customClientId.Trim();
         string effectiveGDriveSecret = string.IsNullOrWhiteSpace(customClientId) ? GDriveClientSecret : (customClientSecret?.Trim() ?? "");
         string effectiveGDriveScope = string.IsNullOrWhiteSpace(customClientId) ? GDriveScope : GDriveCustomScope;
-        // Track current provider for state validation
-        _currentProvider = provider;
-        
+
+        if (provider is not ("gdrive" or "onedrive"))
+            throw new ArgumentException($"Unknown provider: {provider}");
+
         // Find an available port and start the listener
         // OneDrive uses fixed port 53682 (rclone's Azure AD app requirement)
         // Google Drive uses dynamic port
@@ -404,11 +404,17 @@ public sealed class OAuthService : IDisposable
                 continue;
             }
 
-            // Validate CSRF state parameter
+            // Validate CSRF state parameter — ignore stray/unrelated requests rather than
+            // aborting an in-flight login flow.
             if (_oauthState != null && state != _oauthState)
             {
-                error = "state_mismatch";
-                code = null;
+                byte[] bad = Encoding.UTF8.GetBytes("<html><body>Invalid state.</body></html>");
+                ctx.Response.StatusCode = 400;
+                ctx.Response.ContentType = "text/html; charset=utf-8";
+                ctx.Response.ContentLength64 = bad.Length;
+                await ctx.Response.OutputStream.WriteAsync(bad, linked.Token);
+                ctx.Response.Close();
+                continue;
             }
 
         // Send a response to the browser
@@ -458,9 +464,9 @@ public sealed class OAuthService : IDisposable
         if (!string.IsNullOrEmpty(clientSecret))
             fields["client_secret"] = clientSecret;
 
-        var body = new FormUrlEncodedContent(fields);
+        using var body = new FormUrlEncodedContent(fields);
 
-        var resp = await _http.PostAsync(GDriveTokenUrl, body, cancel);
+        using var resp = await SharedHttp.PostAsync(GDriveTokenUrl, body, cancel);
         var json = await resp.Content.ReadAsStringAsync(cancel);
 
         if (!resp.IsSuccessStatusCode)
@@ -485,7 +491,8 @@ public sealed class OAuthService : IDisposable
         };
 
         log("OneDrive token exchange: exchanging authorization code...");
-        var resp = await _http.PostAsync(OneDriveTokenUrl, new FormUrlEncodedContent(fields), cancel);
+        using var form = new FormUrlEncodedContent(fields);
+        using var resp = await SharedHttp.PostAsync(OneDriveTokenUrl, form, cancel);
         var json = await resp.Content.ReadAsStringAsync(cancel);
 
         if (resp.IsSuccessStatusCode)
@@ -559,7 +566,6 @@ public sealed class OAuthService : IDisposable
     {
         StopListener();
         _cts?.Dispose();
-        _http.Dispose();
     }
 }
 

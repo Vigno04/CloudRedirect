@@ -1,6 +1,7 @@
 #include "parental_bypass.h"
 #include "log.h"
 
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 
@@ -11,7 +12,7 @@
 
 namespace ParentalBypass {
 
-static int s_dailyLimitMinutes = -1;
+static std::atomic<int> s_dailyLimitMinutes{-1};
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -67,8 +68,11 @@ static bool InstallDetour(uint8_t* funcStart, int stolenBytes, void* hookFn,
     trampoline[stolenBytes + 11] = 0xE0;
 
     DWORD oldProtect;
-    if (!VirtualProtect(funcStart, stolenBytes, PAGE_EXECUTE_READWRITE, &oldProtect))
+    if (!VirtualProtect(funcStart, stolenBytes, PAGE_EXECUTE_READWRITE, &oldProtect)) {
+        VirtualFree(trampoline, 0, MEM_RELEASE);
+        trampoline = nullptr;
         return false;
+    }
 
     funcStart[0] = 0x48;
     funcStart[1] = 0xB8;
@@ -80,6 +84,10 @@ static bool InstallDetour(uint8_t* funcStart, int stolenBytes, void* hookFn,
     VirtualProtect(funcStart, stolenBytes, oldProtect, &oldProtect);
     FlushInstructionCache(GetCurrentProcess(), funcStart, stolenBytes);
 
+    DWORD trampOld = 0;
+    VirtualProtect(trampoline, 64, PAGE_EXECUTE_READ, &trampOld);
+    FlushInstructionCache(GetCurrentProcess(), trampoline, 64);
+
     LOG("[Parental] %s detour at steamclient64+0x%zX", label, (size_t)(funcStart - base));
     return true;
 }
@@ -88,6 +96,7 @@ static bool InstallDetour(uint8_t* funcStart, int stolenBytes, void* hookFn,
 // ─── Daily limit extraction ───────────────────────────────────────────
 
 static void ExtractAndSaveDailyLimit(const uint8_t* data, size_t len) {
+    int limit = s_dailyLimitMinutes.load(std::memory_order_relaxed);
     auto fields = PB::Parse(data, len);
     for (const auto& f : fields) {
         if (f.fieldNum != Fields::PLAYTIME_RESTRICTIONS || f.wireType != PB::LengthDelimited || !f.data)
@@ -97,15 +106,16 @@ static void ExtractAndSaveDailyLimit(const uint8_t* data, size_t len) {
             for (const auto& df : PB::Parse(rf.data, rf.dataLen)) {
                 if (df.fieldNum == 2 && df.wireType == PB::Varint && df.varintVal > 0) {
                     int mins = static_cast<int>(df.varintVal);
-                    if (s_dailyLimitMinutes == -1 || mins < s_dailyLimitMinutes)
-                        s_dailyLimitMinutes = mins;
+                    if (limit == -1 || mins < limit)
+                        limit = mins;
                 }
             }
         }
         break;
     }
-    if (s_dailyLimitMinutes == -1) s_dailyLimitMinutes = 0;
-    LOG("[Parental] Daily limit: %d minutes", s_dailyLimitMinutes);
+    if (limit == -1) limit = 0;
+    s_dailyLimitMinutes.store(limit, std::memory_order_release);
+    LOG("[Parental] Daily limit: %d minutes", limit);
 }
 
 // ─── Settings stripping ───────────────────────────────────────────────
@@ -156,7 +166,8 @@ static ReportPlaytimeFn g_origReportPlaytime = nullptr;
 static uint8_t* g_reportTrampoline = nullptr;
 
 static __int64 __fastcall ReportPlaytimeHook(__int64 a1, int day, int minutes) {
-    if (s_dailyLimitMinutes >= 0 && minutes > s_dailyLimitMinutes) return 0;
+    int limit = s_dailyLimitMinutes.load(std::memory_order_acquire);
+    if (limit >= 0 && minutes > limit) return 0;
     return g_origReportPlaytime(a1, day, minutes);
 }
 #endif
@@ -200,7 +211,7 @@ bool PatchParentalSignatureCheck() {
         uint8_t* lea = FindLeaRef(base, mi.SizeOfImage, base + si);
         if (!lea) { si += needleLen; continue; }
 
-        for (int back = 4; back < 40; back++) {
+        for (int back = 4; back < 40 && lea >= base + back; back++) {
             uint8_t* c = lea - back;
             if (c[0] == 0x84 && c[1] == 0xC0 && (c[2] == 0x75 || c[2] == 0xEB)) {
                 if (c[2] == 0x75) {
@@ -208,6 +219,7 @@ bool PatchParentalSignatureCheck() {
                     if (VirtualProtect(c + 2, 1, PAGE_EXECUTE_READWRITE, &op)) {
                         c[2] = 0xEB;
                         VirtualProtect(c + 2, 1, op, &op);
+                        FlushInstructionCache(GetCurrentProcess(), c + 2, 1);
                     }
                 }
                 LOG("[Parental] Sig check patched at +0x%zX", (size_t)(c + 2 - base));
@@ -242,9 +254,10 @@ bool PatchPlaytimeEnforcement() {
     if (!lea) return false;
 
     uint8_t* timerFunc = nullptr;
-    for (int back = 0; back < 2048; back++) {
+    for (int back = 0; back < 2048 && lea >= base + back; back++) {
         uint8_t* c = lea - back;
-        if (c[0] == 0x40 && c[1] == 0x53 && c[2] == 0x55 &&
+        if (c + 7 <= base + mi.SizeOfImage &&
+            c[0] == 0x40 && c[1] == 0x53 && c[2] == 0x55 &&
             c[3] == 0x56 && c[4] == 0x57 && c[5] == 0x48 && c[6] == 0x81) {
             timerFunc = c;
             break;
@@ -258,7 +271,7 @@ bool PatchPlaytimeEnforcement() {
     uint8_t* dailyLea = dailyStr ? FindLeaRef(base, mi.SizeOfImage, dailyStr) : nullptr;
     uint8_t* closeTarget = nullptr;
     if (dailyLea) {
-        for (int fwd = 0; fwd < 80; fwd++) {
+        for (int fwd = 0; fwd < 80 && dailyLea + fwd + 5 <= base + mi.SizeOfImage; fwd++) {
             if (dailyLea[fwd] == 0xE8) {
                 int32_t rel = *reinterpret_cast<int32_t*>(dailyLea + fwd + 1);
                 uint8_t* t = dailyLea + fwd + 5 + rel;
@@ -271,9 +284,12 @@ bool PatchPlaytimeEnforcement() {
     }
     if (!closeTarget) { LOG("[Parental] CloseGamesForParental not resolved"); return false; }
 
+    size_t maxTimerOff = static_cast<size_t>((base + mi.SizeOfImage) - timerFunc);
+    size_t scanLimit = (maxTimerOff < 1600) ? maxTimerOff : 1600;
+
     // NOP all calls to CloseGamesForParental within the timer
     int nopCount = 0;
-    for (size_t off = 0; off + 5 < 1600; off++) {
+    for (size_t off = 0; off + 5 < scanLimit; off++) {
         if (timerFunc[off] == 0xE8) {
             int32_t rel = *reinterpret_cast<int32_t*>(timerFunc + off + 1);
             if (timerFunc + off + 5 + rel == closeTarget) {
@@ -285,10 +301,10 @@ bool PatchPlaytimeEnforcement() {
     LOG("[Parental] NOPed %d CloseGames call(s)", nopCount);
 
     // NOP 1070006 (0x1053B6) callback dispatches
-    for (size_t off = 0; off + 20 < 1600; off++) {
+    for (size_t off = 0; off + 20 < scanLimit; off++) {
         if (timerFunc[off] == 0xBA && timerFunc[off+1] == 0xB6 &&
             timerFunc[off+2] == 0x53 && timerFunc[off+3] == 0x10 && timerFunc[off+4] == 0x00) {
-            for (int fwd = 5; fwd < 30; fwd++) {
+            for (int fwd = 5; fwd < 30 && off + fwd + 5 <= scanLimit; fwd++) {
                 if (timerFunc[off + fwd] == 0xE8) {
                     NopCall(base, timerFunc + off + fwd, "1070006 callback");
                     break;
@@ -319,9 +335,10 @@ bool InstallParentalSettingsHook(bool fullBypass) {
     if (!lea) return false;
 
     uint8_t* funcStart = nullptr;
-    for (int back = 0; back < 512; back++) {
+    for (int back = 0; back < 512 && lea >= base + back; back++) {
         uint8_t* c = lea - back;
-        if (c[0] == 0x40 && c[1] == 0x55 && c[2] == 0x53 && c[3] == 0x56 && c[4] == 0x57) {
+        if (c + 5 <= base + mi.SizeOfImage &&
+            c[0] == 0x40 && c[1] == 0x55 && c[2] == 0x53 && c[3] == 0x56 && c[4] == 0x57) {
             funcStart = c;
             break;
         }
@@ -352,9 +369,10 @@ static bool InstallPlaytimeReportHook() {
     if (!lea) return false;
 
     uint8_t* funcStart = nullptr;
-    for (int back = 0; back < 128; back++) {
+    for (int back = 0; back < 128 && lea >= base + back; back++) {
         uint8_t* c = lea - back;
-        if (c[0] == 0x40 && c[1] == 0x53 && c[2] == 0x55 && c[3] == 0x56 && c[4] == 0x57) {
+        if (c + 5 <= base + mi.SizeOfImage &&
+            c[0] == 0x40 && c[1] == 0x53 && c[2] == 0x55 && c[3] == 0x56 && c[4] == 0x57) {
             funcStart = c;
             break;
         }

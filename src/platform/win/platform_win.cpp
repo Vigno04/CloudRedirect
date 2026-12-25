@@ -1,5 +1,6 @@
 // Windows platform adapter implementation
 #include "platform.h"
+#include <atomic>
 #include <cstring>
 #include <algorithm>
 #include <chrono>
@@ -67,8 +68,11 @@ public:
     }
     
     bool AtomicWriteBinary(const std::string& path, const void* data, size_t len) override {
-        auto pathFs = Utf8ToPath(path);
-        auto tmpPathFs = Utf8ToPath(path + ".tmp");
+        static std::atomic<uint64_t> s_seq{0};
+        uint64_t seq = s_seq.fetch_add(1, std::memory_order_relaxed);
+        std::string tmpPath = path + ".tmp." + std::to_string(GetCurrentThreadId()) + "." + std::to_string(seq);
+        auto pathFs = ToLongPath(Utf8ToPath(path));
+        auto tmpPathFs = ToLongPath(Utf8ToPath(tmpPath));
         if (pathFs.empty() || tmpPathFs.empty()) return false;
         return WriteFlushAndRename(pathFs, tmpPathFs, data, len);
     }
@@ -147,25 +151,37 @@ public:
     }
     
     std::vector<uint8_t> SHA1(const void* data, size_t len) override {
+        if (len > UINT32_MAX) return {};
         std::vector<uint8_t> hash(20, 0);
         HCRYPTPROV hProv = 0;
         HCRYPTHASH hHash = 0;
         if (!CryptAcquireContextW(&hProv, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
-            return hash;
+            return {};
         if (!CryptCreateHash(hProv, CALG_SHA1, 0, 0, &hHash)) {
             CryptReleaseContext(hProv, 0);
-            return hash;
+            return {};
         }
-        CryptHashData(hHash, (const BYTE*)data, len > UINT32_MAX ? 0 : (DWORD)len, 0);
-        if (len > UINT32_MAX) { CryptDestroyHash(hHash); CryptReleaseContext(hProv, 0); return {}; }
+        bool ok = true;
+        if (len > 0 && data) {
+            ok = CryptHashData(hHash, static_cast<const BYTE*>(data), static_cast<DWORD>(len), 0) != 0;
+        }
         DWORD hashLen = 20;
-        CryptGetHashParam(hHash, HP_HASHVAL, hash.data(), &hashLen, 0);
+        if (ok) {
+            ok = CryptGetHashParam(hHash, HP_HASHVAL, hash.data(), &hashLen, 0) != 0 && hashLen == 20;
+        }
         CryptDestroyHash(hHash);
         CryptReleaseContext(hProv, 0);
-        return hash;
+        return ok ? hash : std::vector<uint8_t>{};
     }
     
 private:
+    static std::filesystem::path ToLongPath(const std::filesystem::path& p) {
+        const std::wstring& w = p.native();
+        if (w.size() < 240) return p;
+        if (w.rfind(L"\\\\?\\", 0) == 0) return p;
+        if (w.rfind(L"\\\\", 0) == 0) return std::filesystem::path(L"\\\\?\\UNC\\" + w.substr(2));
+        return std::filesystem::path(L"\\\\?\\" + w);
+    }
     bool WriteFlushAndRename(const std::filesystem::path& pathFs,
                              const std::filesystem::path& tmpPathFs,
                              const void* data, size_t len) {

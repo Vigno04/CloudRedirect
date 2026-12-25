@@ -22,6 +22,14 @@ typedef struct _SecretSchema {
     const char* name;
     int flags;
     struct { const char* name; int type; } attributes[32];
+    int reserved;
+    void* reserved1;
+    void* reserved2;
+    void* reserved3;
+    void* reserved4;
+    void* reserved5;
+    void* reserved6;
+    void* reserved7;
 } SecretSchema;
 
 typedef char* (*secret_password_lookup_sync_fn)(const SecretSchema*, GCancellable*, GError**, ...);
@@ -87,9 +95,15 @@ static void InitSecretService() {
     LOG("[TokenStorage] libsecret available, using Secret Service for token storage");
 }
 
-// Parse "tokens_gdrive.json" -> provider="gdrive", account from path
+// Parse "tokens_gdrive.json" -> provider="gdrive", account="default"
+// Parse "r2_credentials.json" -> provider="r2", account="default"
 static bool ParseTokenPath(const std::string& path, std::string& provider, std::string& account) {
     auto filename = std::filesystem::path(path).stem().string();
+    if (filename.rfind("tokens_", 0) == 0 && filename.size() > 7) {
+        provider = filename.substr(7);
+        account = "default";
+        return true;
+    }
     auto sep = filename.find('_');
     if (sep == std::string::npos) return false;
     provider = filename.substr(0, sep);

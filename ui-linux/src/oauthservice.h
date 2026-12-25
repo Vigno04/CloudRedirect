@@ -1,7 +1,10 @@
 #pragma once
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTcpServer>
+
+class QNetworkReply;
 
 // OAuth2 auth code flow with PKCE.
 
@@ -30,9 +33,11 @@ private slots:
 private:
     QString generateRandomString(int length);
     QString computeCodeChallenge(const QString &verifier);
-    void exchangeCodeForTokens(const QString &code, int retryCount = 0);
+    void exchangeCodeForTokens(const QString &code, int sessionId, int retryCount = 0);
 
     QTcpServer *m_server = nullptr;
+    QPointer<QNetworkReply> m_activeReply;
+    int m_authSessionId = 0;
     QString m_provider;
     QString m_tokenPath;
     QString m_state;

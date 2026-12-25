@@ -131,32 +131,35 @@ internal static class AppUpdater
                 }
             }
 
-            if (downloadUrl == null) return null;
+            if (downloadUrl == null || sha256Url == null) return null;
 
-            // Compare local exe hash against published hash; skip if unchanged.
+            // Fail closed: require a valid published SHA-256 file so every downloaded
+            // executable can be cryptographically verified before replacing the binary.
             string? expectedSha256 = null;
-            if (sha256Url != null)
+            try
             {
-                try
+                var remoteHashFile = await Http.GetStringAsync(sha256Url);
+                var parts = remoteHashFile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length > 0 && parts[0].Length == 64 && IsHexString(parts[0]))
                 {
-                    var remoteHashFile = await Http.GetStringAsync(sha256Url);
-                    var parts = remoteHashFile.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length > 0 && parts[0].Length == 64)
+                    expectedSha256 = parts[0];
+                    var localExePath = Environment.ProcessPath;
+                    if (!string.IsNullOrEmpty(localExePath) && File.Exists(localExePath))
                     {
-                        expectedSha256 = parts[0];
-                        var localExePath = Environment.ProcessPath;
-                        if (!string.IsNullOrEmpty(localExePath) && File.Exists(localExePath))
-                        {
-                            var localHash = ComputeFileSHA256(localExePath);
-                            if (string.Equals(localHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
-                                return new CheckResult { UpdateAvailable = false };
-                        }
+                        var localHash = await Task.Run(() => ComputeFileSHA256(localExePath));
+                        if (string.Equals(localHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                            return new CheckResult { UpdateAvailable = false };
                     }
                 }
-                catch { /* hash check failed, fall through to version comparison */ }
+            }
+            catch
+            {
+                return null;
             }
 
-            // No hash file available, fall back to version comparison
+            if (string.IsNullOrEmpty(expectedSha256))
+                return null;
+
             if (remoteVersion <= localVersion)
                 return new CheckResult { UpdateAvailable = false };
 
@@ -198,6 +201,16 @@ internal static class AppUpdater
         }
     }
 
+    private static bool IsHexString(string s)
+    {
+        foreach (char c in s)
+        {
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex) return false;
+        }
+        return true;
+    }
+
     private static string ComputeFileSHA256(string path)
     {
         using var sha = SHA256.Create();
@@ -225,7 +238,20 @@ internal static class AppUpdater
         bool updateDllAfterRelaunch = false,
         string? expectedSha256 = null)
     {
-        var tempPath = Path.Combine(Path.GetTempPath(), $"CloudRedirect_{Guid.NewGuid():N}.exe");
+        // Fail closed: never install an executable without a valid SHA-256 digest.
+        if (string.IsNullOrWhiteSpace(expectedSha256) || expectedSha256.Trim().Length != 64 || !IsHexString(expectedSha256.Trim()))
+            return S.Get("AppUpdate_ErrorSha256Mismatch");
+
+        var currentExe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(currentExe))
+            return S.Get("AppUpdate_ErrorExePath");
+
+        // Stage next to the target executable so File.Move is an atomic same-volume rename.
+        var targetDir = Path.GetDirectoryName(currentExe);
+        var stagingDir = !string.IsNullOrEmpty(targetDir) && Directory.Exists(targetDir)
+            ? targetDir
+            : Path.GetTempPath();
+        var tempPath = Path.Combine(stagingDir, $"CloudRedirect_{Guid.NewGuid():N}.tmp.exe");
         try
         {
             onProgress?.Invoke(0, S.Get("AppUpdate_Downloading"));
@@ -275,23 +301,16 @@ internal static class AppUpdater
                     return S.Get("AppUpdate_ErrorInvalidExecutable");
             }
 
-            // Validate: SHA-256 digest when published by the release.
-            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            // Mandatory SHA-256 verification on a background thread.
+            onProgress?.Invoke(-1, S.Get("AppUpdate_VerifyingChecksum"));
+            var actualHash = await Task.Run(() => ComputeFileSHA256(tempPath));
+            if (!string.Equals(actualHash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                onProgress?.Invoke(-1, S.Get("AppUpdate_VerifyingChecksum"));
-                var actualHash = ComputeFileSHA256(tempPath);
-                if (!string.Equals(actualHash, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                    return S.Get("AppUpdate_ErrorSha256Mismatch");
-                }
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                return S.Get("AppUpdate_ErrorSha256Mismatch");
             }
 
             onProgress?.Invoke(-1, S.Get("AppUpdate_Installing"));
-
-            var currentExe = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(currentExe))
-                return S.Get("AppUpdate_ErrorExePath");
 
             var backupPath = currentExe + ".old";
 
@@ -306,8 +325,12 @@ internal static class AppUpdater
             catch (Exception ex)
             {
                 // Attempt rollback if the rename partially succeeded
-                if (!File.Exists(currentExe) && File.Exists(backupPath))
-                    File.Move(backupPath, currentExe);
+                try
+                {
+                    if (!File.Exists(currentExe) && File.Exists(backupPath))
+                        File.Move(backupPath, currentExe);
+                }
+                catch { }
                 return S.Format("AppUpdate_ErrorReplaceExe", ex.Message);
             }
 

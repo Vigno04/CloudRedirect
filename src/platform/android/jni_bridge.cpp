@@ -7,6 +7,7 @@
 #include "cloud_provider.h"
 #include "cloud_provider_base.h"
 #include "cloud_storage.h"
+#include "json.h"
 #include "log.h"
 #include "xdg.h"
 
@@ -202,8 +203,46 @@ Java_com_cloudredirect_nativecore_CloudRedirectNative_nativeRunCommand(
     } else if (CloudRedirectV4Cli::DispatchCommand(cmd, args, result)) {
         // Handled by v4 engine
     } else {
-        result = "{\"success\":false,\"error\":\"unknown command or missing args: " + cmd + "\"}";
+        Json::Value err = Json::Object();
+        Json::Value okFalse;
+        okFalse.type = Json::Type::Bool;
+        okFalse.boolVal = false;
+        err.objVal["success"] = std::move(okFalse);
+        err.objVal["error"] = Json::String("unknown command or missing args: " + cmd);
+        result = Json::Stringify(err);
     }
 
-    return env->NewStringUTF(result.c_str());
+    // Convert standard UTF-8 (including 4-byte supplementary characters/emoji) to UTF-16
+    // so JNI NewString never aborts CheckJNI on non-Modified-UTF-8 sequences.
+    std::vector<jchar> utf16;
+    utf16.reserve(result.size());
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(result.data());
+    size_t i = 0, n = result.size();
+    while (i < n) {
+        uint32_t cp = 0xFFFD;
+        if (p[i] < 0x80) {
+            cp = p[i++];
+        } else if ((p[i] & 0xE0) == 0xC0 && i + 1 < n && (p[i + 1] & 0xC0) == 0x80) {
+            cp = ((p[i] & 0x1F) << 6) | (p[i + 1] & 0x3F);
+            i += 2;
+        } else if ((p[i] & 0xF0) == 0xE0 && i + 2 < n && (p[i + 1] & 0xC0) == 0x80 && (p[i + 2] & 0xC0) == 0x80) {
+            cp = ((p[i] & 0x0F) << 12) | ((p[i + 1] & 0x3F) << 6) | (p[i + 2] & 0x3F);
+            i += 3;
+        } else if ((p[i] & 0xF8) == 0xF0 && i + 3 < n && (p[i + 1] & 0xC0) == 0x80 &&
+                   (p[i + 2] & 0xC0) == 0x80 && (p[i + 3] & 0xC0) == 0x80) {
+            cp = ((p[i] & 0x07) << 18) | ((p[i + 1] & 0x3F) << 12) |
+                 ((p[i + 2] & 0x3F) << 6) | (p[i + 3] & 0x3F);
+            i += 4;
+        } else {
+            ++i;
+        }
+        if (cp <= 0xFFFF) {
+            utf16.push_back(static_cast<jchar>(cp));
+        } else if (cp <= 0x10FFFF) {
+            cp -= 0x10000;
+            utf16.push_back(static_cast<jchar>(0xD800 + (cp >> 10)));
+            utf16.push_back(static_cast<jchar>(0xDC00 + (cp & 0x3FF)));
+        }
+    }
+    return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
 }

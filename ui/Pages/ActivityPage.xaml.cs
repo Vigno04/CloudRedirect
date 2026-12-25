@@ -19,7 +19,22 @@ public partial class ActivityPage : Page
 {
     private sealed record ActiveOpRow(string OpLabel, string AppLabel, string Target, string ElapsedDisplay);
 
-    private readonly LiveTelemetryService _telemetry = new();
+    private static readonly Brush DisconnectedBgBrush = Freeze(Color.FromArgb(0x22, 0x88, 0x88, 0x88));
+    private static readonly Brush DisconnectedBorderBrush = Freeze(Color.FromArgb(0x66, 0x88, 0x88, 0x88));
+    private static readonly Brush DisconnectedFgBrush = Freeze(Color.FromRgb(0xAA, 0xAA, 0xAA));
+    private static readonly Brush LiveBgBrush = Freeze(Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
+    private static readonly Brush LiveBorderBrush = Freeze(Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
+    private static readonly Brush LiveFgBrush = Freeze(Color.FromRgb(0x9A, 0xDC, 0x6B));
+    private static readonly Brush WarnFgBrush = Freeze(Color.FromRgb(0xF5, 0x9E, 0x0B));
+
+    private static SolidColorBrush Freeze(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private readonly LiveTelemetryService _telemetry = LiveTelemetryService.Shared;
     private readonly DispatcherTimer _timer;
     private CancellationTokenSource? _cts;
     private bool _paused;
@@ -30,13 +45,23 @@ public partial class ActivityPage : Page
         InitializeComponent();
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _timer.Tick += async (_, _) => await PollOnceAsync();
+        _timer.Tick += async (_, _) =>
+        {
+            try { await PollOnceAsync(); }
+            catch { }
+        };
 
         Loaded += async (_, _) =>
         {
-            _cts = new CancellationTokenSource();
-            await PollOnceAsync();
-            if (!_paused) _timer.Start();
+            try
+            {
+                _cts = new CancellationTokenSource();
+                if (_telemetry.LastSnapshot != null && !_paused)
+                    ApplySnapshot(_telemetry.LastSnapshot);
+                await PollOnceAsync();
+                if (!_paused) _timer.Start();
+            }
+            catch { }
         };
 
         Unloaded += (_, _) =>
@@ -69,9 +94,9 @@ public partial class ActivityPage : Page
         if (!snap.Connected)
         {
             ConnectionBadgeText.Text = S.Get("Activity_NotRunning");
-            ConnectionBadge.Background = new SolidColorBrush(Color.FromArgb(0x22, 0x88, 0x88, 0x88));
-            ConnectionBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x88, 0x88, 0x88));
-            ConnectionBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA));
+            ConnectionBadge.Background = DisconnectedBgBrush;
+            ConnectionBadge.BorderBrush = DisconnectedBorderBrush;
+            ConnectionBadgeText.Foreground = DisconnectedFgBrush;
             ProviderLabel.Text = string.Format(S.Get("Activity_Provider"), "—");
             DownSpeedText.Text = "0 B/s";
             UpSpeedText.Text = "0 B/s";
@@ -84,9 +109,9 @@ public partial class ActivityPage : Page
         }
 
         ConnectionBadgeText.Text = $"Live • PID {snap.Pid}";
-        ConnectionBadge.Background = new SolidColorBrush(Color.FromArgb(0x33, 0x2F, 0x7A, 0x2F));
-        ConnectionBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0xAA, 0x6A, 0x9F, 0x42));
-        ConnectionBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0x9A, 0xDC, 0x6B));
+        ConnectionBadge.Background = LiveBgBrush;
+        ConnectionBadge.BorderBrush = LiveBorderBrush;
+        ConnectionBadgeText.Foreground = LiveFgBrush;
 
         ProviderLabel.Text = $"{string.Format(S.Get("Activity_Provider"), snap.Provider)}  •  127.0.0.1:{snap.Port}";
 
@@ -102,7 +127,7 @@ public partial class ActivityPage : Page
         CacheHitsText.Text = string.Format(S.Get("Activity_CacheHits"), snap.CacheHits);
         RateLimitText.Text = $"{snap.CloudFetches} cloud • {snap.RateLimitHits} 403s";
         if (snap.RateLimitHits > 0)
-            RateLimitText.Foreground = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
+            RateLimitText.Foreground = WarnFgBrush;
         else
             RateLimitText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
 

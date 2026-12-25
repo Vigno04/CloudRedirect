@@ -80,23 +80,7 @@ static std::string ResolveActiveProviderFromConfig() {
 }
 
 static DeviceInfo GetLocalDeviceInfo() {
-    std::string host = "desktop";
-#ifdef _WIN32
-    char buf[256] = {};
-    DWORD sz = sizeof(buf);
-    if (GetComputerNameA(buf, &sz) && sz > 0) host.assign(buf, sz);
-    std::string plat = "windows";
-    std::string prefix = "win-";
-#else
-    char buf[256] = {};
-    if (gethostname(buf, sizeof(buf) - 1) == 0 && buf[0] != '\0') host = buf;
-    std::string plat = "linux";
-    std::string prefix = "linux-";
-#endif
-    std::string lower = host;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return DeviceInfo{prefix + lower, host, plat, 0};
+    return GetLocalDesktopDevice();
 }
 
 static std::unique_ptr<ICloudProvider> OpenProvider(const std::string& provider, std::string& err) {

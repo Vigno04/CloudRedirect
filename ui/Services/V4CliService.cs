@@ -26,30 +26,14 @@ public static class V4CliService
         IEnumerable<string> args,
         CancellationToken cancel = default)
     {
-        string? cliPath = EmbeddedCli.EnsureExtracted();
-        if (string.IsNullOrEmpty(cliPath) || !File.Exists(cliPath))
-            return null;
+        var allArgs = new List<string> { command };
+        allArgs.AddRange(args);
 
-        var psi = new ProcessStartInfo(cliPath)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        psi.ArgumentList.Add(command);
-        foreach (var a in args) psi.ArgumentList.Add(a);
-
-        using var proc = Process.Start(psi);
-        if (proc == null) return null;
-
-        string stdout = await proc.StandardOutput.ReadToEndAsync(cancel);
-        await proc.WaitForExitAsync(cancel);
-
-        if (string.IsNullOrWhiteSpace(stdout)) return null;
+        var run = await CliProcessRunner.RunAsync(allArgs, cancel).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(run.Stdout)) return null;
         try
         {
-            return JsonDocument.Parse(stdout.Trim());
+            return JsonDocument.Parse(run.Stdout.Trim());
         }
         catch
         {

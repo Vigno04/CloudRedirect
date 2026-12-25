@@ -1,13 +1,14 @@
 #include "deployer.h"
 #include "utils.h"
+#include "posix_atomic_write.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QTextStream>
 #include <QProcessEnvironment>
-#include <QSaveFile>
 #include <QCryptographicHash>
+#include <cstring>
 #include <unistd.h>
 
 #define ELF_MAGIC 0x464C457F
@@ -20,37 +21,57 @@ static QString getSoVersion(const QString &path)
     if (!f.open(QIODevice::ReadOnly))
         return QString();
 
-    QByteArray data = f.readAll();
+    const QByteArray data = f.readAll();
     f.close();
+    if (data.size() < 13)
+        return QString();
 
-    const char* p = data.constData();
-    const char* end = p + data.size() - 20;
-    
-    for (; p < end; ++p) {
-        if (p[0] >= '0' && p[0] <= '9' &&
-            p[1] == '.' &&
-            p[2] >= '0' && p[2] <= '9' &&
-            p[3] == '.' &&
-            p[4] >= '0' && p[4] <= '9' &&
-            p[5] == '+') {
-            const char* start = p;
-            const char* q = p + 6;
-            int hexCount = 0;
-            while (q < data.constData() + data.size() && 
-                   ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f'))) {
-                ++hexCount;
-                ++q;
-            }
-            if (hexCount == 7) {
-                if (q + 6 <= data.constData() + data.size() && 
-                    strncmp(q, "-dirty", 6) == 0) {
-                    q += 6;
-                }
-                return QString::fromLatin1(start, q - start);
-            }
-            if (strncmp(p + 6, "unknown", 7) == 0) {
-                return QString::fromLatin1(start, 13);
-            }
+    const char *base = data.constData();
+    const char *end = base + data.size();
+
+    auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+    auto isHex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+
+    // Match <major>.<minor>.<patch>+<7-hex>(-dirty)? or <major>.<minor>.<patch>+unknown
+    for (const char *plus = base + 5; plus + 7 < end; ++plus) {
+        if (*plus != '+')
+            continue;
+
+        // Parse backwards: patch, '.', minor, '.', major (each 1..4 digits)
+        const char *q = plus - 1;
+        int d3 = 0;
+        while (q >= base && isDigit(*q) && d3 < 4) { --q; ++d3; }
+        if (d3 == 0 || q < base || *q != '.') continue;
+        --q;
+        int d2 = 0;
+        while (q >= base && isDigit(*q) && d2 < 4) { --q; ++d2; }
+        if (d2 == 0 || q < base || *q != '.') continue;
+        --q;
+        int d1 = 0;
+        while (q >= base && isDigit(*q) && d1 < 4) { --q; ++d1; }
+        if (d1 == 0) continue;
+        const char *start = q + 1;
+        if (start > base && (isDigit(start[-1]) || start[-1] == '.'))
+            continue;
+
+        const char *after = plus + 1;
+        if (after + 7 <= end && std::memcmp(after, "unknown", 7) == 0) {
+            const char *finish = after + 7;
+            if (finish == end || *finish == '\0' || *finish == ' ' || *finish == '\n')
+                return QString::fromLatin1(start, static_cast<qsizetype>(finish - start));
+        }
+
+        int hexCount = 0;
+        const char *h = after;
+        while (h < end && isHex(*h) && hexCount <= 8) {
+            ++hexCount;
+            ++h;
+        }
+        if (hexCount == 7) {
+            if (h + 6 <= end && std::memcmp(h, "-dirty", 6) == 0)
+                h += 6;
+            if (h == end || *h == '\0' || *h == ' ' || *h == '\n')
+                return QString::fromLatin1(start, static_cast<qsizetype>(h - start));
         }
     }
 
@@ -242,7 +263,7 @@ bool Deployer::deploy()
     }
 
     if (!isElf32Bit(m_soSourcePath)) {
-        m_statusMessage = "Cannot deploy: cloud_redirect.so is not 32-bit, your compile is bad.";
+        m_statusMessage = "Cannot deploy: bundled cloud_redirect.so is not a 32-bit ELF binary.";
         emit statusMessageChanged();
         emit deployCompleted(false);
         return false;
@@ -251,38 +272,16 @@ bool Deployer::deploy()
     QString crDir = crDataDir();
     QDir().mkpath(crDir);
 
-    if (QFile::exists(m_soDeployPath)) {
-        if (!QFile::remove(m_soDeployPath)) {
-            m_statusMessage = "Failed to remove existing " + m_soDeployPath + " (file may be in use by Steam)";
-            emit statusMessageChanged();
-            emit deployCompleted(false);
-            return false;
-        }
-    }
-
-    if (!QFile::copy(m_soSourcePath, m_soDeployPath)) {
-        m_statusMessage = "Failed to copy cloud_redirect.so to " + m_soDeployPath;
+    if (!posixAtomicCopyFile(m_soSourcePath, m_soDeployPath, 0755)) {
+        m_statusMessage = "Failed to install cloud_redirect.so to " + m_soDeployPath;
         emit statusMessageChanged();
         emit deployCompleted(false);
         return false;
     }
 
-    QFile::setPermissions(m_soDeployPath,
-        QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-        QFileDevice::ReadGroup | QFileDevice::ExeGroup |
-        QFileDevice::ReadOther | QFileDevice::ExeOther);
-
     if (!m_cliSourcePath.isEmpty()) {
-        if (QFile::exists(m_cliDeployPath))
-            QFile::remove(m_cliDeployPath);
-
-        if (!QFile::copy(m_cliSourcePath, m_cliDeployPath)) {
+        if (!posixAtomicCopyFile(m_cliSourcePath, m_cliDeployPath, 0755)) {
             qWarning("Failed to copy cloud_redirect_cli to %s", qPrintable(m_cliDeployPath));
-        } else {
-            QFile::setPermissions(m_cliDeployPath,
-                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-                QFileDevice::ReadGroup | QFileDevice::ExeGroup |
-                QFileDevice::ReadOther | QFileDevice::ExeOther);
         }
     }
 
@@ -290,6 +289,8 @@ bool Deployer::deploy()
     QDir().mkpath(configDir);
 
     m_alreadyDeployed = true;
+    m_updateAvailable = false;
+    m_deployedVersion = getSoVersion(m_soDeployPath);
     m_statusMessage = "CloudRedirect deployed to " + crDir + ". Restart Steam to activate.";
     emit statusMessageChanged();
     emit checkCompleted();
@@ -306,7 +307,7 @@ bool Deployer::update()
     }
 
     if (!isElf32Bit(m_soSourcePath)) {
-        m_statusMessage = "Cannot update: cloud_redirect.so is not 32-bit, your compile is bad.";
+        m_statusMessage = "Cannot update: bundled cloud_redirect.so is not a 32-bit ELF binary.";
         emit statusMessageChanged();
         return false;
     }
@@ -314,36 +315,21 @@ bool Deployer::update()
     QString crDir = crDataDir();
     QDir().mkpath(crDir);
 
-    if (QFile::exists(m_soDeployPath)) {
-        if (!QFile::remove(m_soDeployPath)) {
-            m_statusMessage = "Cannot update: existing cloud_redirect.so is in use. Close Steam first.";
-            emit statusMessageChanged();
-            return false;
-        }
-    }
-
-    if (!QFile::copy(m_soSourcePath, m_soDeployPath)) {
+    if (!posixAtomicCopyFile(m_soSourcePath, m_soDeployPath, 0755)) {
         m_statusMessage = "Failed to update cloud_redirect.so";
         emit statusMessageChanged();
         return false;
     }
-    QFile::setPermissions(m_soDeployPath,
-        QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-        QFileDevice::ReadGroup | QFileDevice::ExeGroup |
-        QFileDevice::ReadOther | QFileDevice::ExeOther);
 
     if (!m_cliSourcePath.isEmpty()) {
-        if (QFile::exists(m_cliDeployPath))
-            QFile::remove(m_cliDeployPath);
-        if (QFile::copy(m_cliSourcePath, m_cliDeployPath)) {
-            QFile::setPermissions(m_cliDeployPath,
-                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-                QFileDevice::ReadGroup | QFileDevice::ExeGroup |
-                QFileDevice::ReadOther | QFileDevice::ExeOther);
+        if (!posixAtomicCopyFile(m_cliSourcePath, m_cliDeployPath, 0755)) {
+            qWarning("Failed to update cloud_redirect_cli at %s", qPrintable(m_cliDeployPath));
         }
     }
 
+    m_alreadyDeployed = true;
     m_updateAvailable = false;
+    m_deployedVersion = getSoVersion(m_soDeployPath);
     m_statusMessage = "Updated successfully. Restart Steam to use the new version.";
     emit statusMessageChanged();
     emit checkCompleted();
@@ -352,16 +338,19 @@ bool Deployer::update()
 
 bool Deployer::undeploy()
 {
-    if (QFile::exists(m_soDeployPath))
-        QFile::remove(m_soDeployPath);
-    if (QFile::exists(m_cliDeployPath))
-        QFile::remove(m_cliDeployPath);
+    bool ok = true;
+    if (QFile::exists(m_soDeployPath) && !QFile::remove(m_soDeployPath))
+        ok = false;
+    if (QFile::exists(m_cliDeployPath) && !QFile::remove(m_cliDeployPath))
+        ok = false;
 
-    m_alreadyDeployed = false;
-    m_statusMessage = "CloudRedirect removed. Restart Steam to deactivate.";
+    m_alreadyDeployed = QFile::exists(m_soDeployPath);
+    m_statusMessage = ok
+        ? "CloudRedirect removed. Restart Steam to deactivate."
+        : "Failed to remove one or more CloudRedirect files. Check permissions and try again.";
     emit statusMessageChanged();
     emit checkCompleted();
-    return true;
+    return ok;
 }
 
 bool Deployer::purgeAll()

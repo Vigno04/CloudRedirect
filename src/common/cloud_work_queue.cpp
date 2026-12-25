@@ -666,7 +666,10 @@ void Init(ICloudProvider* provider) {
 void Init(ICloudProvider* provider, Reporter reporter) {
     // Reuse existing workers if still running.
     if (g_workerRunning.load()) {
-        g_workerRunning = false;
+        {
+            std::lock_guard<std::mutex> lock(g_queueMutex);
+            g_workerRunning = false;
+        }
         g_queueCV.notify_all();
         for (auto& t : g_workerThreads) {
             if (t.joinable()) t.join();
@@ -694,7 +697,11 @@ void Init(ICloudProvider* provider, Reporter reporter) {
     if (g_provider) {
         g_workerRunning = true;
         int workerCount = g_workerThreadCount.load();
-        // Google Drive rate-limits per user (~10 req/s); 8 parallel workers just\r\n        // trigger 403s. Use fewer unless the count was set explicitly.\r\n        if (g_workerThreadCount.load() == WORKER_THREAD_COUNT && std::string(g_provider->Name()) == "Google Drive")\r\n            workerCount = 3;\r\n        if (workerCount < 1) workerCount = 1;
+        // Google Drive rate-limits per user (~10 req/s); 8 parallel workers just
+        // trigger 403s. Use fewer unless the count was set explicitly.
+        if (g_workerThreadCount.load() == WORKER_THREAD_COUNT && std::string(g_provider->Name()) == "Google Drive")
+            workerCount = 3;
+        if (workerCount < 1) workerCount = 1;
         for (int i = 0; i < workerCount; ++i) {
             g_workerThreads.emplace_back(WorkerLoop, i);
         }
@@ -703,7 +710,10 @@ void Init(ICloudProvider* provider, Reporter reporter) {
 }
 
 void SetShuttingDown() {
-    g_shuttingDown.store(true, std::memory_order_seq_cst);
+    {
+        std::lock_guard<std::mutex> lock(g_queueMutex);
+        g_shuttingDown.store(true, std::memory_order_seq_cst);
+    }
     g_queueCV.notify_all();
 }
 
@@ -718,8 +728,11 @@ void SetWorkerThreadCount(int count) {
 }
 
 void Shutdown() {
-    g_shuttingDown.store(true, std::memory_order_seq_cst);
-    g_workerRunning = false;
+    {
+        std::lock_guard<std::mutex> lock(g_queueMutex);
+        g_shuttingDown.store(true, std::memory_order_seq_cst);
+        g_workerRunning = false;
+    }
     g_queueCV.notify_all();
 
     // 5s bounded wait for workers; detach stragglers blocked on cloud I/O.

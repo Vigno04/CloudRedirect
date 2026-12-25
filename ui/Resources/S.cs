@@ -28,6 +28,13 @@ internal static class S
     {
         var template = _rm.GetString(key, CultureInfo.CurrentUICulture);
         if (template == null) return key;
-        return string.Format(CultureInfo.CurrentCulture, template, args);
+        try
+        {
+            return string.Format(CultureInfo.CurrentCulture, template, args);
+        }
+        catch (FormatException)
+        {
+            return template;
+        }
     }
 }

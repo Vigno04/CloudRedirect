@@ -164,6 +164,8 @@ On Android, third-party apps communicate with the standalone **CloudRedirect** a
 
 ### Step 2: Pre-Launch Pull (`sync_pre_launch`)
 
+> **Important (Android Threading):** Always invoke `contentResolver.call(...)`, `openInputStream(...)`, and `openOutputStream(...)` on a **background thread** (e.g. `Dispatchers.IO`). Calls perform network I/O and may wait for initial user approval, so calling from the main/UI thread will trigger ANRs or `NetworkOnMainThreadException`.
+
 ```kotlin
 val uri = Uri.parse("content://com.cloudredirect.bridge")
 val extras = Bundle().apply {
@@ -180,7 +182,14 @@ if (res?.getBoolean("ok", false) == true && res.getBoolean("has_files", false)) 
 }
 ```
 
+Handle bridge result flags the same way as the Desktop CLI:
+- `ok == false` with `approval_required == true`: prompt the user to approve your app in CloudRedirect and continue launching.
+- `ok == false` with `blocked == true`: skip cloud sync silently.
+- `profile_unmapped == true` / `staged_in_limbo == true`: local saves were parked safely until the user maps the profile in Limbo.
+
 ### Step 3: Post-Exit Push (`sync_post_exit`)
+
+> **Ordering Note:** Ensure your app has already been approved (typically via `sync_pre_launch` or `ping`) before calling `openOutputStream(...)`, as `openFile()` rejects unapproved or blocked callers.
 
 1. Write a ZIP of the game's save directory to `content://com.cloudredirect.bridge/cloud_in/<system>/<game_id>`:
    ```kotlin

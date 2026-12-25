@@ -42,8 +42,6 @@ std::string UrlDecode(const std::string& s) {
             } else {
                 result += s[i];
             }
-        } else if (s[i] == '+') {
-            result += ' ';
         } else {
             result += s[i];
         }

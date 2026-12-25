@@ -1,4 +1,5 @@
 #include "oauthservice.h"
+#include "posix_atomic_write.h"
 #include <QTcpSocket>
 #include <QDesktopServices>
 #include <QUrl>
@@ -9,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QRandomGenerator>
 #include <QCryptographicHash>
@@ -16,12 +18,20 @@
 #include <QDebug>
 #include <QPointer>
 #include <QTimer>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <cerrno>
 #include <dlfcn.h>
 #include <memory>
+
+static QByteArray encodeFormUrlEncoded(const QList<QPair<QString, QString>> &fields)
+{
+    QByteArray out;
+    for (int i = 0; i < fields.size(); ++i) {
+        if (i > 0) out.append('&');
+        out.append(QUrl::toPercentEncoding(fields[i].first));
+        out.append('=');
+        out.append(QUrl::toPercentEncoding(fields[i].second));
+    }
+    return out;
+}
 
 static const char* GDRIVE_CLIENT_ID = "1072944905499-vm2v2i5dvn0a0d2o4ca36i1vge8cvbn0.apps.googleusercontent.com";
 static const char* GDRIVE_CLIENT_SECRET = "v6V3fKV_zWU7iw1DrpO1rknX";
@@ -45,6 +55,14 @@ typedef struct _SecretSchema {
     const char* name;
     int flags;
     struct { const char* name; int type; } attributes[32];
+    int reserved;
+    void* reserved1;
+    void* reserved2;
+    void* reserved3;
+    void* reserved4;
+    void* reserved5;
+    void* reserved6;
+    void* reserved7;
 } SecretSchema;
 
 typedef int (*secret_password_store_sync_fn)(const SecretSchema*, const char*, const char*, const char*, GCancellable*, GError**, ...);
@@ -64,7 +82,8 @@ static SecretSchema g_tokenSchema = {
         { "provider", 0 }, // SECRET_SCHEMA_ATTRIBUTE_STRING
         { "account", 0 },
         { nullptr, 0 }
-    }
+    },
+    0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr
 };
 
 static void initSecretService() {
@@ -124,11 +143,17 @@ static bool storeTokenInSecretService(const QString& provider, const QString& ac
     return ok != 0;
 }
 
-// Extract provider and account from token path
-// Path format: ~/.config/CloudRedirect/tokens/{provider}_{account}.json
+// Extract provider and account from token path.
+// Supports both ~/.config/CloudRedirect/tokens_{provider}.json (default Linux path)
+// and ~/.config/CloudRedirect/tokens/{provider}_{account}.json.
 static bool parseTokenPath(const QString& path, QString& provider, QString& account) {
     QFileInfo fi(path);
-    QString basename = fi.baseName(); // e.g., "gdrive_12345678"
+    QString basename = fi.baseName();
+    if (basename.startsWith(QStringLiteral("tokens_"))) {
+        provider = basename.mid(7);
+        account = QStringLiteral("default");
+        return !provider.isEmpty();
+    }
     int sep = basename.indexOf('_');
     if (sep < 0) return false;
     provider = basename.left(sep);
@@ -148,7 +173,7 @@ QString OAuthService::generateRandomString(int length)
     const char charset[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     QString result;
     result.reserve(length);
-    auto *rng = QRandomGenerator::global();
+    auto *rng = QRandomGenerator::system();
     for (int i = 0; i < length; i++)
         result.append(charset[rng->bounded(64)]);
     return result;
@@ -247,7 +272,6 @@ void OAuthService::startAuth(const QString &provider, const QString &tokenPath,
 
     authUrl.setQuery(params);
 
-    qDebug() << "[OAuth] Auth URL:" << authUrl.toString();
     emit statusMessage("Opening browser for authorization...");
     if (!QDesktopServices::openUrl(authUrl)) {
         qWarning() << "[OAuth] Failed to open browser, emitting URL for manual copy";
@@ -265,41 +289,62 @@ void OAuthService::onNewConnection()
     // Use QPointer to safely check if objects are still alive
     QPointer<OAuthService> self(this);
     QPointer<QTcpSocket> socketGuard(socket);
-    
+    const int sessionId = m_authSessionId;
+
     // Timeout for incomplete requests
     QTimer::singleShot(30000, this, [self, socketGuard]() {
-        if (!self) return;  // OAuthService was destroyed
+        if (!self) return;
         if (socketGuard && socketGuard->state() == QAbstractSocket::ConnectedState) {
             socketGuard->disconnectFromHost();
         }
     });
 
     auto recvBuf = std::make_shared<QByteArray>();
-    connect(socket, &QTcpSocket::readyRead, this, [this, socket, recvBuf, self]() {
-        if (!self) return;  // OAuthService was destroyed
-        
+    connect(socket, &QTcpSocket::readyRead, this, [this, socket, recvBuf, self, sessionId]() {
+        if (!self || sessionId != m_authSessionId) {
+            socket->close();
+            socket->deleteLater();
+            return;
+        }
+
+        static constexpr qsizetype kMaxRequestBytes = 16384;
         *recvBuf += socket->readAll();
+        if (recvBuf->size() > kMaxRequestBytes) {
+            disconnect(socket, &QTcpSocket::readyRead, this, nullptr);
+            socket->write("HTTP/1.1 413 Payload Too Large\r\nConnection: close\r\n\r\n");
+            socket->flush();
+            socket->close();
+            socket->deleteLater();
+            return;
+        }
         if (!recvBuf->contains("\r\n\r\n")) return; // wait for complete request
 
         // Disconnect signal to prevent re-entry
         disconnect(socket, &QTcpSocket::readyRead, this, nullptr);
 
-        QString request = QString::fromUtf8(*recvBuf);
-
-        // Expected: "GET /callback?code=XXX&state=YYY HTTP/1.1" (Google)
-        // Or:       "GET /?code=XXX HTTP/1.1" (OneDrive via rclone)
-        int getEnd = request.indexOf(" HTTP/");
-        if (getEnd < 0) {
+        const QString request = QString::fromUtf8(*recvBuf);
+        if (!request.startsWith(QStringLiteral("GET "))) {
+            socket->write("HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
+            socket->flush();
             socket->close();
             socket->deleteLater();
             return;
         }
-        QString path = request.mid(4, getEnd - 4);
-        qDebug() << "[OAuth] Received request:" << path;
+
+        // Expected: "GET /callback?code=XXX&state=YYY HTTP/1.1" (Google)
+        // Or:       "GET /?code=XXX&state=YYY HTTP/1.1" (OneDrive via rclone)
+        int getEnd = request.indexOf(QStringLiteral(" HTTP/"));
+        if (getEnd < 4) {
+            socket->write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+            socket->flush();
+            socket->close();
+            socket->deleteLater();
+            return;
+        }
+        const QString path = request.mid(4, getEnd - 4);
 
         // Ignore non-callback requests (favicon, preflight, etc.)
-        if (!path.startsWith("/callback") && !path.startsWith("/?")) {
-            qDebug() << "[OAuth] Ignoring non-callback request";
+        if (!path.startsWith(QStringLiteral("/callback")) && !path.startsWith(QStringLiteral("/?"))) {
             socket->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
             socket->flush();
             socket->close();
@@ -307,28 +352,39 @@ void OAuthService::onNewConnection()
             return;
         }
 
-        QUrl url("http://localhost" + path);
+        QUrl url(QStringLiteral("http://localhost") + path);
         QUrlQuery query(url.query());
-        QString code = query.queryItemValue("code");
-        QString state = query.queryItemValue("state");
-        QString error = query.queryItemValue("error");
+        const QString code = query.queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);
+        const QString state = query.queryItemValue(QStringLiteral("state"), QUrl::FullyDecoded);
+        const QString error = query.queryItemValue(QStringLiteral("error"), QUrl::FullyDecoded);
 
-        bool stateValid = (state == m_state);
-        qDebug() << "[OAuth] code present:" << !code.isEmpty()
-                 << "state valid:" << stateValid
-                 << "error:" << error;
+        const bool stateValid = (!m_state.isEmpty() && state == m_state);
+
+        // Ignore stray or stale browser requests with mismatched state without aborting
+        // the active OAuth flow.
+        if (!stateValid) {
+            qWarning() << "[OAuth] Ignoring callback with mismatched state";
+            const QByteArray resp =
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"
+                "<html><body><h2>Invalid State</h2><p>Stale or unexpected authorization callback. You can close this tab.</p></body></html>";
+            socket->write(resp);
+            socket->flush();
+            socket->close();
+            socket->deleteLater();
+            return;
+        }
 
         QString html;
         if (!error.isEmpty()) {
-            QString safeError = error.toHtmlEscaped();
+            const QString safeError = error.toHtmlEscaped();
             html = "<html><body><h2>Authorization Failed</h2><p>" + safeError + "</p><p>You can close this tab.</p></body></html>";
-        } else if (code.isEmpty() || !stateValid) {
-            html = "<html><body><h2>Error</h2><p>Invalid callback. Please try again.</p></body></html>";
+        } else if (code.isEmpty()) {
+            html = "<html><body><h2>Error</h2><p>Missing authorization code. Please try again.</p></body></html>";
         } else {
             html = "<html><body><h2>Authorization Successful</h2><p>You can close this tab and return to CloudRedirect.</p></body></html>";
         }
 
-        QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" + html.toUtf8();
+        const QByteArray response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" + html.toUtf8();
         socket->write(response);
         socket->flush();
         socket->close();
@@ -338,64 +394,82 @@ void OAuthService::onNewConnection()
         if (!error.isEmpty()) {
             emit authFailed(m_provider, "Authorization denied: " + error);
             cancel();
-        } else if (code.isEmpty() || !stateValid) {
-            emit authFailed(m_provider, "Invalid state or missing code");
+        } else if (code.isEmpty()) {
+            emit authFailed(m_provider, "Missing authorization code");
             cancel();
         } else {
+            // Stop accepting more HTTP callbacks while exchanging the code.
+            if (m_server) {
+                m_server->close();
+                m_server->deleteLater();
+                m_server = nullptr;
+            }
             emit statusMessage("Authorization code received. Exchanging for tokens...");
-            exchangeCodeForTokens(code);
+            exchangeCodeForTokens(code, sessionId);
         }
     });
 }
 
-void OAuthService::exchangeCodeForTokens(const QString &code, int retryCount)
+void OAuthService::exchangeCodeForTokens(const QString &code, int sessionId, int retryCount)
 {
+    if (sessionId != m_authSessionId)
+        return;
+
     auto *nam = new QNetworkAccessManager(this);
     QPointer<OAuthService> self(this);
 
     QUrl tokenUrl;
-    QUrlQuery body;
+    QList<QPair<QString, QString>> formFields;
 
     if (m_provider == "gdrive") {
         const QString cid = m_customClientId.isEmpty() ? QString(GDRIVE_CLIENT_ID) : m_customClientId;
         const QString csec = m_customClientId.isEmpty() ? QString(GDRIVE_CLIENT_SECRET) : m_customClientSecret;
         tokenUrl.setUrl(GDRIVE_TOKEN_URL);
-        body.addQueryItem("code", code);
-        body.addQueryItem("client_id", cid);
-        if (!csec.isEmpty()) body.addQueryItem("client_secret", csec);
-        body.addQueryItem("redirect_uri", m_redirectUri);
-        body.addQueryItem("grant_type", "authorization_code");
-        body.addQueryItem("code_verifier", m_codeVerifier);
+        formFields.append({QStringLiteral("code"), code});
+        formFields.append({QStringLiteral("client_id"), cid});
+        if (!csec.isEmpty()) formFields.append({QStringLiteral("client_secret"), csec});
+        formFields.append({QStringLiteral("redirect_uri"), m_redirectUri});
+        formFields.append({QStringLiteral("grant_type"), QStringLiteral("authorization_code")});
+        formFields.append({QStringLiteral("code_verifier"), m_codeVerifier});
     } else if (m_provider == "onedrive") {
         tokenUrl.setUrl(ONEDRIVE_TOKEN_URL);
-        body.addQueryItem("code", code);
-        body.addQueryItem("client_id", ONEDRIVE_CLIENT_ID);
-        body.addQueryItem("client_secret", ONEDRIVE_CLIENT_SECRET);
-        body.addQueryItem("redirect_uri", m_redirectUri);
-        body.addQueryItem("grant_type", "authorization_code");
-        body.addQueryItem("scope", ONEDRIVE_SCOPE);
-        body.addQueryItem("code_verifier", m_codeVerifier);
+        formFields.append({QStringLiteral("code"), code});
+        formFields.append({QStringLiteral("client_id"), QString(ONEDRIVE_CLIENT_ID)});
+        formFields.append({QStringLiteral("client_secret"), QString(ONEDRIVE_CLIENT_SECRET)});
+        formFields.append({QStringLiteral("redirect_uri"), m_redirectUri});
+        formFields.append({QStringLiteral("grant_type"), QStringLiteral("authorization_code")});
+        formFields.append({QStringLiteral("scope"), QString(ONEDRIVE_SCOPE)});
+        formFields.append({QStringLiteral("code_verifier"), m_codeVerifier});
+    } else {
+        nam->deleteLater();
+        emit authFailed(m_provider, "Unknown provider: " + m_provider);
+        cancel();
+        return;
     }
 
     QNetworkRequest req(tokenUrl);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    req.setTransferTimeout(30000);
 
-    QNetworkReply *reply = nam->post(req, body.toString(QUrl::FullyEncoded).replace("%20", "+").toUtf8());
+    QNetworkReply *reply = nam->post(req, encodeFormUrlEncoded(formFields));
+    m_activeReply = reply;
 
-    connect(reply, &QNetworkReply::finished, this, [this, self, reply, nam, code, retryCount]() {
+    connect(reply, &QNetworkReply::finished, this, [this, self, reply, nam, code, sessionId, retryCount]() {
         reply->setParent(nullptr);
         reply->deleteLater();
         nam->deleteLater();
 
-        if (!self) return;
+        if (!self || sessionId != m_authSessionId) return;
+        if (m_activeReply == reply) m_activeReply = nullptr;
 
         if (reply->error() != QNetworkReply::NoError) {
-            // Retry once -- broken IPv6 fails instantly, retry gives IPv4 a chance
+            // Retry up to 2 times -- broken IPv6 fails instantly, retry gives IPv4 a chance
             if (retryCount < 2) {
                 qDebug() << "[OAuth] Token exchange failed, retrying:" << reply->errorString();
                 emit statusMessage("Retrying token exchange...");
-                QTimer::singleShot(500, this, [this, code, retryCount]() {
-                    exchangeCodeForTokens(code, retryCount + 1);
+                QTimer::singleShot(500, this, [this, self, code, sessionId, retryCount]() {
+                    if (!self || sessionId != m_authSessionId) return;
+                    exchangeCodeForTokens(code, sessionId, retryCount + 1);
                 });
                 return;
             }
@@ -404,18 +478,18 @@ void OAuthService::exchangeCodeForTokens(const QString &code, int retryCount)
             return;
         }
 
-        QByteArray responseData = reply->readAll();
-        QJsonDocument doc = QJsonDocument::fromJson(responseData);
+        const QByteArray responseData = reply->readAll();
+        const QJsonDocument doc = QJsonDocument::fromJson(responseData);
         if (!doc.isObject()) {
             emit authFailed(m_provider, "Invalid token response");
             cancel();
             return;
         }
 
-        QJsonObject obj = doc.object();
-        QString accessToken = obj.value("access_token").toString();
-        QString refreshToken = obj.value("refresh_token").toString();
-        qint64 expiresIn = obj.value("expires_in").toInteger(3600);
+        const QJsonObject obj = doc.object();
+        const QString accessToken = obj.value("access_token").toString();
+        const QString refreshToken = obj.value("refresh_token").toString();
+        const qint64 expiresIn = obj.value("expires_in").toInteger(3600);
 
         if (refreshToken.isEmpty()) {
             emit authFailed(m_provider, "No refresh token received. Try revoking access and re-authenticating.");
@@ -424,7 +498,7 @@ void OAuthService::exchangeCodeForTokens(const QString &code, int retryCount)
         }
 
         // Token JSON format must match what the .so expects
-        qint64 expiresAt = QDateTime::currentSecsSinceEpoch() + expiresIn;
+        const qint64 expiresAt = QDateTime::currentSecsSinceEpoch() + expiresIn;
         QJsonObject tokenObj;
         tokenObj["access_token"] = accessToken;
         tokenObj["refresh_token"] = refreshToken;
@@ -434,48 +508,18 @@ void OAuthService::exchangeCodeForTokens(const QString &code, int retryCount)
             if (!m_customClientSecret.isEmpty()) tokenObj["client_secret"] = m_customClientSecret;
         }
 
-        QJsonDocument tokenDoc(tokenObj);
-        QByteArray tokenJson = tokenDoc.toJson(QJsonDocument::Indented);
+        const QByteArray tokenJson = QJsonDocument(tokenObj).toJson(QJsonDocument::Indented);
 
         QString provider, account;
         if (parseTokenPath(m_tokenPath, provider, account)) {
             storeTokenInSecretService(provider, account, QString::fromUtf8(tokenJson));
         }
 
-        // Always write file -- CLI and isProviderAuthenticated both rely on it
-        {
-            QString dir = QFileInfo(m_tokenPath).absolutePath();
-            QDir().mkpath(dir);
-
-            // Atomic write: temp file with 0600 perms, then rename
-            QString tempPath = m_tokenPath + ".tmp";
-            int fd = open(tempPath.toUtf8().constData(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-            if (fd < 0) {
-                emit authFailed(m_provider, "Failed to create token temp file");
-                cancel();
-                return;
-            }
-            QByteArray data = tokenJson;
-            ssize_t written = 0;
-            while (written < data.size()) {
-                ssize_t n = ::write(fd, data.constData() + written, data.size() - written);
-                if (n < 0) {
-                    if (errno == EINTR) continue;
-                    ::close(fd);
-                    unlink(tempPath.toUtf8().constData());
-                    emit authFailed(m_provider, "Failed to write token file");
-                    cancel();
-                    return;
-                }
-                written += n;
-            }
-            ::close(fd);
-            if (rename(tempPath.toUtf8().constData(), m_tokenPath.toUtf8().constData()) != 0) {
-                unlink(tempPath.toUtf8().constData());
-                emit authFailed(m_provider, "Failed to finalize token file");
-                cancel();
-                return;
-            }
+        // Always write file atomically with 0600 permissions -- CLI and isProviderAuthenticated rely on it
+        if (!posixAtomicWriteFile(m_tokenPath, tokenJson, 0600)) {
+            emit authFailed(m_provider, "Failed to save token file securely");
+            cancel();
+            return;
         }
 
         emit statusMessage(QString("Tokens saved. Access token expires in %1s (auto-refresh enabled).").arg(expiresIn));
@@ -486,6 +530,11 @@ void OAuthService::exchangeCodeForTokens(const QString &code, int retryCount)
 
 void OAuthService::cancel()
 {
+    ++m_authSessionId;
+    if (m_activeReply) {
+        m_activeReply->abort();
+        m_activeReply = nullptr;
+    }
     if (m_server) {
         m_server->close();
         m_server->deleteLater();

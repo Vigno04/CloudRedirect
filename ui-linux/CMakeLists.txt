@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CloudRedirectUI VERSION 2.0 LANGUAGES CXX)
+project(CloudRedirectUI VERSION 4.1.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,7 +45,7 @@ else()
 endif()
 message(STATUS "CloudRedirect UI version: ${CR_VERSION}")
 
-find_package(Qt6 REQUIRED COMPONENTS Core Quick QuickControls2 DBus Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick QuickControls2 Network)
 
 qt_add_executable(cloud-redirect-ui
     src/main.cpp
@@ -55,20 +55,35 @@ qt_add_executable(cloud-redirect-ui
     src/i18n.cpp
 )
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../flatpak/icons/256x256/apps/cloudredirect.png")
+    set(CR_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../flatpak/icons/256x256/apps/cloudredirect.png")
+    set(CR_ICON_BASE "${CMAKE_CURRENT_SOURCE_DIR}/../flatpak/icons/256x256/apps")
+else()
+    set(CR_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/icons/cloudredirect.png")
+    set(CR_ICON_BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons")
+endif()
+
 qt_add_resources(cloud-redirect-ui "appicon"
     PREFIX /icons
-    FILES src/cloudredirect.png
+    BASE "${CR_ICON_BASE}"
+    FILES "${CR_ICON_FILE}"
 )
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../i18n/en.json")
+    set(CR_I18N_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../i18n")
+else()
+    set(CR_I18N_DIR "${CMAKE_CURRENT_SOURCE_DIR}/i18n")
+endif()
 
 qt_add_resources(cloud-redirect-ui "i18n"
     PREFIX /i18n
-    BASE i18n
+    BASE "${CR_I18N_DIR}"
     FILES
-        i18n/en.json
-        i18n/es.json
-        i18n/it.json
-        i18n/pt-BR.json
-        i18n/zh-CN.json
+        "${CR_I18N_DIR}/en.json"
+        "${CR_I18N_DIR}/es.json"
+        "${CR_I18N_DIR}/it.json"
+        "${CR_I18N_DIR}/pt-BR.json"
+        "${CR_I18N_DIR}/zh-CN.json"
 )
 
 qt_add_qml_module(cloud-redirect-ui
@@ -83,7 +98,6 @@ qt_add_qml_module(cloud-redirect-ui
         qml/pages/AppsPage.qml
         qml/pages/BackupsPage.qml
         qml/pages/CloudProviderPage.qml
-        qml/pages/StatsPage.qml
         qml/pages/MigrationPage.qml
         qml/pages/V4CloudPage.qml
 )
@@ -97,9 +111,7 @@ target_compile_definitions(cloud-redirect-ui PRIVATE
 target_link_libraries(cloud-redirect-ui PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
-    Qt6::DBus
     Qt6::Network
 )
 
 install(TARGETS cloud-redirect-ui DESTINATION bin)
-install(FILES dbus/org.cloudredirect.service.xml DESTINATION share/dbus-1/interfaces)

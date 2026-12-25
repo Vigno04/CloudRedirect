@@ -306,12 +306,14 @@ internal static class BackupListBuilder
 
                 previewBtn.Click += async (_, _) =>
                 {
-                    await onPreview(capturedBackup, capturedDetailPanel, capturedPreviewBtn);
+                    try { await onPreview(capturedBackup, capturedDetailPanel, capturedPreviewBtn); }
+                    catch { }
                 };
 
                 restoreBtn.Click += async (_, _) =>
                 {
-                    await onRestore(capturedBackup, capturedRestoreBtn);
+                    try { await onRestore(capturedBackup, capturedRestoreBtn); }
+                    catch { }
                 };
 
                 btnPanel.Children.Add(previewBtn);

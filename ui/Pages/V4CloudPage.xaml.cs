@@ -24,10 +24,30 @@ public partial class V4CloudPage : Page
     private string _v3AccountId = "";
     private string? _pauseFlagPath;
 
+    private static readonly SolidColorBrush[] HeatmapBrushes =
+    {
+        FreezeBrush(Color.FromRgb(0x1E, 0x24, 0x2B)), // 0
+        FreezeBrush(Color.FromRgb(0x0E, 0x44, 0x29)), // 1
+        FreezeBrush(Color.FromRgb(0x00, 0x6D, 0x32)), // 2
+        FreezeBrush(Color.FromRgb(0x26, 0xA6, 0x41)), // 3
+        FreezeBrush(Color.FromRgb(0x39, 0xD3, 0x53)), // 4+
+    };
+
+    private static SolidColorBrush FreezeBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
     public V4CloudPage()
     {
         InitializeComponent();
-        Loaded += async (_, _) => await LoadCachedThenRefreshAsync();
+        Loaded += async (_, _) =>
+        {
+            try { await LoadCachedThenRefreshAsync(); }
+            catch { }
+        };
     }
 
     private static string DetectConfiguredProvider()
@@ -162,21 +182,32 @@ public partial class V4CloudPage : Page
 
         var today = DateTime.Today;
         var counts = new int[84]; // 12 weeks * 7 days
-        // Seed recent activity from synced games (deterministic spread if timestamps aren't cached)
-        for (int i = 0; i < data.Games.Count; i++)
-        {
-            var idx = 83 - (i % 84);
-            counts[idx]++;
-        }
 
-        var palette = new[]
+        // Build real per-day activity buckets from cached activity counts and game last_synced_at timestamps.
+        if (data.ActivityDayCounts != null && data.ActivityDayCounts.Count > 0)
         {
-            Color.FromRgb(0x1E, 0x24, 0x2B), // 0
-            Color.FromRgb(0x0E, 0x44, 0x29), // 1
-            Color.FromRgb(0x00, 0x6D, 0x32), // 2
-            Color.FromRgb(0x26, 0xA6, 0x41), // 3
-            Color.FromRgb(0x39, 0xD3, 0x53), // 4+
-        };
+            for (int dayIndex = 0; dayIndex < 84; dayIndex++)
+            {
+                var dateKey = today.AddDays(-(83 - dayIndex)).ToString("yyyy-MM-dd");
+                if (data.ActivityDayCounts.TryGetValue(dateKey, out int c) && c > 0)
+                    counts[dayIndex] = c;
+            }
+        }
+        else
+        {
+            foreach (var g in data.Games)
+            {
+                if (g.LastSyncedAt <= 0) continue;
+                try
+                {
+                    var localDate = DateTimeOffset.FromUnixTimeSeconds(g.LastSyncedAt).LocalDateTime.Date;
+                    int daysAgo = (int)(today - localDate).TotalDays;
+                    if (daysAgo >= 0 && daysAgo < 84)
+                        counts[83 - daysAgo]++;
+                }
+                catch { }
+            }
+        }
 
         for (int row = 0; row < 7; row++)
         {
@@ -193,7 +224,7 @@ public partial class V4CloudPage : Page
                     Height = 14,
                     CornerRadius = new CornerRadius(3),
                     Margin = new Thickness(2),
-                    Background = new SolidColorBrush(palette[level]),
+                    Background = HeatmapBrushes[level],
                     ToolTip = $"{date:yyyy-MM-dd}: {c}"
                 });
             }
@@ -243,9 +274,23 @@ public partial class V4CloudPage : Page
                             Title = g.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "",
                             Cn = g.TryGetProperty("cn", out var cp) ? cp.GetUInt64() : 0UL,
                             FileCount = g.TryGetProperty("file_count", out var fp) ? fp.GetInt32() : 0,
-                            DeviceName = g.TryGetProperty("device_name", out var dp) ? dp.GetString() ?? "" : ""
+                            DeviceName = g.TryGetProperty("device_name", out var dp) ? dp.GetString() ?? "" : "",
+                            LastSyncedAt = g.TryGetProperty("last_synced_at", out var lsp) && lsp.TryGetInt64(out var lsVal)
+                                ? lsVal
+                                : (g.TryGetProperty("updated_at", out var up) && up.TryGetInt64(out var uVal) ? uVal : 0L)
                         });
                     }
+                }
+
+                foreach (var game in overview.Games)
+                {
+                    if (game.LastSyncedAt <= 0) continue;
+                    try
+                    {
+                        var key = DateTimeOffset.FromUnixTimeSeconds(game.LastSyncedAt).LocalDateTime.ToString("yyyy-MM-dd");
+                        overview.ActivityDayCounts[key] = overview.ActivityDayCounts.GetValueOrDefault(key) + 1;
+                    }
+                    catch { }
                 }
 
                 var profilePairs = overview.Games
@@ -290,6 +335,15 @@ public partial class V4CloudPage : Page
                         if (pt.TryGetProperty("windows", out var wm)) pcMins += wm.GetInt64();
                         if (pt.TryGetProperty("linux", out var lm)) pcMins += lm.GetInt64();
                         if (pt.TryGetProperty("android", out var am)) androidMins += am.GetInt64();
+                        if (pt.TryGetProperty("last_played", out var lp) && lp.TryGetInt64(out var lpVal) && lpVal > 0)
+                        {
+                            try
+                            {
+                                var key = DateTimeOffset.FromUnixTimeSeconds(lpVal).LocalDateTime.ToString("yyyy-MM-dd");
+                                overview.ActivityDayCounts[key] = overview.ActivityDayCounts.GetValueOrDefault(key) + 1;
+                            }
+                            catch { }
+                        }
                     }
                 }
             }
@@ -339,76 +393,107 @@ public partial class V4CloudPage : Page
     private async void ApproveBridgeAppBtn_Click(object sender, RoutedEventArgs e)
     {
         if (BridgeAppsList.SelectedItem is not BridgeAppItem item) return;
-        await V4CliService.ApproveBridgeAppAsync(item.AppId, item.AppName, "*");
-        await RefreshBridgeAppsAsync();
+        try
+        {
+            await V4CliService.ApproveBridgeAppAsync(item.AppId, item.AppName, "*");
+            await RefreshBridgeAppsAsync();
+        }
+        catch (Exception ex) { await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message); }
     }
 
     private async void BlockBridgeAppBtn_Click(object sender, RoutedEventArgs e)
     {
         if (BridgeAppsList.SelectedItem is not BridgeAppItem item) return;
-        await V4CliService.BlockBridgeAppAsync(item.AppId, item.AppName);
-        await RefreshBridgeAppsAsync();
+        try
+        {
+            await V4CliService.BlockBridgeAppAsync(item.AppId, item.AppName);
+            await RefreshBridgeAppsAsync();
+        }
+        catch (Exception ex) { await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message); }
     }
 
     private async void RevokeBridgeAppBtn_Click(object sender, RoutedEventArgs e)
     {
         if (BridgeAppsList.SelectedItem is not BridgeAppItem item) return;
-        await V4CliService.RevokeBridgeAppAsync(item.AppId);
-        await RefreshBridgeAppsAsync();
+        try
+        {
+            await V4CliService.RevokeBridgeAppAsync(item.AppId);
+            await RefreshBridgeAppsAsync();
+        }
+        catch (Exception ex) { await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message); }
     }
 
-    private async void RefreshBtn_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
+    private async void RefreshBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { await RefreshAsync(); }
+        catch { }
+    }
 
     private async void StartMigrateBtn_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_v3AccountId)) return;
-        Directory.CreateDirectory(V4CliService.LocalV4Root);
-        string progressPath = Path.Combine(V4CliService.LocalV4Root, "migration_progress.json");
-        _pauseFlagPath = Path.Combine(V4CliService.LocalV4Root, "migration_pause.flag");
-        try { File.Delete(progressPath); File.Delete(_pauseFlagPath); } catch { }
-
-        StartMigrateBtn.IsEnabled = false;
-        PauseMigrateBtn.Visibility = Visibility.Visible;
-        MigrationProgressBar.Visibility = Visibility.Visible;
-        MigrationProgressBar.Value = 0;
-
-        using var pollCts = new CancellationTokenSource();
-        var poller = Task.Run(async () =>
+        try
         {
-            while (!pollCts.IsCancellationRequested)
+            Directory.CreateDirectory(V4CliService.LocalV4Root);
+            string progressPath = Path.Combine(V4CliService.LocalV4Root, "migration_progress.json");
+            _pauseFlagPath = Path.Combine(V4CliService.LocalV4Root, "migration_pause.flag");
+            try { File.Delete(progressPath); File.Delete(_pauseFlagPath); } catch { }
+
+            StartMigrateBtn.IsEnabled = false;
+            PauseMigrateBtn.Visibility = Visibility.Visible;
+            MigrationProgressBar.Visibility = Visibility.Visible;
+            MigrationProgressBar.Value = 0;
+
+            using var pollCts = new CancellationTokenSource();
+            var poller = Task.Run(async () =>
             {
-                if (File.Exists(progressPath))
+                while (!pollCts.IsCancellationRequested)
                 {
-                    try
+                    if (File.Exists(progressPath))
                     {
-                        using var pd = JsonDocument.Parse(File.ReadAllText(progressPath));
-                        int pct = pd.RootElement.TryGetProperty("percent", out var pp) ? pp.GetInt32() : 0;
-                        int done = pd.RootElement.TryGetProperty("done", out var dp) ? dp.GetInt32() : 0;
-                        int tot = pd.RootElement.TryGetProperty("total", out var tp) ? tp.GetInt32() : 0;
-                        string cur = pd.RootElement.TryGetProperty("current_app", out var cp) ? cp.GetString() ?? "" : "";
-                        Dispatcher.Invoke(() =>
+                        try
                         {
-                            MigrationProgressBar.Value = pct;
-                            MigrationStatusText.Text = S.Format("V4_MigrationProgress", done, tot, pct, cur);
-                        });
+                            using var pd = JsonDocument.Parse(File.ReadAllText(progressPath));
+                            int pct = pd.RootElement.TryGetProperty("percent", out var pp) ? pp.GetInt32() : 0;
+                            int done = pd.RootElement.TryGetProperty("done", out var dp) ? dp.GetInt32() : 0;
+                            int tot = pd.RootElement.TryGetProperty("total", out var tp) ? tp.GetInt32() : 0;
+                            string cur = pd.RootElement.TryGetProperty("current_app", out var cp) ? cp.GetString() ?? "" : "";
+                            Dispatcher.Invoke(() =>
+                            {
+                                MigrationProgressBar.Value = pct;
+                                MigrationStatusText.Text = S.Format("V4_MigrationProgress", done, tot, pct, cur);
+                            });
+                        }
+                        catch { }
                     }
-                    catch { }
+                    await Task.Delay(400, pollCts.Token).ContinueWith(_ => { });
                 }
-                await Task.Delay(400, pollCts.Token).ContinueWith(_ => { });
+            });
+
+            try
+            {
+                using var resDoc = await V4CliService.MigrateV3Async(_provider, _v3AccountId, progressPath, _pauseFlagPath);
+                bool ok = resDoc?.RootElement.TryGetProperty("success", out var sp) == true && sp.GetBoolean();
+                MigrationProgressBar.Value = ok ? 100 : MigrationProgressBar.Value;
+                MigrationStatusText.Text = ok ? S.Get("V4_MigrationDone") : S.Get("V4_MigrationPaused");
             }
-        });
+            finally
+            {
+                pollCts.Cancel();
+                await poller;
+                StartMigrateBtn.IsEnabled = true;
+                PauseMigrateBtn.Visibility = Visibility.Collapsed;
+            }
 
-        using var resDoc = await V4CliService.MigrateV3Async(_provider, _v3AccountId, progressPath, _pauseFlagPath);
-        pollCts.Cancel();
-        await poller;
-
-        bool ok = resDoc?.RootElement.TryGetProperty("success", out var sp) == true && sp.GetBoolean();
-        MigrationProgressBar.Value = ok ? 100 : MigrationProgressBar.Value;
-        MigrationStatusText.Text = ok ? S.Get("V4_MigrationDone") : S.Get("V4_MigrationPaused");
-        StartMigrateBtn.IsEnabled = true;
-        PauseMigrateBtn.Visibility = Visibility.Collapsed;
-        V4CacheService.Invalidate();
-        await RefreshAsync();
+            V4CacheService.Invalidate();
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            StartMigrateBtn.IsEnabled = true;
+            PauseMigrateBtn.Visibility = Visibility.Collapsed;
+            await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
     }
 
     private void PauseMigrateBtn_Click(object sender, RoutedEventArgs e)

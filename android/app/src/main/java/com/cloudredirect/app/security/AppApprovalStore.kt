@@ -8,11 +8,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import com.cloudredirect.app.core.V4CloudClient
 import com.cloudredirect.app.ui.MainActivity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 data class ApprovedApp(
     val packageName: String,
@@ -46,9 +51,54 @@ object AppApprovalStore {
 
     private const val CHANNEL_ID = "cloudredirect_alerts"
     const val NOTIF_APPROVAL_ID = 4001
+    private const val NOTIF_APPROVAL_BASE = 4200
     private const val NOTIF_LIMBO_ID = 4002
 
-    private fun storeFile(ctx: Context): File = File(ctx.filesDir, "approved_apps.json")
+    @Volatile
+    private var cachedRoot: JSONObject? = null
+    private val decisionLatches = ConcurrentHashMap<String, CopyOnWriteArrayList<CountDownLatch>>()
+    private val profileLatches = ConcurrentHashMap<String, CopyOnWriteArrayList<CountDownLatch>>()
+
+    private fun storeFile(ctx: Context): File = File(ctx.applicationContext.filesDir, "approved_apps.json")
+
+    fun approvalNotificationIdFor(packageName: String): Int =
+        NOTIF_APPROVAL_BASE + (packageName.hashCode() and 0x0FFF)
+
+    fun waitForDecision(packageName: String, timeoutMs: Long) {
+        val latch = CountDownLatch(1)
+        val list = decisionLatches.computeIfAbsent(packageName) { CopyOnWriteArrayList() }
+        list.add(latch)
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            list.remove(latch)
+        }
+    }
+
+    private fun signalDecision(packageName: String) {
+        decisionLatches[packageName]?.forEach { it.countDown() }
+    }
+
+    fun waitForProfileAssignment(system: String, localProfileId: String, timeoutMs: Long) {
+        val key = "${system.lowercase()}/$localProfileId"
+        val latch = CountDownLatch(1)
+        val list = profileLatches.computeIfAbsent(key) { CopyOnWriteArrayList() }
+        list.add(latch)
+        try {
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            list.remove(latch)
+        }
+    }
+
+    fun notifyProfileAssigned(system: String, localProfileId: String) {
+        val key = "${system.lowercase()}/$localProfileId"
+        profileLatches[key]?.forEach { it.countDown() }
+    }
 
     fun resolveCallerCertSha256(ctx: Context, packageName: String): Pair<String, String>? {
         return runCatching {
@@ -56,37 +106,52 @@ object AppApprovalStore {
             val appInfo = pm.getApplicationInfo(packageName, 0)
             val label = pm.getApplicationLabel(appInfo).toString()
 
-            val sigBytes: ByteArray = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sigList: List<ByteArray> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 val info = pkgInfo.signingInfo ?: return null
                 val sigs = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-                sigs.firstOrNull()?.toByteArray() ?: return null
+                sigs?.map { it.toByteArray() }?.filter { it.isNotEmpty() }.orEmpty()
             } else {
                 @Suppress("DEPRECATION")
                 val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
                 @Suppress("DEPRECATION")
-                pkgInfo.signatures?.firstOrNull()?.toByteArray() ?: return null
+                pkgInfo.signatures?.map { it.toByteArray() }?.filter { it.isNotEmpty() }.orEmpty()
             }
+            if (sigList.isEmpty()) return null
 
-            val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
-            val hex = digest.joinToString("") { "%02x".format(it) }
+            val md = MessageDigest.getInstance("SHA-256")
+            val hex = if (sigList.size == 1) {
+                md.digest(sigList[0]).joinToString("") { "%02x".format(it) }
+            } else {
+                // Hash all signers deterministically when an APK carries multiple certificates.
+                val perCert = sigList.map { cert ->
+                    MessageDigest.getInstance("SHA-256").digest(cert)
+                        .joinToString("") { "%02x".format(it) }
+                }.sorted()
+                md.digest(perCert.joinToString(":").toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }
+            }
             label to hex
         }.getOrNull()
     }
 
     @Synchronized
     private fun readRoot(ctx: Context): JSONObject {
+        cachedRoot?.let { return JSONObject(it.toString()) }
         val f = storeFile(ctx)
-        if (!f.isFile) return JSONObject()
-        return runCatching { JSONObject(f.readText()) }.getOrElse { JSONObject() }
+        val parsed = if (f.isFile) {
+            runCatching { JSONObject(f.readText(Charsets.UTF_8)) }.getOrElse { JSONObject() }
+        } else {
+            JSONObject()
+        }
+        cachedRoot = parsed
+        return JSONObject(parsed.toString())
     }
 
     @Synchronized
     private fun writeRoot(ctx: Context, root: JSONObject) {
-        val f = storeFile(ctx)
-        val tmp = File(f.parentFile, "${f.name}.tmp")
-        tmp.writeText(root.toString(2))
-        tmp.renameTo(f)
+        V4CloudClient.writeTextAtomically(storeFile(ctx), root.toString(2), ownerOnly = true)
+        cachedRoot = JSONObject(root.toString())
     }
 
     fun listApproved(ctx: Context): List<ApprovedApp> {
@@ -141,11 +206,13 @@ object AppApprovalStore {
 
     fun isCallerApproved(ctx: Context, packageName: String, system: String): Boolean {
         if (packageName == ctx.packageName) return true
+        if (isCallerBlocked(ctx, packageName)) return false
         val (_, certHex) = resolveCallerCertSha256(ctx, packageName) ?: return false
+        val sysLower = system.lowercase()
         return listApproved(ctx).any { app ->
             app.packageName == packageName &&
                 app.certSha256.equals(certHex, ignoreCase = true) &&
-                (app.allowedSystems.contains("*") || app.allowedSystems.contains(system))
+                (app.allowedSystems.contains("*") || app.allowedSystems.any { it.equals(sysLower, ignoreCase = true) })
         }
     }
 
@@ -213,12 +280,12 @@ object AppApprovalStore {
         }
         root.put("blocked", remainingBlocked)
         writeRoot(ctx, root)
+        signalDecision(req.packageName)
     }
 
     @Synchronized
     fun blockApp(ctx: Context, packageName: String, appLabel: String, certSha256: String) {
         val root = readRoot(ctx)
-        // Remove from pending
         val pending = root.optJSONArray("pending") ?: JSONArray()
         val remPending = JSONArray()
         for (i in 0 until pending.length()) {
@@ -227,7 +294,6 @@ object AppApprovalStore {
         }
         root.put("pending", remPending)
 
-        // Remove from approved
         val approved = root.optJSONArray("approved") ?: JSONArray()
         val remApproved = JSONArray()
         for (i in 0 until approved.length()) {
@@ -236,7 +302,6 @@ object AppApprovalStore {
         }
         root.put("approved", remApproved)
 
-        // Add to blocked
         val blocked = root.optJSONArray("blocked") ?: JSONArray()
         val filtBlocked = JSONArray()
         for (i in 0 until blocked.length()) {
@@ -251,6 +316,7 @@ object AppApprovalStore {
         })
         root.put("blocked", filtBlocked)
         writeRoot(ctx, root)
+        signalDecision(packageName)
     }
 
     @Synchronized
@@ -277,6 +343,7 @@ object AppApprovalStore {
         }
         root.put("pending", remaining)
         writeRoot(ctx, root)
+        signalDecision(packageName)
     }
 
     @Synchronized
@@ -312,12 +379,15 @@ object AppApprovalStore {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         ensureChannel(ctx, nm)
 
+        val notifId = approvalNotificationIdFor(packageName)
+        val baseReqCode = notifId * 3
+
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("open_tab", "settings")
         }
         val openPi = PendingIntent.getActivity(
-            ctx, NOTIF_APPROVAL_ID, openIntent,
+            ctx, baseReqCode, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -326,10 +396,10 @@ object AppApprovalStore {
             putExtra(AppApprovalReceiver.EXTRA_PACKAGE, packageName)
             putExtra(AppApprovalReceiver.EXTRA_LABEL, label)
             putExtra(AppApprovalReceiver.EXTRA_CERT, certHex)
-            putExtra(AppApprovalReceiver.EXTRA_NOTIF_ID, NOTIF_APPROVAL_ID)
+            putExtra(AppApprovalReceiver.EXTRA_NOTIF_ID, notifId)
         }
         val approvePi = PendingIntent.getBroadcast(
-            ctx, NOTIF_APPROVAL_ID + 10, approveIntent,
+            ctx, baseReqCode + 1, approveIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -338,10 +408,10 @@ object AppApprovalStore {
             putExtra(AppApprovalReceiver.EXTRA_PACKAGE, packageName)
             putExtra(AppApprovalReceiver.EXTRA_LABEL, label)
             putExtra(AppApprovalReceiver.EXTRA_CERT, certHex)
-            putExtra(AppApprovalReceiver.EXTRA_NOTIF_ID, NOTIF_APPROVAL_ID)
+            putExtra(AppApprovalReceiver.EXTRA_NOTIF_ID, notifId)
         }
         val blockPi = PendingIntent.getBroadcast(
-            ctx, NOTIF_APPROVAL_ID + 20, blockIntent,
+            ctx, baseReqCode + 2, blockIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -356,7 +426,7 @@ object AppApprovalStore {
             .addAction(0, ctx.getString(com.cloudredirect.app.R.string.android_approve), approvePi)
             .addAction(0, ctx.getString(com.cloudredirect.app.R.string.android_block), blockPi)
             .build()
-        runCatching { nm.notify(NOTIF_APPROVAL_ID, notif) }
+        runCatching { nm.notify(notifId, notif) }
     }
 
     private fun ensureChannel(ctx: Context, nm: NotificationManager) {

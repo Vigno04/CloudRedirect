@@ -11,7 +11,7 @@
 using namespace Qt::StringLiterals;
 
 #ifndef CR_VERSION
-#define CR_VERSION "2.0.5"
+#define CR_VERSION "4.1.6"
 #endif
 
 int main(int argc, char *argv[])
@@ -34,13 +34,14 @@ int main(int argc, char *argv[])
     if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle("org.kde.desktop");
 
-    QQmlApplicationEngine engine;
-
-    // Register backend singletons
+    // Declare backend singletons BEFORE QQmlApplicationEngine so QML objects
+    // tear down before context properties are destroyed at process exit.
     Backend backend;
     Deployer deployer;
     OAuthService oauthService;
     I18n i18n;
+
+    QQmlApplicationEngine engine;
 
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("deployer", &deployer);

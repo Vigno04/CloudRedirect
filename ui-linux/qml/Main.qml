@@ -41,10 +41,8 @@ ApplicationWindow {
             missingHookPrompted = true
             installHookDialog.open()
         }
-        if (backend && backend.shouldOfferAutoUpdates()) {
-            autoUpdateDialog.open()
-        } else if (backend) {
-            backend.checkForFlatpakUpdate()
+        if (backend) {
+            backend.checkAutoUpdatesPrompt()
         }
     }
 
@@ -98,6 +96,13 @@ ApplicationWindow {
 
     Connections {
         target: backend
+        function onAutoUpdatesPromptReady(shouldOffer) {
+            if (shouldOffer) {
+                autoUpdateDialog.open()
+            } else if (backend) {
+                backend.checkForFlatpakUpdate()
+            }
+        }
         function onFlatpakUpdateAvailable() {
             updateAvailableDialog.open()
         }
@@ -379,7 +384,7 @@ ApplicationWindow {
 
     Timer {
         id: globalTelemetryTimer
-        interval: 1000
+        interval: tabBar.currentIndex === 1 ? 500 : 1000
         repeat: true
         running: true
         triggeredOnStart: true

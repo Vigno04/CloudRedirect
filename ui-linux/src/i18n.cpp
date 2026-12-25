@@ -1,5 +1,6 @@
 #include "i18n.h"
 #include "utils.h"
+#include "posix_atomic_write.h"
 
 #include <QDir>
 #include <QFile>
@@ -61,26 +62,7 @@ bool I18n::writeConfiguredLanguage(const QString &lang)
     }
 
     obj.insert(QStringLiteral("language"), lang);
-
-    const QString tempPath = path + QStringLiteral(".tmp");
-    QFile out(tempPath);
-    if (!out.open(QIODevice::WriteOnly))
-        return false;
-
-    out.write(QJsonDocument(obj).toJson());
-    out.close();
-
-    if (!QFile::rename(tempPath, path))
-    {
-        QFile::remove(path);
-        if (!QFile::rename(tempPath, path))
-        {
-            const bool copied = QFile::copy(tempPath, path);
-            QFile::remove(tempPath);
-            return copied;
-        }
-    }
-    return true;
+    return posixAtomicWriteFile(path, QJsonDocument(obj).toJson(), 0644);
 }
 
 QString I18n::resolveLanguage(const QString &requested)
@@ -175,10 +157,32 @@ QString I18n::t(const QString &key, const QString &fallback) const
 
 QString I18n::tf(const QString &key, const QVariantList &args, const QString &fallback) const
 {
-    QString result = t(key, fallback);
-    for (int i = 0; i < args.size(); ++i)
-    {
-        result.replace(QStringLiteral("{%1}").arg(i), args.at(i).toString());
+    const QString tmpl = t(key, fallback);
+    if (args.isEmpty())
+        return tmpl;
+
+    // Single-pass substitution so placeholders inside argument values are not re-expanded.
+    QString out;
+    out.reserve(tmpl.size() + args.size() * 8);
+    int i = 0;
+    const int n = tmpl.size();
+    while (i < n) {
+        if (tmpl[i] == QLatin1Char('{')) {
+            int j = i + 1;
+            while (j < n && tmpl[j].isDigit())
+                ++j;
+            if (j > i + 1 && j < n && tmpl[j] == QLatin1Char('}')) {
+                bool ok = false;
+                const int idx = tmpl.mid(i + 1, j - i - 1).toInt(&ok);
+                if (ok && idx >= 0 && idx < args.size()) {
+                    out.append(args.at(idx).toString());
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.append(tmpl[i]);
+        ++i;
     }
-    return result;
+    return out;
 }

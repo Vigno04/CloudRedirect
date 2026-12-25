@@ -220,22 +220,36 @@ public partial class Cloud760Page : Page
     private async void DeleteSelectedButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var targets = _files.Where(f => f.IsChecked).Select(f => f.Name).ToList();
-        if (targets.Count == 0) return;
-        await DeleteFiles(targets, $"Delete {targets.Count} selected cloud file(s) from AppID {_connectedAppId}? This cannot be undone.");
+        try
+        {
+            var targets = _files.Where(f => f.IsChecked).Select(f => f.Name).ToList();
+            if (targets.Count == 0) return;
+            await DeleteFiles(targets, $"Delete {targets.Count} selected cloud file(s) from AppID {_connectedAppId}? This cannot be undone.");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = S.Format("Cloud760_Error", ex.Message);
+        }
     }
 
     private async void DeleteAllButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var targets = _files.Select(f => f.Name).ToList();
-        if (targets.Count == 0) return;
-        bool ok = await Dialog.ConfirmDangerCountdownAsync(
-            "Delete ALL cloud files",
-            $"This will permanently delete ALL {targets.Count} cloud file(s) for AppID {_connectedAppId}. This cannot be undone.",
-            3);
-        if (!ok) return;
-        await DeleteFiles(targets, null);
+        try
+        {
+            var targets = _files.Select(f => f.Name).ToList();
+            if (targets.Count == 0) return;
+            bool ok = await Dialog.ConfirmDangerCountdownAsync(
+                "Delete ALL cloud files",
+                $"This will permanently delete ALL {targets.Count} cloud file(s) for AppID {_connectedAppId}. This cannot be undone.",
+                3);
+            if (!ok) return;
+            await DeleteFiles(targets, null);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = S.Format("Cloud760_Error", ex.Message);
+        }
     }
 
     private async Task DeleteFiles(List<string> names, string? confirmMessage)
@@ -281,11 +295,5 @@ public partial class Cloud760Page : Page
             RefreshButton_Click(this, new RoutedEventArgs());
     }
 
-    private static string FormatBytes(ulong bytes)
-    {
-        string[] units = { "B", "KB", "MB", "GB", "TB" };
-        double v = bytes; int u = 0;
-        while (v >= 1024 && u < units.Length - 1) { v /= 1024; u++; }
-        return u == 0 ? $"{bytes} B" : $"{v:0.##} {units[u]}";
-    }
+    private static string FormatBytes(ulong bytes) => FileUtils.FormatSize(bytes);
 }

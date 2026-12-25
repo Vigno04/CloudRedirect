@@ -1,13 +1,8 @@
 #include "cloud_storage.h"
+#include "conflict_backup.h"
 #include "app_state.h"
 #include "telemetry.h"
 #include "local_storage.h"
-#include "local_disk_provider.h"
-#include "google_drive_provider.h"
-#include "onedrive_provider.h"
-#include "s3_provider.h"
-#include "r2_provider.h"
-#include "webdav_provider.h"
 #include "cloud_metadata_paths.h"
 #include "cloud_staging.h"
 #include "file_util.h"
@@ -143,28 +138,7 @@ bool IsV4Cloud() {
 }
 
 static CloudRedirectV4::DeviceInfo GetCurrentDesktopDevice() {
-    CloudRedirectV4::DeviceInfo dev;
-#ifdef _WIN32
-    char host[256] = {};
-    DWORD sz = sizeof(host);
-    if (GetComputerNameA(host, &sz) && host[0]) {
-        dev.deviceName = host;
-    } else {
-        dev.deviceName = "Windows PC";
-    }
-    dev.platform = "windows";
-    dev.deviceId = "win-" + dev.deviceName;
-#else
-    char host[256] = {};
-    if (gethostname(host, sizeof(host) - 1) == 0 && host[0]) {
-        dev.deviceName = host;
-    } else {
-        dev.deviceName = "Linux PC";
-    }
-    dev.platform = "linux";
-    dev.deviceId = "lin-" + dev.deviceName;
-#endif
-    return dev;
+    return CloudRedirectV4::GetLocalDesktopDevice();
 }
 
 static std::string ResolveV4OrV3MetadataPath(uint32_t accountId, uint32_t appId, const char* name) {
@@ -349,49 +323,19 @@ void NotifyAuthFailure(const std::string& providerName) {
 }
 
 // WorkItem/EnqueueWork/queue infra moved to cloud_work_queue.h/.cpp.
+// Conflict backup & pruning moved to conflict_backup.h/.cpp.
 static std::string LocalStoragePath(uint32_t accountId, uint32_t appId);
 
 static std::string CreateLocalConflictCopy(uint32_t accountId, uint32_t appId,
                                            const std::string& filename,
                                            const std::string& localPath) {
-#ifdef _WIN32
-    std::string conflictsRoot = g_localRoot + "conflicts\\";
-    std::string appConflictRoot = conflictsRoot + std::to_string(accountId) + "\\" +
-        std::to_string(appId) + "\\";
-#else
-    std::string conflictsRoot = g_localRoot + "conflicts/";
-    std::string appConflictRoot = conflictsRoot + std::to_string(accountId) + "/" +
-        std::to_string(appId) + "/";
-#endif
-    auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    std::string conflictPath = appConflictRoot + filename + "." + std::to_string(stamp) + ".local";
-#ifdef _WIN32
-    for (auto& c : conflictPath) { if (c == '/') c = '\\'; }
-#endif
-    std::error_code ec;
-    std::filesystem::create_directories(FileUtil::Utf8ToPath(appConflictRoot), ec);
-    if (ec) return {};
-    if (!FileUtil::IsPathWithin(appConflictRoot, conflictPath)) return {};
-
-    std::filesystem::create_directories(FileUtil::Utf8ToPath(conflictPath).parent_path(), ec);
-    if (ec) return {};
-    std::filesystem::copy_file(FileUtil::Utf8ToPath(localPath), FileUtil::Utf8ToPath(conflictPath),
-        std::filesystem::copy_options::none, ec);
-    if (!ec) {
-        LOG("[CloudStorage] Preserved local conflict copy for app %u file %s at %s",
-            appId, filename.c_str(), conflictPath.c_str());
-        return conflictPath;
-    }
-    LOG("[CloudStorage] Failed to preserve local conflict copy for app %u file %s: %s",
-        appId, filename.c_str(), ec.message().c_str());
-    return {};
+    return CreateLocalConflictCopy(g_localRoot, accountId, appId, filename, localPath);
 }
 
 static bool PreserveLocalConflictCopy(uint32_t accountId, uint32_t appId,
                                       const std::string& filename,
                                       const std::string& localPath) {
-    return !CreateLocalConflictCopy(accountId, appId, filename, localPath).empty();
+    return PreserveLocalConflictCopy(g_localRoot, accountId, appId, filename, localPath);
 }
 
 static void RemoveLocalBlobsNotInCloud(uint32_t accountId, uint32_t appId,
@@ -492,13 +436,6 @@ static std::string CloudBlobPath(uint32_t accountId, uint32_t appId,
                                  const std::string& filename) {
     return std::to_string(accountId) + "/" + std::to_string(appId) +
            "/blobs/" + filename;
-}
-
-static std::string CloudStagedBlobPath(uint32_t accountId, uint32_t appId,
-                                       uint64_t batchId,
-                                       const std::string& filename) {
-    return std::to_string(accountId) + "/" + std::to_string(appId) +
-           "/staging/" + std::to_string(batchId) + "/blobs/" + filename;
 }
 
 static bool ParseU32(const std::string& s, uint32_t& out) {
@@ -602,35 +539,6 @@ bool ParseCloudBlobPath(const std::string& cloudPath,
     return true;
 }
 
-static bool ParseCloudStagedBlobPath(const std::string& cloudPath,
-                                     uint32_t& accountId, uint32_t& appId,
-                                     uint64_t& batchId,
-                                     std::string& filename) {
-    size_t p1 = cloudPath.find('/');
-    if (p1 == std::string::npos || p1 == 0) return false;
-    size_t p2 = cloudPath.find('/', p1 + 1);
-    if (p2 == std::string::npos || p2 == p1 + 1) return false;
-    const std::string staging = "/staging/";
-    if (cloudPath.compare(p2, staging.size(), staging) != 0) return false;
-    size_t batchStart = p2 + staging.size();
-    size_t batchEnd = cloudPath.find('/', batchStart);
-    if (batchEnd == std::string::npos || batchEnd == batchStart) return false;
-    const std::string blobs = "/blobs/";
-    if (cloudPath.compare(batchEnd, blobs.size(), blobs) != 0) return false;
-    size_t fileStart = batchEnd + blobs.size();
-    if (fileStart >= cloudPath.size()) return false;
-
-    if (!ParseU32(cloudPath.substr(0, p1), accountId)) return false;
-    if (!ParseU32(cloudPath.substr(p1 + 1, p2 - p1 - 1), appId)) return false;
-    try {
-        batchId = std::stoull(cloudPath.substr(batchStart, batchEnd - batchStart));
-    } catch (...) {
-        return false;
-    }
-    filename = cloudPath.substr(fileStart);
-    return !filename.empty();
-}
-
 std::string CloudMetadataPath(uint32_t accountId, uint32_t appId,
                                       const std::string& name) {
     return std::to_string(accountId) + "/" + std::to_string(appId) + "/" + name;
@@ -679,7 +587,7 @@ bool UploadCloudMetadataText(uint32_t accountId, uint32_t appId,
 void UploadCloudMetadataTextAsync(uint32_t accountId, uint32_t appId,
                                   const char* name, const std::string& content) {
     if (!g_provider) return;
-    std::string path = CloudMetadataPath(accountId, appId, name);
+    std::string path = ResolveV4OrV3MetadataPath(accountId, appId, name);
     ClearMissingMetadataPath(path);
     CloudWorkQueue::WorkItem wi;
     wi.type = CloudWorkQueue::WorkItem::Upload;
@@ -964,60 +872,6 @@ static std::string LocalBlobPath(uint32_t accountId, uint32_t appId,
 // SaveManifestLocal / SaveManifest which call through to ManifestStore.
 
 
-// Drop stale conflict-copy files (>30 days) from cloud_redirect\conflicts\.
-// Best-effort startup cleanup; must not escape exceptions into Init().
-static void PruneStaleConflictCopies(const std::string& localRoot) {
-    if (localRoot.empty()) return;
-    std::string conflictsRoot = localRoot + "conflicts" + kPathSepStr;
-    int removed = 0;
-
-    try {
-        std::error_code ec;
-        auto conflictsRootPath = FileUtil::Utf8ToPath(conflictsRoot);
-        if (!std::filesystem::exists(conflictsRootPath, ec) || ec) return;
-
-        constexpr auto kRetention = std::chrono::hours(24 * 30);
-        auto now = std::filesystem::file_time_type::clock::now();
-
-        std::filesystem::recursive_directory_iterator it(
-            conflictsRootPath, std::filesystem::directory_options::skip_permission_denied, ec);
-        std::filesystem::recursive_directory_iterator end;
-        if (ec) {
-            LOG("[CloudStorage] PruneStaleConflictCopies: cannot open conflicts root: %s",
-                ec.message().c_str());
-            return;
-        }
-        while (it != end) {
-            std::error_code entryEc;
-            const auto& entry = *it;
-            bool isFile = entry.is_regular_file(entryEc);
-            if (!entryEc && isFile) {
-                auto mtime = std::filesystem::last_write_time(entry.path(), entryEc);
-                if (!entryEc && now - mtime >= kRetention) {
-                    std::filesystem::remove(entry.path(), entryEc);
-                    if (!entryEc) ++removed;
-                }
-            }
-            std::error_code stepEc;
-            it.increment(stepEc);
-            if (stepEc) {
-                LOG("[CloudStorage] PruneStaleConflictCopies: stopping early after iterator "
-                    "error: %s (%d file(s) removed this run)", stepEc.message().c_str(), removed);
-                break;
-            }
-        }
-    } catch (const std::exception& ex) {
-        LOG("[CloudStorage] PruneStaleConflictCopies: aborted on exception: %s", ex.what());
-    } catch (...) {
-        LOG("[CloudStorage] PruneStaleConflictCopies: aborted on unknown exception");
-    }
-
-    if (removed > 0) {
-        LOG("[CloudStorage] PruneStaleConflictCopies: removed %d stale conflict copy file(s) from %s",
-            removed, conflictsRoot.c_str());
-    }
-}
-
 void Init(const std::string& localRoot, std::unique_ptr<ICloudProvider> provider) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_localRoot = localRoot;
@@ -1034,6 +888,18 @@ void Init(const std::string& localRoot, std::unique_ptr<ICloudProvider> provider
     {
         std::lock_guard<std::mutex> missingLock(g_missingMetadataMutex);
         g_missingMetadataPaths.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_v4StateCacheMtx);
+        g_v4StateCache.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_durableBlobsMutex);
+        g_durableBlobs.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_blobListingCacheMtx);
+        g_blobListingCache.clear();
     }
     {
         std::lock_guard<std::mutex> lk(g_blobIndexMutex);
@@ -1072,6 +938,18 @@ void Shutdown() {
     {
         std::lock_guard<std::mutex> missingLock(g_missingMetadataMutex);
         g_missingMetadataPaths.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_v4StateCacheMtx);
+        g_v4StateCache.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_durableBlobsMutex);
+        g_durableBlobs.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_blobListingCacheMtx);
+        g_blobListingCache.clear();
     }
 
     // Signal CloudWorkQueue workers to drain and exit.
@@ -1238,11 +1116,15 @@ bool StoreBlobStaged(uint32_t accountId, uint32_t appId, uint64_t batchId,
     // CN is incremented once per batch in HandleCompleteBatch, not per file.
 
     if (g_provider && batchId == 0) {
+        if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
+            // In v4 mode, app save blobs are published via SyncEngine::PushGame on commit.
+            return true;
+        }
         CloudWorkQueue::WorkItem wi;
         wi.type = CloudWorkQueue::WorkItem::Upload;
         if (appId == CloudIntercept::kAccountScopeAppId) {
             // Account-scope metadata: filename-addressed, no CAS.
-            wi.cloudPath = CloudBlobPath(accountId, appId, filename);
+            wi.cloudPath = ResolveV4OrV3MetadataPath(accountId, appId, filename.c_str());
         } else {
             // CAS: upload to blobs/{filename}/{sha}.
             auto sha = FileUtil::SHA1(data, len);
@@ -2002,6 +1884,37 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
         return false;
     }
 
+    if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
+        for (const auto& filename : uploads) {
+            if (CloudIntercept::IsReservedBlobFilename(filename)) {
+                LOG("[CloudStorage] PromoteStagedBatch app %u batch %llu: rejecting reserved /blobs/ filename %s",
+                    appId, (unsigned long long)batchId, filename.c_str());
+                return false;
+            }
+        }
+        std::string ulTarget = uploads.size() == 1 ? uploads[0]
+            : (std::to_string(uploads.size()) + " file(s)");
+        Telemetry::ScopedUpload ulScope(appId, ulTarget);
+        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
+        CloudRedirectV4::PushOptions opts;
+        opts.device = GetCurrentDesktopDevice();
+        opts.source = "steam";
+        opts.forceBypassGuardrails = true; // Steam commit already validated by user session
+        auto pr = CloudRedirectV4::SyncEngine::PushGame(
+            g_provider.get(), key, LocalStoragePath(accountId, appId), g_localRoot + "v4_meta", opts);
+        if (pr.ok) {
+            LOG("[CloudStorage] PromoteStagedBatch v4 app %u: published CN %llu (%d uploaded, %d reused)",
+                appId, (unsigned long long)pr.newCn, pr.uploadedBlobs, pr.reusedBlobs);
+            InvalidateV4StateCache(accountId, appId);
+            InvalidateBlobIndex(accountId, appId);
+            InvalidateBlobListingCache(accountId, appId);
+            return true;
+        }
+        LOG("[CloudStorage] PromoteStagedBatch v4 app %u failed (%s); refusing v3 fallback on v4 cloud",
+            appId, pr.error.c_str());
+        return false;
+    }
+
     // CAS: no rollback needed -- re-upload is idempotent, GC reclaims orphans.
 
     std::vector<ICloudProvider::UploadItem> batchItems;
@@ -2034,29 +1947,6 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
         batchShaHexes.push_back(std::move(shaHex));
     }
 
-    if (appId != CloudIntercept::kAccountScopeAppId && IsV4Cloud()) {
-        std::string ulTarget = uploads.size() == 1 ? uploads[0]
-            : (std::to_string(uploads.size()) + " file(s)");
-        Telemetry::ScopedUpload ulScope(appId, ulTarget);
-        CloudRedirectV4::GameKey key{"steam", std::to_string(accountId), std::to_string(appId)};
-        CloudRedirectV4::PushOptions opts;
-        opts.device = GetCurrentDesktopDevice();
-        opts.source = "steam";
-        opts.forceBypassGuardrails = true; // Steam commit already validated by user session
-        auto pr = CloudRedirectV4::SyncEngine::PushGame(
-            g_provider.get(), key, LocalStoragePath(accountId, appId), g_localRoot + "v4_meta", opts);
-        if (pr.ok) {
-            LOG("[CloudStorage] PromoteStagedBatch v4 app %u: published CN %llu (%d uploaded, %d reused)",
-                appId, (unsigned long long)pr.newCn, pr.uploadedBlobs, pr.reusedBlobs);
-            InvalidateV4StateCache(accountId, appId);
-            InvalidateBlobIndex(accountId, appId);
-            InvalidateBlobListingCache(accountId, appId);
-            return true;
-        }
-        LOG("[CloudStorage] PromoteStagedBatch v4 app %u failed (%s), falling back to v3",
-            appId, pr.error.c_str());
-    }
-
     if (!batchItems.empty()) {
         std::string ulTarget = uploads.size() == 1 ? uploads[0]
             : (std::to_string(uploads.size()) + " file(s)");
@@ -2085,160 +1975,6 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
     InvalidateBlobListingCache(accountId, appId);
     return true;
 }
-
-std::vector<uint64_t> ListStagedBatchIds(uint32_t accountId, uint32_t appId) {
-    std::vector<uint64_t> batchIds;
-    InflightSyncScope guard;
-    if (!guard) return batchIds;
-    if (!g_provider || !g_provider->IsAuthenticated()) return batchIds;
-
-    std::string prefix = std::to_string(accountId) + "/" + std::to_string(appId) + "/staging/";
-    std::vector<ICloudProvider::FileInfo> files;
-    bool complete = false;
-    if (!g_provider->ListChecked(prefix, files, &complete) || !complete) {
-        LOG("[CloudStorage] ListStagedBatchIds app %u: provider staging listing unavailable/incomplete",
-            appId);
-        return {};
-    }
-
-    std::unordered_set<uint64_t> seen;
-    for (const auto& file : files) {
-        uint32_t parsedAccountId = 0;
-        uint32_t parsedAppId = 0;
-        uint64_t parsedBatchId = 0;
-        std::string filename;
-        if (!ParseCloudStagedBlobPath(file.path, parsedAccountId, parsedAppId, parsedBatchId, filename)) {
-            continue;
-        }
-        if (parsedAccountId != accountId || parsedAppId != appId) continue;
-        if (seen.insert(parsedBatchId).second) {
-            batchIds.push_back(parsedBatchId);
-        }
-    }
-    std::sort(batchIds.begin(), batchIds.end());
-    return batchIds;
-}
-
-bool RemoveStagedBatch(uint32_t accountId, uint32_t appId, uint64_t batchId) {
-    auto mtx = AcquireAppSyncMutex(accountId, appId);
-    std::lock_guard<std::mutex> lock(*mtx);
-
-    InflightSyncScope guard;
-    if (!guard) return false;
-    if (!g_provider || !g_provider->IsAuthenticated()) return true;
-
-    std::string prefix = std::to_string(accountId) + "/" + std::to_string(appId) +
-                         "/staging/" + std::to_string(batchId) + "/blobs/";
-    std::vector<ICloudProvider::FileInfo> files;
-    bool complete = false;
-    if (!g_provider->ListChecked(prefix, files, &complete) || !complete) {
-        LOG("[CloudStorage] RemoveStagedBatch app %u batch %llu: listing unavailable/incomplete",
-            appId, (unsigned long long)batchId);
-        return false;
-    }
-
-    for (const auto& file : files) {
-        if (!g_provider->Remove(file.path)) {
-            LOG("[CloudStorage] RemoveStagedBatch app %u batch %llu: failed to remove %s",
-                appId, (unsigned long long)batchId, file.path.c_str());
-            return false;
-        }
-    }
-    return true;
-}
-
-ICloudProvider::ExistsStatus CheckBlobExists(uint32_t accountId, uint32_t appId,
-                                             const std::string& filename) {
-    // Check local cache first
-    std::string localPath = LocalBlobPath(accountId, appId, filename);
-    if (localPath.empty()) return ICloudProvider::ExistsStatus::Error;  // path traversal rejected
-    // Single status() call avoids the exists()/is_regular_file() TOCTOU race.
-    std::error_code statEc;
-    auto st = std::filesystem::status(FileUtil::Utf8ToPath(localPath), statEc);
-    if (!statEc && std::filesystem::is_regular_file(st))
-        return ICloudProvider::ExistsStatus::Exists;
-
-    // Check cloud
-    InflightSyncScope guard;
-    if (guard && g_provider) {
-        if (appId == CloudIntercept::kAccountScopeAppId) {
-            // Account-scope: filename-addressed.
-            return g_provider->CheckExists(CloudBlobPath(accountId, appId, filename));
-        }
-        // CAS: resolve filename->SHA, probe canonical/legacy-CAS/legacy-filename.
-        Manifest manifest = LoadLocalManifest(accountId, appId);
-        auto mit = manifest.find(filename);
-        if (mit != manifest.end() && !mit->second.sha.empty()) {
-            std::string shaHex = ShaToHex(mit->second.sha);
-            std::string canonicalPath = CloudBlobPathByNameAndSHA(accountId, appId, filename, shaHex);
-            auto status = g_provider->CheckExists(canonicalPath);
-            if (status == ICloudProvider::ExistsStatus::Exists) return status;
-
-            std::string legacyShaPath = CloudBlobPathBySHA(accountId, appId, shaHex);
-            status = g_provider->CheckExists(legacyShaPath);
-            if (status == ICloudProvider::ExistsStatus::Exists) return status;
-        }
-        // No SHA or probes missed -- try pre-CAS filename path.
-        std::string legacyPath = CloudBlobPath(accountId, appId, filename);
-        return g_provider->CheckExists(legacyPath);
-    }
-
-    return ICloudProvider::ExistsStatus::Missing;
-}
-
-bool ListRemoteBlobNames(uint32_t accountId, uint32_t appId,
-                         std::unordered_set<std::string>& outNames) {
-    outNames.clear();
-
-    // CAS: manifest is authoritative for filename->SHA mapping.
-    // Trust manifest (published after blobs uploaded) rather than per-file probes.
-    Manifest manifest = LoadLocalManifest(accountId, appId);
-    for (const auto& [filename, entry] : manifest) {
-        if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-        if (entry.sha.empty()) continue;
-        outNames.insert(filename);
-    }
-
-    // Also check for legacy filename-addressed blobs from pre-CAS layout.
-    InflightSyncScope guard;
-    if (guard && g_provider && g_provider->IsAuthenticated()) {
-        std::string blobPrefix = std::to_string(accountId) + "/" +
-                                 std::to_string(appId) + "/blobs/";
-        std::vector<ICloudProvider::FileInfo> remoteBlobs;
-        bool complete = false;
-        if (g_provider->ListChecked(blobPrefix, remoteBlobs, &complete) && complete) {
-            for (const auto& fi : remoteBlobs) {
-                uint32_t parsedAccountId = 0;
-                uint32_t parsedAppId = 0;
-                std::string remoteName;
-                if (!ParseCloudBlobPath(fi.path, parsedAccountId, parsedAppId, remoteName)) continue;
-                if (parsedAccountId != accountId || parsedAppId != appId) continue;
-                // Legacy blobs have filename-like names (contain '/' or '.').
-                // CAS blobs are pure 40-char hex. Skip CAS SHA names.
-                if (remoteName.size() == 40 &&
-                    remoteName.find_first_not_of("0123456789abcdef") == std::string::npos) {
-                    continue; // SHA-addressed blob, already covered by manifest
-                }
-                remoteName = CanonicalizeInternalMetadataName(remoteName);
-                if (CloudIntercept::IsReservedBlobFilename(remoteName)) continue;
-                outNames.insert(std::move(remoteName));
-            }
-        }
-    }
-
-    return true;
-}
-
-// Mirror of CheckBlobExists's local-stat half; kept in sync so the
-// BootstrapAutoCloudFilesWorker pre/post-lock checks agree on cache state.
-bool HasLocalBlob(uint32_t accountId, uint32_t appId, const std::string& filename) {
-    std::string localPath = LocalBlobPath(accountId, appId, filename);
-    if (localPath.empty()) return false;
-    std::error_code statEc;
-    auto st = std::filesystem::status(FileUtil::Utf8ToPath(localPath), statEc);
-    return !statEc && std::filesystem::is_regular_file(st);
-}
-
 
 // GC: delete unreferenced blobs. Keeps manifest-referenced canonical and
 // legacy-SHA blobs; deletes everything else. Requires complete listing.
@@ -2440,22 +2176,6 @@ int GarbageCollectBlobs(uint32_t accountId, uint32_t appId) {
     return deleted + promoted;
 }
 
-// Atomic small-text write (.tmp + rename) into local storage.
-static bool WriteLocalText(const std::string& path, const std::string& content) {
-    auto parent = FileUtil::Utf8ToPath(path).parent_path();
-    std::error_code ec;
-    std::filesystem::create_directories(parent, ec);
-    if (ec) {
-        LOG("[CloudStorage] WriteLocalText: failed to create parent %s: %s",
-            FileUtil::PathToUtf8(parent).c_str(), ec.message().c_str());
-        return false;
-    }
-    return FileUtil::AtomicWriteText(path, content);
-}
-
-
-
-
 // Foreground sync (isSweep=false) never parks itself.
 static bool SweepShouldYield(bool isSweep, const char* context) {
     if (!isSweep) return true;
@@ -2510,8 +2230,9 @@ static bool SyncFromCloudInner(uint32_t accountId, uint32_t appId, bool isSweep,
                 appId, (unsigned long long)pr.cloudCn, pr.downloadedBlobs, pr.skippedUnchanged);
             return pr.hadNewer;
         }
-        LOG("[CloudStorage] SyncFromCloud v4 app %u: not in v4 yet (%s), falling back to v3",
+        LOG("[CloudStorage] SyncFromCloud v4 app %u: not in v4 (%s); v4-only mode skips v3 fallback",
             appId, pr.error.c_str());
+        return false;
     }
 
     // Sync CN: take max of local and cloud.
@@ -3431,28 +3152,39 @@ std::vector<uint32_t> SyncAllFromCloud(uint32_t accountId) {
 
     std::unordered_set<uint32_t> appIds;
 
-    // List all items under the account prefix to discover apps
-    std::string prefix = std::to_string(accountId) + "/";
-    auto items = g_provider->List(prefix);
-
-    // Extract unique app IDs from paths like "54303850/1229490/cn.dat"
-    for (auto& fi : items) {
-        // path: "{accountId}/{appId}/..."
-        auto firstSlash = fi.path.find('/');
-        if (firstSlash == std::string::npos) continue;
-        auto secondSlash = fi.path.find('/', firstSlash + 1);
-        if (secondSlash == std::string::npos) continue;
-        std::string appStr = fi.path.substr(firstSlash + 1, secondSlash - firstSlash - 1);
-        uint32_t parsed = 0;
-        if (ParseU32(appStr, parsed)) {
-            if (parsed == CloudIntercept::kAccountScopeAppId) {
-                uint32_t metadataAppId = 0;
-                if (TryExtractAccountMetadataAppId(fi.path, accountId, metadataAppId)) {
-                    appIds.insert(metadataAppId);
-                }
-                continue;
+    if (IsV4Cloud()) {
+        std::string v4Prefix = CloudRedirectV4::Paths::ProfileRoot("steam", std::to_string(accountId));
+        auto subfolders = g_provider->ListSubfolders(v4Prefix);
+        for (const auto& name : subfolders) {
+            uint32_t parsed = 0;
+            if (ParseU32(name, parsed) && parsed != CloudIntercept::kAccountScopeAppId) {
+                appIds.insert(parsed);
             }
-            appIds.insert(parsed);
+        }
+    } else {
+        // List all items under the account prefix to discover apps
+        std::string prefix = std::to_string(accountId) + "/";
+        auto items = g_provider->List(prefix);
+
+        // Extract unique app IDs from paths like "54303850/1229490/cn.dat"
+        for (auto& fi : items) {
+            // path: "{accountId}/{appId}/..."
+            auto firstSlash = fi.path.find('/');
+            if (firstSlash == std::string::npos) continue;
+            auto secondSlash = fi.path.find('/', firstSlash + 1);
+            if (secondSlash == std::string::npos) continue;
+            std::string appStr = fi.path.substr(firstSlash + 1, secondSlash - firstSlash - 1);
+            uint32_t parsed = 0;
+            if (ParseU32(appStr, parsed)) {
+                if (parsed == CloudIntercept::kAccountScopeAppId) {
+                    uint32_t metadataAppId = 0;
+                    if (TryExtractAccountMetadataAppId(fi.path, accountId, metadataAppId)) {
+                        appIds.insert(metadataAppId);
+                    }
+                    continue;
+                }
+                appIds.insert(parsed);
+            }
         }
     }
 
@@ -3477,87 +3209,3 @@ std::vector<uint32_t> SyncAllFromCloud(uint32_t accountId) {
 }
 
 } // namespace CloudStorage
-
-// Factory implementation (declared in cloud_provider.h)
-std::unique_ptr<ICloudProvider> CreateCloudProvider(const std::string& name) {
-    // case-insensitive compare
-    std::string lower = name;
-    for (auto& c : lower) c = (char)tolower((unsigned char)c);
-
-    if (lower == "local" || lower == "folder") {
-        return std::make_unique<LocalDiskProvider>();
-    }
-    // R2 and generic S3 use static access-key credentials with per-request
-    // SigV4 signing, not OAuth token refresh, so they need no auth-failure
-    // callback. R2 is the Cloudflare-specialized subclass of S3Provider.
-    if (lower == "r2") {
-        return std::make_unique<R2Provider>();
-    }
-    if (lower == "s3") {
-        return std::make_unique<S3Provider>();
-    }
-    // WebDAV 用配置文件里的 URL + 账号密码直连，不涉及 OAuth 刷新回调。
-    if (lower == "webdav" || lower == "dav") {
-        return std::make_unique<WebDavProvider>();
-    }
-    // Wire the auth-failure callback at construction so CloudProviderBase
-    // doesn't reverse-depend on CloudStorage.
-    auto wireAuthCallback = [](std::unique_ptr<CloudProviderBase> p)
-        -> std::unique_ptr<ICloudProvider> {
-        p->SetAuthFailureCallback(&CloudStorage::NotifyAuthFailure);
-        return p;
-    };
-    if (lower == "gdrive") {
-        return wireAuthCallback(std::make_unique<GoogleDriveProvider>());
-    }
-    if (lower == "onedrive") {
-        return wireAuthCallback(std::make_unique<OneDriveProvider>());
-    }
-    LOG("[CloudStorage] CreateCloudProvider: unknown provider '%s'", name.c_str());
-    return nullptr;
-}
-
-std::string ResolveProviderTokenPath(const std::string& configDir,
-                                     const std::string& configJson,
-                                     const std::string& provider) {
-    // Provider 名按大小写不敏感处理：CLI/宿主可能传 "WebDAV"，
-    // 而配置文件里的 provider 与 token_paths 键统一写小写。
-    std::string p = provider;
-    for (auto& c : p) c = (char)tolower((unsigned char)c);
-
-    if (!configJson.empty()) {
-        Json::Value root = Json::Parse(configJson);
-        if (root.type == Json::Type::Object) {
-            // 1) Per-provider registry (survives provider switches).
-            const Json::Value& paths = root["token_paths"];
-            if (root.has("token_paths") && paths.type == Json::Type::Object) {
-                for (const std::string& key : {provider, p}) {
-                    if (paths.has(key) && paths[key].type == Json::Type::String &&
-                        !paths[key].str().empty())
-                        return paths[key].str();
-                }
-            }
-            // 2) Active provider's token_path (legacy / single-provider path).
-            std::string active = root["provider"].str();
-            for (auto& c : active) c = (char)tolower((unsigned char)c);
-            if (root.has("provider") && active == p &&
-                root.has("token_path") && root["token_path"].type == Json::Type::String &&
-                !root["token_path"].str().empty()) {
-                return root["token_path"].str();
-            }
-        }
-    }
-
-    // 3) Convention-based fallback. Must match the exact default filenames the
-    //    UI writes so a first run works before Settings has persisted an
-    //    explicit token_paths entry. Windows and Linux use different names.
-    if (p == "r2")       return configDir + "r2_credentials.json";
-    if (p == "s3")       return configDir + "s3_credentials.json";
-    if (p == "webdav" || p == "dav")
-        return configDir + "webdav_credentials.json";
-#ifdef _WIN32
-    if (p == "gdrive")   return configDir + "google_tokens.json";
-    if (p == "onedrive") return configDir + "onedrive_tokens.json";
-#endif
-    return configDir + "tokens_" + p + ".json";
-}

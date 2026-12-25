@@ -20,7 +20,7 @@ inline std::vector<uint8_t> Encrypt(const std::string& plaintext) {
     in.cbData = (DWORD)plaintext.size();
 
     DATA_BLOB out{};
-    if (!CryptProtectData(&in, nullptr, nullptr, nullptr, nullptr, 0, &out))
+    if (!CryptProtectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
         return {};
 
     std::vector<uint8_t> result(out.pbData, out.pbData + out.cbData);
@@ -35,7 +35,7 @@ inline std::string Decrypt(const uint8_t* data, size_t len) {
     in.cbData = (DWORD)len;
 
     DATA_BLOB out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, 0, &out))
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
         return {};
 
     std::string result((char*)out.pbData, out.cbData);
@@ -74,18 +74,28 @@ inline std::string ReadTokenFile(const std::string& path, bool reencrypt = true)
         return {};
     }
 
-    // Heuristic: if it starts with '{', it's legacy plaintext JSON.
-    // DPAPI blobs begin with a fixed binary header (01 00 00 00 D0 8C ...),
-    // so a 0x7B ('{') first byte reliably distinguishes plaintext JSON.
-    if (raw[0] == '{') {
+    // Heuristic: skip optional UTF-8 BOM and ASCII whitespace; plaintext JSON starts with '{'.
+    size_t jsonStart = 0;
+    if (raw.size() >= 3 &&
+        static_cast<unsigned char>(raw[0]) == 0xEF &&
+        static_cast<unsigned char>(raw[1]) == 0xBB &&
+        static_cast<unsigned char>(raw[2]) == 0xBF) {
+        jsonStart = 3;
+    }
+    while (jsonStart < raw.size() &&
+           (raw[jsonStart] == ' ' || raw[jsonStart] == '\t' ||
+            raw[jsonStart] == '\r' || raw[jsonStart] == '\n')) {
+        ++jsonStart;
+    }
+    if (jsonStart < raw.size() && raw[jsonStart] == '{') {
+        std::string plain = (jsonStart > 0) ? raw.substr(jsonStart) : raw;
         if (reencrypt) {
-            // Silently upgrade to DPAPI
-            auto blob = Encrypt(raw);
+            auto blob = Encrypt(plain);
             if (!blob.empty()) {
                 FileUtil::AtomicWriteBinary(path, blob.data(), blob.size());
-            } // else: DPAPI encryption failed -- leave plaintext in place (non-critical)
+            }
         }
-        return raw;
+        return plain;
     }
 
     // Try DPAPI decryption

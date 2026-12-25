@@ -54,19 +54,6 @@ bool PromoteStagedBatchForCommit(uint32_t accountId, uint32_t appId,
 bool VerifyAndHealManifestForPublish(uint32_t accountId, uint32_t appId,
                                      CloudAppState& state);
 
-std::vector<uint64_t> ListStagedBatchIds(uint32_t accountId, uint32_t appId);
-bool RemoveStagedBatch(uint32_t accountId, uint32_t appId, uint64_t batchId);
-
-ICloudProvider::ExistsStatus CheckBlobExists(uint32_t accountId, uint32_t appId,
-                                             const std::string& filename);
-
-// Local-only mode returns true with an empty set.
-bool ListRemoteBlobNames(uint32_t accountId, uint32_t appId,
-                         std::unordered_set<std::string>& outNames);
-
-bool HasLocalBlob(uint32_t accountId, uint32_t appId,
-                   const std::string& filename);
-
 // GC: delete unreferenced blobs. Returns count deleted, or -1 on error.
 int GarbageCollectBlobs(uint32_t accountId, uint32_t appId);
 

@@ -20,29 +20,12 @@ internal static class DllProtectionService
     private const string SettingKey = "protect_dll_overwrite";
     private const FileSystemRights BlockedRights = FileSystemRights.Write | FileSystemRights.Delete;
 
-    private static string SettingsPath =>
-        Path.Combine(SteamDetector.GetConfigDir(), "settings.json");
-
     /// <summary>
     /// Returns true if DLL overwrite protection is enabled (defaults to true).
     /// </summary>
     public static bool IsEnabled()
     {
-        try
-        {
-            if (!File.Exists(SettingsPath))
-                return true;
-
-            using var doc = JsonDocument.Parse(File.ReadAllText(SettingsPath));
-            if (doc.RootElement.TryGetProperty(SettingKey, out var prop) &&
-                (prop.ValueKind == JsonValueKind.True || prop.ValueKind == JsonValueKind.False))
-            {
-                return prop.GetBoolean();
-            }
-        }
-        catch { }
-
-        return true;
+        return AppSettingsStore.GetBool(SettingKey) ?? true;
     }
 
     /// <summary>
@@ -52,27 +35,7 @@ internal static class DllProtectionService
     {
         try
         {
-            Directory.CreateDirectory(SteamDetector.GetConfigDir());
-            JsonObject root;
-            if (File.Exists(SettingsPath))
-            {
-                try
-                {
-                    root = JsonNode.Parse(File.ReadAllText(SettingsPath))?.AsObject() ?? new JsonObject();
-                }
-                catch
-                {
-                    root = new JsonObject();
-                }
-            }
-            else
-            {
-                root = new JsonObject();
-            }
-
-            root[SettingKey] = enabled;
-            var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-            FileUtils.AtomicWriteAllText(SettingsPath, json);
+            AppSettingsStore.SetBool(SettingKey, enabled);
         }
         catch { }
     }

@@ -606,17 +606,21 @@ static void OnUnload()
 {
     DebugLog("[CR] OnUnload: shutting down\n");
 
-    // Wait for the init thread to finish so we don't unmap code it's executing.
-    // The thread runs for ~2s (usleep) + init time, so this is bounded.
+    // Always join the init thread if it was started (even if it already flagged done).
     if (g_hookAttempted.load(std::memory_order_acquire)) {
-        if (!g_initThreadDone.load(std::memory_order_acquire)) {
-            DebugLog("[CR] OnUnload: waiting for init thread\n");
-            pthread_join(g_initThread, nullptr);
-        }
+        DebugLog("[CR] OnUnload: joining init thread\n");
+        pthread_join(g_initThread, nullptr);
     }
 
-    // No-op (sync-icon state writer was never wired up); kept for contract.
-    CloudIntercept::FlushPendingSyncStates();
+    // Teardown in strict reverse order: stop & unhook active Steam callbacks BEFORE
+    // destroying CloudStorage / HttpServer so in-flight hooks never UAF.
+    if (g_initialized.load(std::memory_order_acquire))
+    {
+        VtableHook::RemoveHooks(g_vtableInfo);
+        VtableHook::RemoveCloudEnabledHook(g_cloudEnabledInfo);
+        CloudHooks::BeginShutdown();
+        Log::Info("cloud_redirect.so hooks detached");
+    }
 
     // Shut down cloud storage (signals workers, drains queue with timeout)
     CloudStorage::Shutdown();
@@ -624,13 +628,7 @@ static void OnUnload()
     // Stop the HTTP server (joins accept + client threads)
     HttpServer::Stop();
 
-    if (g_initialized.load(std::memory_order_acquire))
-    {
-        CloudHooks::BeginShutdown();
-        VtableHook::RemoveHooks(g_vtableInfo);
-        VtableHook::RemoveCloudEnabledHook(g_cloudEnabledInfo);
-        Log::Info("cloud_redirect.so unloaded");
-    }
+    Log::Shutdown();
     if (g_debugFd >= 0)
         close(g_debugFd);
 }

@@ -59,13 +59,21 @@ namespace CloudRedirect.Services
                 if (string.IsNullOrWhiteSpace(path)) return false;
                 if (!Path.IsPathRooted(path)) return false;
 
-                // Canonicalize and reject if ".." changed the result
-                // (i.e. path was trying to traverse)
-                var full = Path.GetFullPath(path);
-                var normalized = Path.GetFullPath(path.Replace('/', '\\'));
-                if (path.Contains("..")) return false;
+                // Reject UNC shares and Windows device paths (\\server\share, \\?\, \\.\)
+                var normalizedInput = path.Replace('/', '\\');
+                if (normalizedInput.StartsWith(@"\\", StringComparison.Ordinal))
+                    return false;
 
-                return true;
+                if (normalizedInput.Contains("..", StringComparison.Ordinal))
+                    return false;
+
+                var full = Path.GetFullPath(normalizedInput);
+                if (full.StartsWith(@"\\", StringComparison.Ordinal))
+                    return false;
+
+                // Ensure canonicalization didn't unexpectedly alter the root
+                return string.Equals(Path.GetPathRoot(full), Path.GetPathRoot(normalizedInput),
+                    StringComparison.OrdinalIgnoreCase);
             }
             catch
             {
@@ -212,14 +220,15 @@ namespace CloudRedirect.Services
                                     result.FilesConflict++;
                                     break;
 
-                                    case RevertConflictMode.Overwrite:
+                                case RevertConflictMode.Overwrite:
                                     if (!dryRun)
                                     {
                                         try
                                         {
-                                            File.Delete(op.SourcePath);
                                             EnsureDirectoryExists(op.SourcePath);
-                                            File.Copy(resolvedDest, op.SourcePath);
+                                            // Atomic copy writes to a sibling .tmp, flushes, then renames over target
+                                            // so we never delete the existing save before the backup copy succeeds.
+                                            FileUtils.AtomicCopy(resolvedDest, op.SourcePath);
                                             result.FilesRestored++;
                                             result.FilesConflict++;
                                             _log($"    RESTORED (overwrite): {Path.GetFileName(op.SourcePath)}");

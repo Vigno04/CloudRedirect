@@ -3,6 +3,9 @@
 
 #include "cloud_provider_base.h"
 #include "log.h"
+#include "sha256_hmac.h"
+
+#include <limits>
 
 #include <jni.h>
 #include <algorithm>
@@ -68,6 +71,9 @@ bool Register(JavaVM* vm, JNIEnv* env, jobject bridgeObj) {
     g_locationField = env->GetFieldID(respCls, "location", "Ljava/lang/String;");
     g_headersField = env->GetFieldID(respCls, "headers", "[Ljava/lang/String;");
     g_tlsFailureField = env->GetFieldID(respCls, "tlsFailure", "Z");
+    if (!g_tlsFailureField && env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     env->DeleteLocalRef(respCls);
 
     if (!g_statusField || !g_bodyField || !g_locationField || !g_headersField) {
@@ -114,26 +120,6 @@ struct JniThreadScope {
         }
     }
 };
-
-std::string Base64Encode(const std::string& input) {
-    static constexpr char kTable[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    out.reserve(((input.size() + 2) / 3) * 4);
-    int val = 0;
-    int valb = -6;
-    for (unsigned char c : input) {
-        val = (val << 8) + c;
-        valb += 8;
-        while (valb >= 0) {
-            out.push_back(kTable[(val >> valb) & 0x3F]);
-            valb -= 6;
-        }
-    }
-    if (valb > -6) out.push_back(kTable[((val << 8) >> (valb + 8)) & 0x3F]);
-    while (out.size() % 4) out.push_back('=');
-    return out;
-}
 
 std::string ToLowerAscii(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
@@ -201,6 +187,13 @@ public:
     HttpUtil::HttpResp RequestUrl(const char* method, const std::string& fullUrl,
                                   const std::string& body,
                                   const std::vector<std::string>& headers) override {
+        return RequestUrlImpl(method, fullUrl, body, headers, !m_opts.disableRedirects);
+    }
+
+    HttpUtil::HttpResp RequestUrlImpl(const char* method, const std::string& fullUrl,
+                                      const std::string& body,
+                                      const std::vector<std::string>& headers,
+                                      bool followRedirects) {
         HttpUtil::HttpResp resp;
         if (!AndroidHttpBridge::IsRegistered()) {
             Log::Error("[%s] HTTP bridge not registered", m_logTag.c_str());
@@ -212,21 +205,35 @@ public:
             return resp;
         }
 
+        if (body.size() > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+            Log::Error("[%s] Request body too large for JNI (%zu bytes)", m_logTag.c_str(), body.size());
+            return resp;
+        }
+
         std::vector<std::string> effHeaders = headers;
         if (!HasHeaderPrefix(effHeaders, "authorization:")) {
             if (m_opts.authScheme == ServerAuthScheme::Basic && !m_opts.username.empty()) {
+                std::string creds = m_opts.username + ":" + m_opts.password;
                 effHeaders.push_back("Authorization: Basic " +
-                                     Base64Encode(m_opts.username + ":" + m_opts.password));
+                                     crypto::Base64Encode(reinterpret_cast<const uint8_t*>(creds.data()), creds.size()));
             } else if (m_opts.authScheme == ServerAuthScheme::Bearer && !m_opts.bearerToken.empty()) {
                 effHeaders.push_back("Authorization: Bearer " + m_opts.bearerToken);
             }
         }
 
-        bool followRedirects = !m_opts.disableRedirects;
         int timeoutSec = m_opts.timeoutSec > 0 ? m_opts.timeoutSec : 60;
 
         JavaVM* vm = nullptr;
-        jobject bridgeObj = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(AndroidHttpBridge::g_bridgeMutex);
+            vm = AndroidHttpBridge::g_vm;
+        }
+
+        JniThreadScope jni(vm);
+        JNIEnv* env = jni.env;
+        if (!env) return resp;
+
+        jobject localBridgeObj = nullptr;
         jmethodID executeMethod = nullptr;
         jfieldID statusField = nullptr;
         jfieldID bodyField = nullptr;
@@ -235,8 +242,9 @@ public:
         jfieldID tlsFailureField = nullptr;
         {
             std::lock_guard<std::mutex> lk(AndroidHttpBridge::g_bridgeMutex);
-            vm = AndroidHttpBridge::g_vm;
-            bridgeObj = AndroidHttpBridge::g_bridgeObj;
+            if (AndroidHttpBridge::g_bridgeObj) {
+                localBridgeObj = env->NewLocalRef(AndroidHttpBridge::g_bridgeObj);
+            }
             executeMethod = AndroidHttpBridge::g_executeMethod;
             statusField = AndroidHttpBridge::g_statusField;
             bodyField = AndroidHttpBridge::g_bodyField;
@@ -244,10 +252,10 @@ public:
             headersField = AndroidHttpBridge::g_headersField;
             tlsFailureField = AndroidHttpBridge::g_tlsFailureField;
         }
-
-        JniThreadScope jni(vm);
-        JNIEnv* env = jni.env;
-        if (!env || !bridgeObj || !executeMethod) return resp;
+        if (!localBridgeObj || !executeMethod) {
+            if (localBridgeObj) env->DeleteLocalRef(localBridgeObj);
+            return resp;
+        }
 
         jstring jMethod = env->NewStringUTF(method ? method : "GET");
         jstring jUrl = env->NewStringUTF(fullUrl.c_str());
@@ -262,16 +270,32 @@ public:
         }
 
         jclass strCls = env->FindClass("java/lang/String");
-        jobjectArray jHeaders = env->NewObjectArray(static_cast<jsize>(effHeaders.size()), strCls, nullptr);
-        for (jsize i = 0; i < static_cast<jsize>(effHeaders.size()); ++i) {
-            jstring s = env->NewStringUTF(effHeaders[static_cast<size_t>(i)].c_str());
-            env->SetObjectArrayElement(jHeaders, i, s);
-            env->DeleteLocalRef(s);
+        jobjectArray jHeaders = strCls
+            ? env->NewObjectArray(static_cast<jsize>(effHeaders.size()), strCls, nullptr)
+            : nullptr;
+        if (jHeaders) {
+            for (jsize i = 0; i < static_cast<jsize>(effHeaders.size()); ++i) {
+                jstring s = env->NewStringUTF(effHeaders[static_cast<size_t>(i)].c_str());
+                if (s) {
+                    env->SetObjectArrayElement(jHeaders, i, s);
+                    env->DeleteLocalRef(s);
+                }
+            }
         }
-        env->DeleteLocalRef(strCls);
+        if (strCls) env->DeleteLocalRef(strCls);
+
+        if (!jMethod || !jUrl || (!body.empty() && !jBody) || !jHeaders || env->ExceptionCheck()) {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            if (jMethod) env->DeleteLocalRef(jMethod);
+            if (jUrl) env->DeleteLocalRef(jUrl);
+            if (jBody) env->DeleteLocalRef(jBody);
+            if (jHeaders) env->DeleteLocalRef(jHeaders);
+            env->DeleteLocalRef(localBridgeObj);
+            return resp;
+        }
 
         jobject jResp = env->CallObjectMethod(
-            bridgeObj,
+            localBridgeObj,
             executeMethod,
             jMethod,
             jUrl,
@@ -282,6 +306,7 @@ public:
             static_cast<jint>(timeoutSec)
         );
 
+        env->DeleteLocalRef(localBridgeObj);
         env->DeleteLocalRef(jMethod);
         env->DeleteLocalRef(jUrl);
         if (jBody) env->DeleteLocalRef(jBody);
@@ -348,20 +373,18 @@ public:
     HttpUtil::HttpResp AuthenticatedGetWithRedirect(const std::string& host,
                                                     const std::string& path,
                                                     const std::string& authHeader) override {
-        TransportOptions saved = m_opts;
-        m_opts.disableRedirects = true;
         std::vector<std::string> headers;
         if (!authHeader.empty()) {
             headers.push_back(authHeader);
         }
 
-        HttpUtil::HttpResp resp = Request("GET", host.c_str(), path, "", headers);
-        m_opts = saved;
+        std::string url = BuildUrl(host.c_str(), path, m_opts.allowInsecureHttp);
+        HttpUtil::HttpResp resp = RequestUrlImpl("GET", url, "", headers, /*followRedirects=*/false);
 
         if ((resp.status == 301 || resp.status == 302 || resp.status == 303 ||
              resp.status == 307 || resp.status == 308) && !resp.location.empty()) {
             // Follow redirect without Authorization header (required by OneDrive/CDN)
-            resp = RequestUrl("GET", resp.location, "", {});
+            resp = RequestUrlImpl("GET", resp.location, "", {}, /*followRedirects=*/true);
         }
         return resp;
     }

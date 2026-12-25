@@ -501,9 +501,14 @@ bool SyncEngine::DownloadGameFile(ICloudProvider* prov,
         }
     }
     if (compressed) {
-        return Format::DecompressBlob(blobData, entry.size, out);
+        if (!Format::DecompressBlob(blobData, entry.size, out)) return false;
+    } else {
+        out = std::move(blobData);
     }
-    out = std::move(blobData);
+    if (Format::Sha256Bytes(out) != entry.sha256) {
+        out.clear();
+        return false;
+    }
     return true;
 }
 
@@ -632,7 +637,7 @@ PullResult SyncEngine::PullGame(ICloudProvider* prov,
         return res;
     }
 
-    // Phase 1: Incremental SHA-256 diff -> stage all changed blobs into temporary directory
+    // Phase 1: Incremental SHA-256 diff -> identify changed blobs (size pre-check avoids hashing obvious mismatches)
     fs::path stagingDir = MakeStagingDir(localV4Root, key, saveRoot);
     std::vector<std::pair<fs::path, fs::path>> stagedToPromote; // (stagedPath, targetPath)
     auto cleanupStaging = [&]() {
@@ -640,61 +645,78 @@ PullResult SyncEngine::PullGame(ICloudProvider* prov,
         if (fs::exists(stagingDir, cec)) fs::remove_all(stagingDir, cec);
     };
 
+    struct DownloadTask {
+        std::string relPath;
+        BlobFileEntry entry;
+        fs::path targetPath;
+        fs::path stagedPath;
+    };
+    std::vector<DownloadTask> tasks;
     for (const auto& [relPath, entry] : cloudState.files) {
         if (!Paths::IsSafeRelativePath(relPath)) continue;
         fs::path targetPath = saveRoot / FileUtil::Utf8ToPath(relPath);
 
-        std::vector<uint8_t> existing;
-        if (ReadLocalFileBytes(targetPath, existing)) {
-            if (Format::Sha256Bytes(existing) == entry.sha256) {
+        std::error_code szEc;
+        uint64_t existingSize = fs::file_size(targetPath, szEc);
+        if (!szEc && existingSize == entry.size) {
+            std::vector<uint8_t> existing;
+            if (ReadLocalFileBytes(targetPath, existing) &&
+                Format::Sha256Bytes(existing) == entry.sha256) {
                 ++res.skippedUnchanged;
                 continue;
             }
         }
+        tasks.push_back({relPath, entry, targetPath, stagingDir / FileUtil::Utf8ToPath(relPath)});
+    }
 
-        std::vector<uint8_t> blobData;
-        std::string blobCloudPath = Paths::BlobFile(key, entry.sha256, entry.compressed);
-        if (!prov->Download(blobCloudPath, blobData)) {
-            // Fallback to opposite compression extension just in case
-            std::string altPath = Paths::BlobFile(key, entry.sha256, !entry.compressed);
-            if (!prov->Download(altPath, blobData)) {
-                cleanupStaging();
-                res.error = "Failed to download blob for " + relPath;
-                return res;
-            }
-            if (!entry.compressed) {
-                std::vector<uint8_t> decomp;
-                if (!Format::DecompressBlob(blobData, entry.size, decomp)) {
-                    cleanupStaging();
-                    res.error = "Failed to decompress fallback blob for " + relPath;
-                    return res;
+    if (!tasks.empty()) {
+        std::atomic<size_t> nextIdx{0};
+        std::atomic<bool> failed{false};
+        std::mutex errMtx;
+        std::string firstError;
+
+        auto worker = [&]() {
+            for (;;) {
+                if (failed.load(std::memory_order_acquire)) return;
+                size_t idx = nextIdx.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= tasks.size()) return;
+                const auto& t = tasks[idx];
+
+                std::vector<uint8_t> blobData;
+                if (!DownloadGameFile(prov, key, t.entry, blobData)) {
+                    failed.store(true, std::memory_order_release);
+                    std::lock_guard<std::mutex> lk(errMtx);
+                    if (firstError.empty()) firstError = "Failed to download or verify blob for " + t.relPath;
+                    return;
                 }
-                blobData = std::move(decomp);
+                if (!WriteLocalFileAtomic(t.stagedPath, blobData.data(), blobData.size())) {
+                    failed.store(true, std::memory_order_release);
+                    std::lock_guard<std::mutex> lk(errMtx);
+                    if (firstError.empty()) firstError = "Failed to stage local file " + t.relPath;
+                    return;
+                }
             }
-        } else if (entry.compressed) {
-            std::vector<uint8_t> decomp;
-            if (!Format::DecompressBlob(blobData, entry.size, decomp)) {
-                cleanupStaging();
-                res.error = "Failed to decompress blob for " + relPath;
-                return res;
-            }
-            blobData = std::move(decomp);
+        };
+
+        size_t numWorkers = std::min<size_t>(4, tasks.size());
+        if (numWorkers <= 1) {
+            worker();
+        } else {
+            std::vector<std::thread> pool;
+            pool.reserve(numWorkers);
+            for (size_t i = 0; i < numWorkers; ++i) pool.emplace_back(worker);
+            for (auto& th : pool) th.join();
         }
 
-        // Verify SHA-256 integrity before staging
-        if (Format::Sha256Bytes(blobData) != entry.sha256) {
+        if (failed.load(std::memory_order_acquire)) {
             cleanupStaging();
-            res.error = "SHA-256 mismatch for " + relPath;
+            res.error = firstError.empty() ? "Failed to download one or more blobs" : firstError;
             return res;
         }
-
-        fs::path stagedPath = stagingDir / FileUtil::Utf8ToPath(relPath);
-        if (!WriteLocalFileAtomic(stagedPath, blobData.data(), blobData.size())) {
-            cleanupStaging();
-            res.error = "Failed to stage local file " + relPath;
-            return res;
+        stagedToPromote.reserve(tasks.size());
+        for (auto& t : tasks) {
+            stagedToPromote.emplace_back(std::move(t.stagedPath), std::move(t.targetPath));
         }
-        stagedToPromote.emplace_back(std::move(stagedPath), std::move(targetPath));
     }
 
     // Phase 2: All blobs 100% downloaded & verified -> back up existing local saves, then promote atomically
@@ -722,9 +744,38 @@ PullResult SyncEngine::PullGame(ICloudProvider* prov,
     return res;
 }
 
+static std::string LocalSnapshotCachePath(const std::string& localV4Root, const GameKey& key, uint64_t cn) {
+    if (localV4Root.empty()) return {};
+    std::string base = localV4Root;
+    if (!base.empty() && base.back() != '/' && base.back() != '\\') base += '/';
+    return base + Paths::SnapshotFile(key, cn);
+}
+
+static bool LoadLocalCachedSnapshot(const std::string& localV4Root,
+                                    const GameKey& key,
+                                    uint64_t cn,
+                                    Snapshot& out) {
+    std::string cachePath = LocalSnapshotCachePath(localV4Root, key, cn);
+    if (cachePath.empty()) return false;
+    std::vector<uint8_t> raw;
+    if (!ReadLocalFileBytes(FileUtil::Utf8ToPath(cachePath), raw)) return false;
+    std::string text(raw.begin(), raw.end());
+    return Format::DeserializeSnapshot(text, out);
+}
+
+static void SaveLocalCachedSnapshot(const std::string& localV4Root,
+                                    const GameKey& key,
+                                    uint64_t cn,
+                                    const std::string& serialized) {
+    std::string cachePath = LocalSnapshotCachePath(localV4Root, key, cn);
+    if (cachePath.empty()) return;
+    WriteLocalStringAtomic(FileUtil::Utf8ToPath(cachePath), serialized);
+}
+
 static int RunRetentionGC(ICloudProvider* prov,
                           const GameKey& key,
                           const V4GameState& headState,
+                          const std::string& localV4Root,
                           size_t retentionCount) {
     if (retentionCount == 0) return 0;
 
@@ -747,7 +798,11 @@ static int RunRetentionGC(ICloudProvider* prov,
         if (name.size() <= 5 || name.substr(name.size() - 5) != ".json") continue;
         std::string stem = name.substr(0, name.size() - 5);
         if (!IsAllDigits(stem)) continue;
-        items.push_back({std::stoull(stem), fi.path});
+        try {
+            items.push_back({std::stoull(stem), fi.path});
+        } catch (...) {
+            continue;
+        }
     }
 
     if (items.size() <= retentionCount) return 0;
@@ -757,24 +812,49 @@ static int RunRetentionGC(ICloudProvider* prov,
         return a.cn > b.cn;
     });
 
-    // Collect referenced blob SHAs from HEAD + kept snapshots + pinned snapshots
+    // Fast lookup of authoritative pinned flags already embedded in HEAD state.json.
+    std::unordered_map<uint64_t, bool> recentPinned;
+    for (const auto& rs : headState.recentSnapshots) {
+        recentPinned[rs.cn] = rs.pinned;
+    }
+
+    // Collect referenced blob SHAs from HEAD + kept snapshots + pinned snapshots.
+    // Snapshot file lists are immutable per CN, so retained snapshots are served
+    // from the local snapshot cache (0 cloud GETs). Only candidates beyond the
+    // unpinned retention window check cloud pinned status before deletion.
     std::unordered_set<std::string> keepShas;
     for (const auto& [_, f] : headState.files) keepShas.insert(f.sha256);
 
-    std::vector<std::string> snapsToDelete;
+    std::vector<SnapItem> snapsToDelete;
     size_t unpinnedKept = 0;
     for (const auto& item : items) {
         Snapshot snap;
-        if (!SyncEngine::FetchSnapshot(prov, key, item.cn, snap)) {
-            // Be conservative: if we can't read a snapshot, abort GC rather than risk deleting live blobs
+        bool loadedLocally = LoadLocalCachedSnapshot(localV4Root, key, item.cn, snap);
+        auto rpIt = recentPinned.find(item.cn);
+        bool knownPinned = (rpIt != recentPinned.end()) ? rpIt->second : (loadedLocally && snap.pinned);
+
+        if (loadedLocally && (knownPinned || unpinnedKept < retentionCount)) {
+            if (!knownPinned) ++unpinnedKept;
+            for (const auto& [_, f] : snap.files) keepShas.insert(f.sha256);
+            continue;
+        }
+
+        // Cache miss OR deletion candidate: verify authoritative snapshot remotely
+        // so a remote PinSnapshot from another device is never accidentally pruned.
+        std::string snapText;
+        if (!DownloadString(prov, Paths::SnapshotFile(key, item.cn), snapText) ||
+            !Format::DeserializeSnapshot(snapText, snap)) {
+            // Conservative: abort GC rather than risk deleting live blobs.
             return 0;
         }
+        SaveLocalCachedSnapshot(localV4Root, key, item.cn, snapText);
+
         bool keep = snap.pinned || (unpinnedKept < retentionCount);
         if (keep) {
             if (!snap.pinned) ++unpinnedKept;
             for (const auto& [_, f] : snap.files) keepShas.insert(f.sha256);
         } else {
-            snapsToDelete.push_back(item.path);
+            snapsToDelete.push_back(item);
         }
     }
 
@@ -802,7 +882,12 @@ static int RunRetentionGC(ICloudProvider* prov,
     }
 
     for (const auto& sp : snapsToDelete) {
-        prov->Remove(sp);
+        prov->Remove(sp.path);
+        std::string localSnap = LocalSnapshotCachePath(localV4Root, key, sp.cn);
+        if (!localSnap.empty()) {
+            std::error_code rmEc;
+            fs::remove(FileUtil::Utf8ToPath(localSnap), rmEc);
+        }
     }
     return deletedBlobs;
 }
@@ -829,12 +914,21 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
     V4GameState prevState;
     bool hasPrev = FetchGameState(prov, key, prevState);
 
-    // 2. Scan local directory & hash every safe file
+    // 2. Build known SHAs from previous HEAD so unchanged files don't stay buffered in RAM.
+    std::unordered_map<std::string, BlobFileEntry> knownShas;
+    if (hasPrev) {
+        for (const auto& [_, pe] : prevState.files) {
+            knownShas[pe.sha256] = pe;
+        }
+    }
+
+    // Scan local directory & hash every safe file (keep raw bytes only for new blobs)
     struct LocalFileData {
         BlobFileEntry entry;
         std::vector<uint8_t> raw;
     };
     std::map<std::string, LocalFileData> localFiles;
+    std::unordered_set<std::string> seenNewShas;
     uint64_t nowTs = NowUnix();
 
     for (auto it = fs::recursive_directory_iterator(saveRoot, ec);
@@ -865,7 +959,10 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
         lf.entry.storedSize = raw.size();
         lf.entry.compressed = false;
         lf.entry.timestamp = nowTs;
-        lf.raw = std::move(raw);
+        if (knownShas.find(lf.entry.sha256) == knownShas.end() &&
+            seenNewShas.insert(lf.entry.sha256).second) {
+            lf.raw = std::move(raw);
+        }
         localFiles[relUtf8] = std::move(lf);
     }
 
@@ -894,13 +991,6 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
     }
 
     // 4. Deduplicate against previous HEAD SHAs and upload missing flat blobs
-    std::unordered_map<std::string, BlobFileEntry> knownShas;
-    if (hasPrev) {
-        for (const auto& [_, pe] : prevState.files) {
-            knownShas[pe.sha256] = pe;
-        }
-    }
-
     std::vector<ICloudProvider::UploadItem> batch;
     std::unordered_set<std::string> queuedShas;
     for (auto& [rel, lf] : localFiles) {
@@ -922,10 +1012,12 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
         if (opts.enableCompression && Format::TryCompressBlob(lf.raw, payload)) {
             lf.entry.compressed = true;
             lf.entry.storedSize = payload.size();
+            lf.raw.clear();
+            lf.raw.shrink_to_fit();
         } else {
             lf.entry.compressed = false;
             lf.entry.storedSize = lf.raw.size();
-            payload = lf.raw;
+            payload = std::move(lf.raw);
         }
 
         ICloudProvider::UploadItem item;
@@ -974,10 +1066,12 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
         snap.files[rel] = lf.entry;
     }
 
-    if (!UploadString(prov, Paths::SnapshotFile(key, newCn), Format::SerializeSnapshot(snap))) {
+    const std::string snapJson = Format::SerializeSnapshot(snap);
+    if (!UploadString(prov, Paths::SnapshotFile(key, newCn), snapJson)) {
         res.error = "Failed to upload snapshot " + std::to_string(newCn);
         return res;
     }
+    SaveLocalCachedSnapshot(localV4Root, key, newCn, snapJson);
 
     // 6. Update HEAD state.json
     V4GameState newState = hasPrev ? prevState : V4GameState{};
@@ -1027,7 +1121,7 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
     UpsertCatalogEntry(prov, catEntry);
 
     // 8. Retention-based GC (keeps last opts.retentionCount unpinned + all pinned snapshots)
-    res.gcDeletedBlobs = RunRetentionGC(prov, key, newState, opts.retentionCount);
+    res.gcDeletedBlobs = RunRetentionGC(prov, key, newState, localV4Root, opts.retentionCount);
 
     res.newCn = newCn;
     res.ok = true;
@@ -1626,9 +1720,10 @@ bool SyncEngine::MigrateV3ToV4(ICloudProvider* prov,
                     std::string line;
                     while (std::getline(iss, line)) {
                         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-                        size_t eq = line.find('=');
-                        if (eq != std::string::npos && eq > 0) {
-                            state.fileTokens[line.substr(0, eq)] = line.substr(eq + 1);
+                        size_t sep = line.find('\t');
+                        if (sep == std::string::npos) sep = line.find('=');
+                        if (sep != std::string::npos && sep > 0) {
+                            state.fileTokens[line.substr(0, sep)] = line.substr(sep + 1);
                         }
                     }
                 }

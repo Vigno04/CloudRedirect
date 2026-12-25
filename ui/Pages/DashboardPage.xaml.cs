@@ -191,23 +191,25 @@ public partial class DashboardPage : Page
 
     private async void OpenLog_Click(object sender, RoutedEventArgs e)
     {
-        var logPath = Services.SteamDetector.GetLogPath();
-        if (logPath != null && File.Exists(logPath))
+        try
         {
-            // Open the containing folder with the log file highlighted, rather than
-            // opening the (large) log in a text editor. /select takes the file path.
-            Process.Start(new ProcessStartInfo
+            var logPath = Services.SteamDetector.GetLogPath();
+            if (logPath != null && File.Exists(logPath))
             {
-                FileName = "explorer.exe",
-                Arguments = $"/select,\"{logPath}\"",
-                UseShellExecute = true
-            })?.Dispose();
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{logPath}\"",
+                    UseShellExecute = true
+                })?.Dispose();
+            }
+            else
+            {
+                await Services.Dialog.ShowInfoAsync(S.Get("Common_Info"),
+                    S.Get("Dashboard_LogNotFound"));
+            }
         }
-        else
-        {
-            await Services.Dialog.ShowInfoAsync(S.Get("Common_Info"),
-                S.Get("Dashboard_LogNotFound"));
-        }
+        catch { }
     }
 
     private async void RestartSteam_Click(object sender, RoutedEventArgs e)
@@ -339,50 +341,8 @@ public partial class DashboardPage : Page
 
         try
         {
-            // Shut down Steam if it's running
-            var steamRunning = await Task.Run(() =>
-            {
-                var procs = Process.GetProcessesByName("steam");
-                bool running = procs.Length > 0;
-                foreach (var p in procs) p.Dispose();
-                return running;
-            });
-
-            if (steamRunning)
-            {
-                DllStatus.Text = S.Get("Dashboard_ClosingSteam");
-
-                await Task.Run(() =>
-                {
-                    var steamExe = Path.Combine(_steamPath, "steam.exe");
-                    if (File.Exists(steamExe))
-                    {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = steamExe,
-                            Arguments = "-shutdown",
-                            UseShellExecute = true
-                        })?.Dispose();
-                    }
-
-                    // Wait up to 15s for graceful exit
-                    for (int i = 0; i < 30; i++)
-                    {
-                        System.Threading.Thread.Sleep(500);
-                        var check = Process.GetProcessesByName("steam");
-                        bool any = check.Length > 0;
-                        foreach (var p in check) p.Dispose();
-                        if (!any) return;
-                    }
-
-                    // Force-kill stragglers
-                    foreach (var p in Process.GetProcessesByName("steam"))
-                    {
-                        try { p.Kill(); } catch { }
-                        finally { p.Dispose(); }
-                    }
-                });
-            }
+            DllStatus.Text = S.Get("Dashboard_ClosingSteam");
+            bool steamRunning = await Services.DllInstallerService.EnsureSteamClosedAsync(_steamPath);
 
             DllStatus.Text = S.Get("Dashboard_Updating");
 
@@ -405,13 +365,7 @@ public partial class DashboardPage : Page
                     var restart = await Services.Dialog.ConfirmAsync(S.Get("Dashboard_DllUpdatedTitle"),
                         S.Get("Dashboard_DllUpdatedRestartPrompt"));
                     if (restart)
-                    {
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = Path.Combine(_steamPath, "steam.exe"),
-                            UseShellExecute = true
-                        })?.Dispose();
-                    }
+                        Services.DllInstallerService.LaunchSteam(_steamPath);
                 }
             }
         }

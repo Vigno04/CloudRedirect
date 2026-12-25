@@ -29,7 +29,7 @@
 
 static std::string g_blobRoot;
 static uint32_t g_accountId = 0;
-static uint16_t g_port = 0;
+static std::atomic<uint16_t> g_port{0};
 static int g_listenFd = -1;
 static std::atomic<bool> g_running{false};
 static std::atomic<int> g_activeConnections{0};
@@ -198,55 +198,32 @@ static bool IsConnectionFromSteam(int clientFd) {
         return false;
     }
     
-    // Find which PID owns this socket inode
-    pid_t myPid = getpid();
+    // Check only our own process's FDs (/proc/self/fd) — O(own fds) instead of
+    // scanning every PID in /proc synchronously on the accept thread.
     char inodeTarget[64];
     snprintf(inodeTarget, sizeof(inodeTarget), "socket:[%lu]", socketInode);
-    
-    DIR* procDir = opendir("/proc");
-    if (!procDir) return false;
-    
-    pid_t ownerPid = 0;
-    struct dirent* procEntry;
-    while ((procEntry = readdir(procDir)) != nullptr) {
-        char* endptr;
-        long pid = strtol(procEntry->d_name, &endptr, 10);
-        if (*endptr != '\0' || pid <= 0) continue;
-        
-        char fdPath[64];
-        snprintf(fdPath, sizeof(fdPath), "/proc/%ld/fd", pid);
-        DIR* fdDir = opendir(fdPath);
-        if (!fdDir) continue;
-        
-        struct dirent* fdEntry;
-        while ((fdEntry = readdir(fdDir)) != nullptr) {
-            char linkPath[128];
-            char linkTarget[128];
-            snprintf(linkPath, sizeof(linkPath), "/proc/%ld/fd/%s", pid, fdEntry->d_name);
-            ssize_t len = readlink(linkPath, linkTarget, sizeof(linkTarget) - 1);
-            if (len > 0) {
-                linkTarget[len] = '\0';
-                if (strcmp(linkTarget, inodeTarget) == 0) {
-                    ownerPid = static_cast<pid_t>(pid);
-                    break;
-                }
+
+    DIR* fdDir = opendir("/proc/self/fd");
+    if (!fdDir) return false;
+
+    bool ownedBySelf = false;
+    struct dirent* fdEntry;
+    while ((fdEntry = readdir(fdDir)) != nullptr) {
+        if (fdEntry->d_name[0] == '.') continue;
+        char linkPath[128];
+        char linkTarget[128];
+        snprintf(linkPath, sizeof(linkPath), "/proc/self/fd/%s", fdEntry->d_name);
+        ssize_t len = readlink(linkPath, linkTarget, sizeof(linkTarget) - 1);
+        if (len > 0) {
+            linkTarget[len] = '\0';
+            if (strcmp(linkTarget, inodeTarget) == 0) {
+                ownedBySelf = true;
+                break;
             }
         }
-        closedir(fdDir);
-        if (ownerPid != 0) break;
     }
-    closedir(procDir);
-    
-    if (ownerPid == 0) {
-        LOG("[HttpServer] PID check: owner not found for inode %lu", socketInode);
-        return false;
-    }
-    
-    if (ownerPid != myPid) {
-        return false;
-    }
-    
-    return true;
+    closedir(fdDir);
+    return ownedBySelf;
 }
 
 static bool ParseRequestLine(const char* buf, size_t len, std::string& method, std::string& path) {
@@ -274,10 +251,9 @@ static void WriteRuntimeInfo(uint16_t port) {
         auto p = GetRuntimeInfoPath();
         std::error_code ec;
         std::filesystem::create_directories(p.parent_path(), ec);
-        std::ofstream f(p, std::ios::trunc);
-        if (f) {
-            f << "{\"pid\":" << getpid() << ",\"port\":" << port << "}";
-        }
+        std::ostringstream ss;
+        ss << "{\"pid\":" << getpid() << ",\"port\":" << port << "}";
+        FileUtil::AtomicWriteText(p.string(), ss.str());
     } catch (...) {}
 }
 
@@ -327,9 +303,9 @@ static void HandleConnection(int clientFd, bool isSteam) {
             << "Content-Length: " << json.size() << "\r\n"
             << "Connection: close\r\n\r\n";
         std::string hdrStr = hdr.str();
-        send(clientFd, hdrStr.c_str(), hdrStr.size(), 0);
+        send(clientFd, hdrStr.c_str(), hdrStr.size(), MSG_NOSIGNAL);
         if (!json.empty())
-            send(clientFd, json.c_str(), json.size(), 0);
+            send(clientFd, json.c_str(), json.size(), MSG_NOSIGNAL);
         close(clientFd);
         return;
     }
@@ -472,11 +448,11 @@ static void HandleConnection(int clientFd, bool isSteam) {
         // contentLength is already initialized to 0 above.
         
         uint64_t maxUpload = g_maxUploadBytes.load(std::memory_order_relaxed);
-        if (contentLength > maxUpload) {
+        if (maxUpload > 0 && contentLength > maxUpload) {
             LOG("[HttpServer] Upload rejected: size %llu exceeds limit %llu",
                 (unsigned long long)contentLength, (unsigned long long)maxUpload);
             const char* resp = "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 0\r\n\r\n";
-            send(clientFd, resp, strlen(resp), 0);
+            send(clientFd, resp, strlen(resp), MSG_NOSIGNAL);
             close(clientFd);
             return;
         }
@@ -578,12 +554,12 @@ static void HandleConnection(int clientFd, bool isSteam) {
             << "Content-Type: application/octet-stream\r\n"
             << "\r\n";
     std::string headerStr = headers.str();
-    send(clientFd, headerStr.c_str(), headerStr.size(), 0);
+    send(clientFd, headerStr.c_str(), headerStr.size(), MSG_NOSIGNAL);
     
     size_t sent = 0;
     while (sent < data.size()) {
         size_t toSend = std::min(data.size() - sent, (size_t)65536);
-        ssize_t n = send(clientFd, reinterpret_cast<const char*>(data.data() + sent), toSend, 0);
+        ssize_t n = send(clientFd, reinterpret_cast<const char*>(data.data() + sent), toSend, MSG_NOSIGNAL);
         if (n <= 0) {
             LOG("[HttpServer] Send failed at %zu/%zu bytes", sent, data.size());
             close(clientFd);
@@ -625,12 +601,13 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
 
     socklen_t addrLen = sizeof(addr);
     getsockname(g_listenFd, (struct sockaddr*)&addr, &addrLen);
-    g_port = ntohs(addr.sin_port);
+    g_port.store(ntohs(addr.sin_port), std::memory_order_release);
 
-    if (listen(g_listenFd, 16) < 0) {
+    if (listen(g_listenFd, 128) < 0) {
         LOG("[HttpServer] Failed to listen");
         close(g_listenFd);
         g_listenFd = -1;
+        g_port.store(0, std::memory_order_release);
         return false;
     }
 
@@ -661,10 +638,12 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
             }
             if (g_activeConnections.load() >= MAX_CONCURRENT_CONNECTIONS) {
                 const char* resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
-                send(clientFd, resp, strlen(resp), 0);
+                send(clientFd, resp, strlen(resp), MSG_NOSIGNAL);
                 close(clientFd);
                 continue;
             }
+            // Reserve slot on accept thread BEFORE spawning so bursts cannot bypass cap.
+            g_activeConnections.fetch_add(1, std::memory_order_acq_rel);
             // Handle in a tracked thread
             {
                 std::lock_guard<std::mutex> lock(g_clientMutex);
@@ -683,14 +662,14 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
                 try {
                     RegisterClientFd(clientFd);
                     g_clientThreads.push_back(ClientThread{std::thread([clientFd, isSteam, done]() {
-                        g_activeConnections.fetch_add(1);
                         HandleConnection(clientFd, isSteam);
                         UnregisterClientFd(clientFd);
-                        g_activeConnections.fetch_sub(1);
+                        g_activeConnections.fetch_sub(1, std::memory_order_acq_rel);
                         done->store(true, std::memory_order_release);
                     }), done});
                 } catch (...) {
                     LOG("[HttpServer] Failed to create client thread");
+                    g_activeConnections.fetch_sub(1, std::memory_order_acq_rel);
                     UnregisterClientFd(clientFd);
                     close(clientFd);
                 }
@@ -698,8 +677,9 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
         }
     });
 
-    WriteRuntimeInfo(g_port);
-    LOG("[HttpServer] Started on 127.0.0.1:%u, blobRoot=%s", g_port, blobRoot.c_str());
+    uint16_t boundPort = g_port.load(std::memory_order_acquire);
+    WriteRuntimeInfo(boundPort);
+    LOG("[HttpServer] Started on 127.0.0.1:%u, blobRoot=%s", boundPort, blobRoot.c_str());
     return true;
 }
 
@@ -708,7 +688,11 @@ void SetAccountId(uint32_t accountId) {
 }
 
 void SetMaxUploadMB(int mb) {
-    if (mb <= 0) return;
+    if (mb <= 0) {
+        g_maxUploadBytes.store(0, std::memory_order_relaxed);
+        LOG("[HttpServer] SetMaxUploadMB: disabled (unlimited)");
+        return;
+    }
     // Cast before multiplication to prevent signed overflow
     g_maxUploadBytes.store(static_cast<uint64_t>(mb) * 1024ULL * 1024ULL, std::memory_order_relaxed);
     LOG("[HttpServer] SetMaxUploadMB: %d MB", mb);
@@ -736,12 +720,16 @@ void Stop() {
         }
         g_clientThreads.clear();
     }
+    {
+        std::lock_guard<std::mutex> lk(g_memBlobMtx);
+        g_memBlobs.clear();
+    }
     RemoveRuntimeInfo();
-    g_port = 0;
+    g_port.store(0, std::memory_order_release);
 }
 
 uint16_t GetPort() {
-    return g_port;
+    return g_port.load(std::memory_order_acquire);
 }
 
 bool HasBlob(uint32_t accountId, uint32_t appId, const std::string& filename) {

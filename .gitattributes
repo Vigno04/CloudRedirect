@@ -1,2 +1,25 @@
-# Shell scripts must use LF endings or they break when run on Linux (bash\r).
+# Normalize line endings across platforms
+* text=auto
+
+# Shell scripts and Gradle wrapper must use LF endings or they break on Linux
 *.sh text eol=lf
+android/gradlew text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+
+# Windows batch scripts
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary
+*.webp binary
+*.jpg binary
+*.jar binary
+*.zip binary
+*.so binary
+*.dll binary
+*.exe binary

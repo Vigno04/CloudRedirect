@@ -34,12 +34,19 @@ public sealed record TelemetrySnapshot(
 
 public sealed class LiveTelemetryService
 {
+    /// <summary>Shared process-wide telemetry poller so MainWindow and ActivityPage share one speed baseline.</summary>
+    public static LiveTelemetryService Shared { get; } = new();
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMilliseconds(1500) };
+
+    public event Action<TelemetrySnapshot>? SnapshotUpdated;
+    public TelemetrySnapshot? LastSnapshot { get; private set; }
 
     private ulong _prevBytesDown;
     private ulong _prevBytesUp;
     private long _prevSampleMs;
     private bool _hasPrev;
+    private readonly SemaphoreSlim _pollGate = new(1, 1);
 
     public void ResetSpeedBaseline()
     {
@@ -50,6 +57,22 @@ public sealed class LiveTelemetryService
     }
 
     public async Task<TelemetrySnapshot> PollAsync(CancellationToken ct = default)
+    {
+        await _pollGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var snap = await PollCoreAsync(ct).ConfigureAwait(false);
+            LastSnapshot = snap;
+            SnapshotUpdated?.Invoke(snap);
+            return snap;
+        }
+        finally
+        {
+            _pollGate.Release();
+        }
+    }
+
+    private async Task<TelemetrySnapshot> PollCoreAsync(CancellationToken ct)
     {
         var runtime = ReadRuntimeInfo();
         if (runtime == null)

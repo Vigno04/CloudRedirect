@@ -13,11 +13,46 @@ Page {
     property string v4SystemsSummary: ""
     property var v3Accounts: []
     property var bridgeApps: []
+    property var heatmapCounts: []
     property string statusText: root.tr("V4_CheckingFormat", "Checking cloud format...")
     property string statsSummary: root.tr("V4_NoStats", "No v4 stats available yet.")
+    property bool refreshing: false
+    property bool migrating: false
+
+    // Async state machine trackers
+    property int reqSeq: 0
+    property int activeRefreshSeq: 0
+    property string pendingProv: ""
+    property string pendingKind: ""
+    property var pendingAccounts: []
+    property var pendingGames: []
+    property int pendingStatsLeft: 0
+    property int accumTotalMins: 0
+    property int accumPcMins: 0
+    property int accumAndroidMins: 0
+    property bool accumStatsFound: false
+    property var accumDayBuckets: []
 
     function activeProv() {
         return backend ? (backend.providerName || "gdrive") : "gdrive"
+    }
+
+    function emptyHeatmap() {
+        var arr = []
+        for (var i = 0; i < 84; i++) arr.push(0)
+        return arr
+    }
+
+    function recordTimestamp(buckets, unixSec) {
+        if (!unixSec || unixSec <= 0) return
+        var nowSec = Math.floor(Date.now() / 1000)
+        var todayDay = Math.floor(nowSec / 86400)
+        var eventDay = Math.floor(unixSec / 86400)
+        var diff = todayDay - eventDay
+        if (diff >= 0 && diff < 84) {
+            var idx = 83 - diff
+            buckets[idx] = (buckets[idx] || 0) + 1
+        }
     }
 
     function applyOverview(data) {
@@ -26,69 +61,51 @@ Page {
         v3Accounts = data.v3Accounts || []
         v4GameCount = data.gameCount || 0
         v4SystemsSummary = data.systemsSummary || ""
+        heatmapCounts = (data.heatmapCounts && data.heatmapCounts.length === 84) ? data.heatmapCounts : emptyHeatmap()
         statusText = root.trf("V4_StatusFormat", [(data.provider || activeProv()).toUpperCase(), formatKind.toUpperCase()], (data.provider || activeProv()).toUpperCase() + " • Format: " + formatKind.toUpperCase())
         statsSummary = data.statsSummary || root.tr("V4_NoStats", "No v4 stats available yet.")
     }
 
-    function computeStatsSummary(prov, games) {
-        var seenProf = {}
-        var totalMins = 0, pcMins = 0, androidMins = 0
-        var anyFound = false
-        for (var i = 0; i < games.length; i++) {
-            var g = games[i]
-            var k = g.system + "/" + g.profile
-            if (!g.system || !g.profile || seenProf[k]) continue
-            seenProf[k] = true
-            try {
-                var st = JSON.parse(backend.runV4Cli("v4-get-stats", [prov, g.system, g.profile]))
-                if (st && st.stats) {
-                    for (var appKey in st.stats) {
-                        var pt = st.stats[appKey] && st.stats[appKey].playtime
-                        if (pt) {
-                            anyFound = true
-                            totalMins += (pt.minutes_forever || 0)
-                            pcMins += (pt.windows || 0) + (pt.linux || 0)
-                            androidMins += (pt.android || 0)
-                        }
-                    }
-                }
-            } catch (e) {}
+    function finalizeRefresh() {
+        refreshing = false
+        var seenSys = {}
+        var sysNames = []
+        for (var i = 0; i < pendingGames.length; i++) {
+            var s = (pendingGames[i].system || "").toLowerCase()
+            if (s && !seenSys[s]) {
+                seenSys[s] = true
+                sysNames.push(s === "steam" ? "Steam" : s === "switch" ? "Switch" : s.toUpperCase())
+            }
         }
-        return anyFound
+        var stSummary = accumStatsFound
             ? root.trf("V4_StatsSummary", [
-                Math.floor(totalMins / 60), totalMins % 60,
-                Math.floor(pcMins / 60), pcMins % 60,
-                Math.floor(androidMins / 60), androidMins % 60
-              ], "Total v4 playtime: " + Math.floor(totalMins / 60) + "h " + (totalMins % 60) + "m")
+                Math.floor(accumTotalMins / 60), accumTotalMins % 60,
+                Math.floor(accumPcMins / 60), accumPcMins % 60,
+                Math.floor(accumAndroidMins / 60), accumAndroidMins % 60
+              ], "Total v4 playtime: " + Math.floor(accumTotalMins / 60) + "h " + (accumTotalMins % 60) + "m")
             : root.tr("V4_NoStats", "No v4 stats available yet.")
+
+        var overview = {
+            provider: pendingProv,
+            formatKind: pendingKind,
+            v3Accounts: pendingAccounts,
+            gameCount: pendingGames.length,
+            systemsSummary: sysNames.join(", "),
+            statsSummary: stSummary,
+            heatmapCounts: accumDayBuckets.slice()
+        }
+        if (backend) backend.saveV4Cache(pendingProv, JSON.stringify(overview))
+        applyOverview(overview)
     }
 
     function refreshBridgeApps() {
         if (!backend) return
-        try {
-            var res = JSON.parse(backend.runV4Cli("v4-bridge-list-apps", []))
-            var list = []
-            function pushBucket(arr, statusLabel) {
-                if (!arr) return
-                for (var i = 0; i < arr.length; i++) {
-                    list.push({
-                        status: statusLabel,
-                        app_id: arr[i].app_id || "",
-                        app_name: arr[i].app_name || arr[i].app_id || "",
-                        system: arr[i].system || "*"
-                    })
-                }
-            }
-            pushBucket(res.pending, "PENDING")
-            pushBucket(res.approved, "APPROVED")
-            pushBucket(res.blocked, "BLOCKED")
-            bridgeApps = list
-        } catch (e) {
-            bridgeApps = []
-        }
+        reqSeq += 1
+        backend.runV4CliAsync("v4_bridge_list:" + reqSeq, "v4-bridge-list-apps", [])
     }
 
     function loadCachedThenRefresh() {
+        heatmapCounts = emptyHeatmap()
         if (!backend) return
         var prov = activeProv()
         if (prov && prov !== "local") {
@@ -104,50 +121,167 @@ Page {
         if (!backend) return
         var prov = activeProv()
         if (!prov || prov === "local") {
+            refreshing = false
+            formatKind = "local"
+            v4GameCount = 0
+            v4SystemsSummary = ""
+            heatmapCounts = emptyHeatmap()
             statusText = root.tr("Dashboard_NotConfigured", "Not configured")
             refreshBridgeApps()
             return
         }
-        try {
-            var fmt = JSON.parse(backend.runV4Cli("v4-detect-format", [prov]))
-            var kind = fmt.kind || "error"
-            var accts = fmt.v3_accounts || []
-            var gameCount = 0
-            var sysSummary = ""
-            var stSummary = root.tr("V4_NoStats", "No v4 stats available yet.")
+        refreshing = true
+        reqSeq += 1
+        activeRefreshSeq = reqSeq
+        pendingProv = prov
+        pendingKind = "loading"
+        pendingAccounts = []
+        pendingGames = []
+        pendingStatsLeft = 0
+        accumTotalMins = 0
+        accumPcMins = 0
+        accumAndroidMins = 0
+        accumStatsFound = false
+        accumDayBuckets = emptyHeatmap()
 
-            if (kind === "v4") {
-                var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
-                var games = lg.games || []
-                gameCount = games.length
+        backend.runV4CliAsync("v4_detect:" + activeRefreshSeq, "v4-detect-format", [prov])
+        refreshBridgeApps()
+    }
 
-                var seenSys = {}
-                var sysNames = []
+    Connections {
+        target: backend
+        function onV4CliFinished(requestId, ok, stdoutJson, error) {
+            var parts = requestId.split(":")
+            var kind = parts[0]
+            var seq = parts.length > 1 ? parseInt(parts[1], 10) : 0
+
+            if (kind === "v4_bridge_list") {
+                if (ok && stdoutJson) {
+                    try {
+                        var res = JSON.parse(stdoutJson)
+                        var list = []
+                        var pushBucket = function(arr, statusLabel) {
+                            if (!arr) return
+                            for (var i = 0; i < arr.length; i++) {
+                                list.push({
+                                    status: statusLabel,
+                                    app_id: arr[i].app_id || "",
+                                    app_name: arr[i].app_name || arr[i].app_id || "",
+                                    system: arr[i].system || "*"
+                                })
+                            }
+                        }
+                        pushBucket(res.pending, "PENDING")
+                        pushBucket(res.approved, "APPROVED")
+                        pushBucket(res.blocked, "BLOCKED")
+                        bridgeApps = list
+                    } catch (e) {
+                        bridgeApps = []
+                    }
+                } else {
+                    bridgeApps = []
+                }
+                return
+            }
+
+            if (kind === "v4_bridge_action") {
+                refreshBridgeApps()
+                return
+            }
+
+            if (kind === "v4_migrate") {
+                migrating = false
+                if (backend) backend.invalidateV4Cache()
+                refreshV4()
+                return
+            }
+
+            if (seq !== activeRefreshSeq) return
+
+            if (kind === "v4_detect") {
+                if (!ok || !stdoutJson) {
+                    refreshing = false
+                    statusText = root.trf("V4_StatusError", [error || "Failed to detect format"], "v4 error: " + (error || "Failed to detect format"))
+                    return
+                }
+                try {
+                    var fmt = JSON.parse(stdoutJson)
+                    pendingKind = fmt.kind || "error"
+                    pendingAccounts = fmt.v3_accounts || []
+                    if (pendingKind === "v4") {
+                        backend.runV4CliAsync("v4_list:" + activeRefreshSeq, "v4-list-games", [pendingProv])
+                    } else {
+                        finalizeRefresh()
+                    }
+                } catch (e) {
+                    refreshing = false
+                    statusText = root.trf("V4_StatusError", [String(e)], "v4 error: " + e)
+                }
+                return
+            }
+
+            if (kind === "v4_list") {
+                var games = []
+                if (ok && stdoutJson) {
+                    try {
+                        var lg = JSON.parse(stdoutJson)
+                        games = lg.games || []
+                    } catch (e) {}
+                }
+                pendingGames = games
+
+                var seenProf = {}
+                var profPairs = []
                 for (var i = 0; i < games.length; i++) {
-                    var s = (games[i].system || "").toLowerCase()
-                    if (s && !seenSys[s]) {
-                        seenSys[s] = true
-                        sysNames.push(s === "steam" ? "Steam" : s === "switch" ? "Switch" : s.toUpperCase())
+                    var g = games[i]
+                    if (g.last_synced_at) recordTimestamp(accumDayBuckets, g.last_synced_at)
+                    var pk = (g.system || "") + "/" + (g.profile || "")
+                    if (g.system && g.profile && !seenProf[pk]) {
+                        seenProf[pk] = true
+                        profPairs.push({ system: g.system, profile: g.profile })
                     }
                 }
-                if (sysNames.length > 0) sysSummary = sysNames.join(", ")
-                stSummary = computeStatsSummary(prov, games)
+
+                if (profPairs.length === 0) {
+                    finalizeRefresh()
+                    return
+                }
+
+                pendingStatsLeft = profPairs.length
+                for (var p = 0; p < profPairs.length; p++) {
+                    backend.runV4CliAsync(
+                        "v4_stats:" + activeRefreshSeq + ":" + p,
+                        "v4-get-stats",
+                        [pendingProv, profPairs[p].system, profPairs[p].profile]
+                    )
+                }
+                return
             }
 
-            var overview = {
-                provider: prov,
-                formatKind: kind,
-                v3Accounts: accts,
-                gameCount: gameCount,
-                systemsSummary: sysSummary,
-                statsSummary: stSummary
+            if (kind === "v4_stats") {
+                if (ok && stdoutJson) {
+                    try {
+                        var st = JSON.parse(stdoutJson)
+                        if (st && st.stats) {
+                            for (var appKey in st.stats) {
+                                var pt = st.stats[appKey] && st.stats[appKey].playtime
+                                if (pt) {
+                                    accumStatsFound = true
+                                    accumTotalMins += (pt.minutes_forever || 0)
+                                    accumPcMins += (pt.windows || 0) + (pt.linux || 0)
+                                    accumAndroidMins += (pt.android || 0)
+                                    if (pt.last_played) recordTimestamp(accumDayBuckets, pt.last_played)
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                }
+                pendingStatsLeft -= 1
+                if (pendingStatsLeft <= 0) {
+                    finalizeRefresh()
+                }
             }
-            backend.saveV4Cache(prov, JSON.stringify(overview))
-            applyOverview(overview)
-        } catch (e) {
-            statusText = root.trf("V4_StatusError", [String(e)], "v4 error: " + e)
         }
-        refreshBridgeApps()
     }
 
     Component.onCompleted: loadCachedThenRefresh()
@@ -174,7 +308,8 @@ Page {
                 }
 
                 Button {
-                    text: root.tr("V4_Refresh", "Refresh")
+                    text: refreshing ? "..." : root.tr("V4_Refresh", "Refresh")
+                    enabled: !refreshing && !migrating
                     onClicked: refreshV4()
                 }
             }
@@ -251,16 +386,22 @@ Page {
                         wrapMode: Text.WordWrap
                     }
                     Button {
-                        text: formatKind === "migration_in_progress"
-                            ? root.tr("V4_ResumeMigration", "Resume v4 Migration")
-                            : root.tr("V4_StartMigration", "Start v4 Migration")
+                        text: migrating ? "..."
+                            : (formatKind === "migration_in_progress"
+                                ? root.tr("V4_ResumeMigration", "Resume v4 Migration")
+                                : root.tr("V4_StartMigration", "Start v4 Migration"))
                         highlighted: true
+                        enabled: !migrating && v3Accounts.length > 0
                         onClicked: {
-                            if (v3Accounts.length > 0) {
+                            if (v3Accounts.length > 0 && backend) {
+                                migrating = true
                                 var dev = backend.deviceName()
-                                backend.runV4Cli("v4-migrate-v3", [activeProv(), v3Accounts[0], "linux-" + dev.toLowerCase(), dev, "linux"])
-                                backend.invalidateV4Cache()
-                                refreshV4()
+                                reqSeq += 1
+                                backend.runV4CliAsync(
+                                    "v4_migrate:" + reqSeq,
+                                    "v4-migrate-v3",
+                                    [activeProv(), v3Accounts[0], "linux-" + dev.toLowerCase(), dev, "linux"]
+                                )
                             }
                         }
                     }
@@ -332,8 +473,8 @@ Page {
                                 height: 13
                                 radius: 3
                                 color: {
-                                    var c = (v4GameCount > 0 && ((83 - index) < v4GameCount)) ? (1 + (index % 4)) : 0
-                                    if (c === 0) return "#1E242B"
+                                    var c = (heatmapCounts && index < heatmapCounts.length) ? (heatmapCounts[index] || 0) : 0
+                                    if (c <= 0) return "#1E242B"
                                     if (c === 1) return "#0E4429"
                                     if (c === 2) return "#006D32"
                                     if (c === 3) return "#26A641"
@@ -394,23 +535,23 @@ Page {
                                 text: root.tr("V4_Approve", "Approve")
                                 visible: modelData.status !== "APPROVED"
                                 onClicked: {
-                                    backend.runV4Cli("v4-bridge-approve-app", [modelData.app_id, modelData.app_name, "*"])
-                                    refreshBridgeApps()
+                                    reqSeq += 1
+                                    backend.runV4CliAsync("v4_bridge_action:" + reqSeq, "v4-bridge-approve-app", [modelData.app_id, modelData.app_name, "*"])
                                 }
                             }
                             Button {
                                 text: root.tr("V4_Block", "Block")
                                 visible: modelData.status !== "BLOCKED"
                                 onClicked: {
-                                    backend.runV4Cli("v4-bridge-block-app", [modelData.app_id, modelData.app_name])
-                                    refreshBridgeApps()
+                                    reqSeq += 1
+                                    backend.runV4CliAsync("v4_bridge_action:" + reqSeq, "v4-bridge-block-app", [modelData.app_id, modelData.app_name])
                                 }
                             }
                             Button {
                                 text: root.tr("V4_Revoke", "Revoke")
                                 onClicked: {
-                                    backend.runV4Cli("v4-bridge-revoke-app", [modelData.app_id])
-                                    refreshBridgeApps()
+                                    reqSeq += 1
+                                    backend.runV4CliAsync("v4_bridge_action:" + reqSeq, "v4-bridge-revoke-app", [modelData.app_id])
                                 }
                             }
                         }

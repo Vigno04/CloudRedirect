@@ -1,11 +1,15 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
-using System.Text.Json;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace CloudRedirect.Services.Providers;
 
 /// <summary>
-/// Folder / network-drive provider. Operations are direct filesystem calls
-/// against <c>{syncPath}/{accountId}/{appId}/...</c>; no token, no HTTP.
+/// Folder / network-drive provider. Operations run off the UI thread via Task.Run
+/// against <c>{syncPath}/{accountId}/{appId}/...</c> with canonical path containment checks.
 /// </summary>
 internal sealed class FolderUiCloudProvider : IUiCloudProvider
 {
@@ -18,204 +22,151 @@ internal sealed class FolderUiCloudProvider : IUiCloudProvider
         _syncPath = syncPath;
     }
 
+    private static bool TryResolveContained(string baseDir, out string fullPath, params string[] segments)
+    {
+        fullPath = "";
+        try
+        {
+            var baseFull = Path.GetFullPath(baseDir);
+            if (!baseFull.EndsWith(Path.DirectorySeparatorChar) &&
+                !baseFull.EndsWith(Path.AltDirectorySeparatorChar))
+            {
+                baseFull += Path.DirectorySeparatorChar;
+            }
+
+            foreach (var seg in segments)
+            {
+                if (string.IsNullOrWhiteSpace(seg) || seg == "." || seg == ".." ||
+                    seg.Contains('/') || seg.Contains('\\') || seg.Contains(':'))
+                    return false;
+            }
+
+            var combined = baseDir;
+            foreach (var seg in segments)
+                combined = Path.Combine(combined, seg);
+
+            var resolved = Path.GetFullPath(combined);
+            if (!resolved.StartsWith(baseFull, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            fullPath = resolved;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public Task<CloudProviderClient.DeleteResult> DeleteAppDataAsync(
         string accountId, string appId, CancellationToken cancel)
     {
-        var folderPath = Path.Combine(_syncPath, accountId, appId);
-        if (!Directory.Exists(folderPath))
+        return Task.Run(() =>
         {
-            _log?.Invoke($"No folder provider data found at '{folderPath}'.");
-            return Task.FromResult(new CloudProviderClient.DeleteResult(true, 0, null));
-        }
+            cancel.ThrowIfCancellationRequested();
+            if (!TryResolveContained(_syncPath, out var folderPath, accountId, appId))
+                return new CloudProviderClient.DeleteResult(false, 0, "Invalid account/app path rejected.");
 
-        var files = Directory.GetFiles(folderPath, "*", SearchOption.AllDirectories);
-        int count = files.Length;
+            if (!Directory.Exists(folderPath))
+            {
+                _log?.Invoke($"No folder provider data found at '{folderPath}'.");
+                return new CloudProviderClient.DeleteResult(true, 0, null);
+            }
 
-        _log?.Invoke($"Deleting {count} files from folder provider...");
-        Directory.Delete(folderPath, true);
-        _log?.Invoke($"Deleted {count} files from folder provider.");
+            var files = Directory.GetFiles(folderPath, "*", SearchOption.AllDirectories);
+            int count = files.Length;
 
-        return Task.FromResult(new CloudProviderClient.DeleteResult(true, count, null));
+            _log?.Invoke($"Deleting {count} files from folder provider...");
+            Directory.Delete(folderPath, true);
+            _log?.Invoke($"Deleted {count} files from folder provider.");
+
+            return new CloudProviderClient.DeleteResult(true, count, null);
+        }, cancel);
     }
 
     public Task<CloudProviderClient.ListBlobsResult> ListAppBlobsAsync(
         string accountId, string appId, CancellationToken cancel)
     {
-        var blobsDir = Path.Combine(_syncPath, accountId, appId, "blobs");
-        if (!Directory.Exists(blobsDir))
-            return Task.FromResult(new CloudProviderClient.ListBlobsResult(Array.Empty<string>(), true, null));
-
-        // TopDirectoryOnly: the native layout does not create subfolders
-        // under blobs/, so anything deeper is foreign content we refuse to
-        // touch from the prune path.
-        var files = Directory.GetFiles(blobsDir, "*", SearchOption.TopDirectoryOnly);
-        var names = new List<string>(files.Length);
-        foreach (var f in files)
+        return Task.Run(() =>
         {
-            var n = Path.GetFileName(f);
-            if (!string.IsNullOrEmpty(n)) names.Add(n);
-        }
-        return Task.FromResult(new CloudProviderClient.ListBlobsResult(names, true, null));
-    }
+            cancel.ThrowIfCancellationRequested();
+            if (!TryResolveContained(_syncPath, out var blobsDir, accountId, appId, "blobs"))
+                return new CloudProviderClient.ListBlobsResult(Array.Empty<string>(), false, "Invalid account/app path rejected.");
 
-    public Task<CloudProviderClient.DownloadBlobResult> DownloadAppBlobAsync(
-        string accountId, string appId, string filename, CancellationToken cancel)
-    {
-        // Metadata-text blobs (stats.json) live at {accountId}/{appId}/{name},
-        // not under blobs/ (those are SHA content blobs).
-        var appDir = Path.Combine(_syncPath, accountId, appId);
-        var appDirFull = Path.GetFullPath(appDir);
-        if (!appDirFull.EndsWith(Path.DirectorySeparatorChar) &&
-            !appDirFull.EndsWith(Path.AltDirectorySeparatorChar))
-        {
-            appDirFull += Path.DirectorySeparatorChar;
-        }
+            if (!Directory.Exists(blobsDir))
+                return new CloudProviderClient.ListBlobsResult(Array.Empty<string>(), true, null);
 
-        string path;
-        try { path = Path.GetFullPath(Path.Combine(appDir, filename)); }
-        catch { return Task.FromResult(new CloudProviderClient.DownloadBlobResult(false, null, "Invalid path")); }
-
-        if (!path.StartsWith(appDirFull, StringComparison.OrdinalIgnoreCase))
-            return Task.FromResult(new CloudProviderClient.DownloadBlobResult(false, null, "Path traversal rejected"));
-
-        if (!File.Exists(path))
-            return Task.FromResult(new CloudProviderClient.DownloadBlobResult(false, null, null));
-
-        try
-        {
-            var content = File.ReadAllText(path);
-            return Task.FromResult(new CloudProviderClient.DownloadBlobResult(true, content, null));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(new CloudProviderClient.DownloadBlobResult(false, null, ex.Message));
-        }
-    }
-
-    public Task<CloudProviderClient.ListAllStatsResult> ListAllStatsAsync(CancellationToken cancel)
-    {
-        // Scan stats.json files; account-scope blob (appId=0) wins over legacy per-app files.
-        var entries = new List<CloudProviderClient.CloudStatsEntry>();
-        var seen = new HashSet<string>();
-        try
-        {
-            if (!Directory.Exists(_syncPath))
-                return Task.FromResult(new CloudProviderClient.ListAllStatsResult(entries, null));
-
-            foreach (var acctDir in Directory.GetDirectories(_syncPath))
+            var files = Directory.GetFiles(blobsDir, "*", SearchOption.TopDirectoryOnly);
+            var names = new List<string>(files.Length);
+            foreach (var f in files)
             {
-                var accountId = Path.GetFileName(acctDir);
-                if (string.IsNullOrEmpty(accountId) || !ulong.TryParse(accountId, out _)) continue;
-
-                // Pass 1: account-scope blob ({accountId}/0/stats.json)
-                var accountBlobPath = Path.Combine(acctDir, "0", "stats.json");
-                if (File.Exists(accountBlobPath))
-                {
-                    try
-                    {
-                        var raw = File.ReadAllText(accountBlobPath);
-                        using var doc = JsonDocument.Parse(raw);
-                        foreach (var prop in doc.RootElement.EnumerateObject())
-                        {
-                            if (prop.Name == "0") continue;
-                            if (!uint.TryParse(prop.Name, out _)) continue;
-                            var key = accountId + "/" + prop.Name;
-                            if (!seen.Add(key)) continue;
-                            entries.Add(new CloudProviderClient.CloudStatsEntry(
-                                accountId, prop.Name, prop.Value.GetRawText()));
-                        }
-                    }
-                    catch { }
-                }
-
-                // Pass 2: legacy per-app blobs (account blob wins on conflict)
-                foreach (var appDir in Directory.GetDirectories(acctDir))
-                {
-                    var appId = Path.GetFileName(appDir);
-                    if (string.IsNullOrEmpty(appId) || !uint.TryParse(appId, out _)) continue;
-                    if (appId == "0") continue;
-
-                    var key = accountId + "/" + appId;
-                    if (seen.Contains(key)) continue;
-
-                    var statsPath = Path.Combine(appDir, "stats.json");
-                    if (!File.Exists(statsPath)) continue;
-
-                    try
-                    {
-                        var content = File.ReadAllText(statsPath);
-                        if (!string.IsNullOrEmpty(content))
-                        {
-                            seen.Add(key);
-                            entries.Add(new CloudProviderClient.CloudStatsEntry(accountId, appId, content));
-                        }
-                    }
-                    catch { }
-                }
+                var n = Path.GetFileName(f);
+                if (!string.IsNullOrEmpty(n)) names.Add(n);
             }
-        }
-        catch (Exception ex)
-        {
-            return Task.FromResult(new CloudProviderClient.ListAllStatsResult(entries, ex.Message));
-        }
-        return Task.FromResult(new CloudProviderClient.ListAllStatsResult(entries, null));
+            return new CloudProviderClient.ListBlobsResult(names, true, null);
+        }, cancel);
     }
 
     public Task<CloudProviderClient.DeleteBlobsResult> DeleteAppBlobsAsync(
         string accountId, string appId,
         IReadOnlyCollection<string> blobFilenames, CancellationToken cancel)
     {
-        var blobsDir = Path.Combine(_syncPath, accountId, appId, "blobs");
-        // Missing blobs dir after scan = sync target offline; surface as failure.
-        if (!Directory.Exists(blobsDir))
+        return Task.Run(() =>
         {
-            return Task.FromResult(new CloudProviderClient.DeleteBlobsResult(
-                0, blobFilenames.Count, blobFilenames.ToList(),
-                $"Blobs directory not found: {blobsDir}. Sync target may be offline or misconfigured."));
-        }
-
-        // Normalize WITH trailing separator so the StartsWith check cannot
-        // match a sibling prefix ("blobsDir" would spuriously match
-        // "blobsDir_evil\x" via string prefix). Path.GetFullPath does not
-        // append a trailing separator, so add one explicitly.
-        var blobsDirFull = Path.GetFullPath(blobsDir);
-        if (!blobsDirFull.EndsWith(Path.DirectorySeparatorChar) &&
-            !blobsDirFull.EndsWith(Path.AltDirectorySeparatorChar))
-        {
-            blobsDirFull += Path.DirectorySeparatorChar;
-        }
-        int deleted = 0, failed = 0;
-        var failedNames = new List<string>();
-
-        foreach (var filename in blobFilenames)
-        {
-            // Defense-in-depth: re-verify resolved path is under blobsDir.
-            string path;
-            try
+            cancel.ThrowIfCancellationRequested();
+            if (!TryResolveContained(_syncPath, out var blobsDir, accountId, appId, "blobs"))
             {
-                path = Path.GetFullPath(Path.Combine(blobsDir, filename));
-            }
-            catch
-            {
-                failed++; failedNames.Add(filename); continue;
-            }
-            if (!path.StartsWith(blobsDirFull, StringComparison.OrdinalIgnoreCase))
-            {
-                failed++; failedNames.Add(filename); continue;
+                return new CloudProviderClient.DeleteBlobsResult(
+                    0, blobFilenames.Count, blobFilenames.ToList(),
+                    "Invalid account/app path rejected.");
             }
 
-            try
+            if (!Directory.Exists(blobsDir))
             {
-                if (File.Exists(path)) File.Delete(path);
-                deleted++;
+                return new CloudProviderClient.DeleteBlobsResult(
+                    0, blobFilenames.Count, blobFilenames.ToList(),
+                    $"Blobs directory not found: {blobsDir}. Sync target may be offline or misconfigured.");
             }
-            catch
-            {
-                failed++; failedNames.Add(filename);
-            }
-        }
 
-        string? err = failed > 0 ? $"{failed} of {blobFilenames.Count} file(s) could not be deleted." : null;
-        return Task.FromResult(new CloudProviderClient.DeleteBlobsResult(deleted, failed, failedNames, err));
+            var blobsDirFull = Path.GetFullPath(blobsDir);
+            if (!blobsDirFull.EndsWith(Path.DirectorySeparatorChar) &&
+                !blobsDirFull.EndsWith(Path.AltDirectorySeparatorChar))
+            {
+                blobsDirFull += Path.DirectorySeparatorChar;
+            }
+            int deleted = 0, failed = 0;
+            var failedNames = new List<string>();
+
+            foreach (var filename in blobFilenames)
+            {
+                cancel.ThrowIfCancellationRequested();
+                string path;
+                try
+                {
+                    path = Path.GetFullPath(Path.Combine(blobsDir, filename));
+                }
+                catch
+                {
+                    failed++; failedNames.Add(filename); continue;
+                }
+                if (!path.StartsWith(blobsDirFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    failed++; failedNames.Add(filename); continue;
+                }
+
+                try
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                    deleted++;
+                }
+                catch
+                {
+                    failed++; failedNames.Add(filename);
+                }
+            }
+
+            string? err = failed > 0 ? $"{failed} of {blobFilenames.Count} file(s) could not be deleted." : null;
+            return new CloudProviderClient.DeleteBlobsResult(deleted, failed, failedNames, err);
+        }, cancel);
     }
 }

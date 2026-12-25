@@ -85,13 +85,21 @@ bool RemoveFileIfPresent(const fs::path& p, SweepStats& stats) {
     return false;
 }
 
+bool IsReparseDir(const fs::file_status& st) {
+    if (fs::is_symlink(st)) return true;
+#ifdef _WIN32
+    if (st.type() == fs::file_type::junction) return true;
+#endif
+    return false;
+}
+
 // Remove dir + contents. Reparse points are unlinked, never descended:
 // a junction at .cloudredirect\ could redirect deletion to arbitrary trees.
 bool RemoveDirIfPresent(const fs::path& dir, SweepStats& stats) {
     std::error_code ec;
     auto symStat = fs::symlink_status(dir, ec);
     if (ec || !fs::exists(symStat)) return false;
-    if (fs::is_symlink(symStat)) {
+    if (IsReparseDir(symStat)) {
         if (fs::remove(dir, ec)) {
             stats.dirsRemoved++;
             LOG("[LegacyCleanup] unlinked reparse point %s (did not follow)",
@@ -139,9 +147,9 @@ std::vector<fs::path> ListNumericSubdirs(const fs::path& parent) {
     if (ec) return out;
     while (it != end) {
         std::error_code entryEc;
-        // symlink_status: skip symlinks at account/app level.
+        // symlink_status: skip symlinks and junctions at account/app level.
         auto st = it->symlink_status(entryEc);
-        if (!entryEc && !fs::is_symlink(st) && fs::is_directory(st)) {
+        if (!entryEc && !IsReparseDir(st) && fs::is_directory(st)) {
             const std::string name = FileUtil::PathToUtf8(it->path().filename());
             bool allDigits = !name.empty();
             for (char c : name) {

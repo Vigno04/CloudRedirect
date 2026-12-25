@@ -12,7 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.cloudredirect.app.ui.MainActivity
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Short-lived foreground service that runs ONLY while an active operation (migration,
@@ -24,11 +24,24 @@ class SyncKeepAliveService : Service() {
     companion object {
         private const val CHANNEL_ID = "cloudredirect_sync_active"
         private const val NOTIF_ID = 4100
-        private val refCount = AtomicInteger(0)
+        private const val ACTION_STOP = "com.cloudredirect.app.STOP_KEEPALIVE"
+        private val stateLock = Any()
+        private var refCount = 0
+        private var foregroundActive = false
+        private val channelCreated = AtomicBoolean(false)
 
-        fun acquire(ctx: Context, message: String = ctx.getString(com.cloudredirect.app.R.string.android_sync_in_progress), percent: Int = -1) {
+        fun acquire(
+            ctx: Context,
+            message: String = ctx.getString(com.cloudredirect.app.R.string.android_sync_in_progress),
+            percent: Int = -1
+        ) {
             val appCtx = ctx.applicationContext
-            if (refCount.incrementAndGet() == 1) {
+            val shouldStart: Boolean
+            synchronized(stateLock) {
+                refCount++
+                shouldStart = (refCount == 1)
+            }
+            if (shouldStart) {
                 val intent = Intent(appCtx, SyncKeepAliveService::class.java).apply {
                     putExtra("msg", message)
                     putExtra("percent", percent)
@@ -46,7 +59,9 @@ class SyncKeepAliveService : Service() {
         }
 
         fun updateProgress(ctx: Context, message: String, percent: Int) {
-            if (refCount.get() <= 0) return
+            synchronized(stateLock) {
+                if (refCount <= 0) return
+            }
             val appCtx = ctx.applicationContext
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             runCatching { nm.notify(NOTIF_ID, buildNotification(appCtx, message, percent)) }
@@ -54,11 +69,28 @@ class SyncKeepAliveService : Service() {
 
         fun release(ctx: Context) {
             val appCtx = ctx.applicationContext
-            if (refCount.decrementAndGet() <= 0) {
-                refCount.set(0)
-                runCatching { appCtx.stopService(Intent(appCtx, SyncKeepAliveService::class.java)) }
-                val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                runCatching { nm?.cancel(NOTIF_ID) }
+            val shouldStop: Boolean
+            val alreadyForeground: Boolean
+            synchronized(stateLock) {
+                if (refCount > 0) refCount--
+                shouldStop = (refCount == 0)
+                alreadyForeground = foregroundActive
+            }
+            if (shouldStop) {
+                if (alreadyForeground) {
+                    runCatching { appCtx.stopService(Intent(appCtx, SyncKeepAliveService::class.java)) }
+                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    runCatching { nm?.cancel(NOTIF_ID) }
+                } else {
+                    // Service may still be starting after startForegroundService(); let onStartCommand
+                    // call startForeground() first and immediately stopSelf() to prevent
+                    // ForegroundServiceDidNotStartInTimeException on Android 12+.
+                    runCatching {
+                        appCtx.startService(Intent(appCtx, SyncKeepAliveService::class.java).apply {
+                            action = ACTION_STOP
+                        })
+                    }
+                }
             }
         }
 
@@ -76,9 +108,8 @@ class SyncKeepAliveService : Service() {
             }
         }
 
-        private fun buildNotification(ctx: Context, msg: String, percent: Int): Notification {
-            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        private fun ensureChannel(ctx: Context, nm: NotificationManager) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && channelCreated.compareAndSet(false, true)) {
                 nm.createNotificationChannel(
                     NotificationChannel(
                         CHANNEL_ID,
@@ -87,6 +118,11 @@ class SyncKeepAliveService : Service() {
                     )
                 )
             }
+        }
+
+        private fun buildNotification(ctx: Context, msg: String, percent: Int): Notification {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ensureChannel(ctx, nm)
             val openIntent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -119,10 +155,21 @@ class SyncKeepAliveService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
+
+        val shouldStopNow = synchronized(stateLock) {
+            foregroundActive = true
+            refCount <= 0 || intent?.action == ACTION_STOP
+        }
+        if (shouldStopNow) {
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        synchronized(stateLock) {
+            foregroundActive = false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

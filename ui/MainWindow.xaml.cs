@@ -14,9 +14,23 @@ namespace CloudRedirect;
 
 public partial class MainWindow : FluentWindow
 {
+    private static readonly System.Windows.Media.Brush OfflineDotBrush = Freeze(System.Windows.Media.Color.FromRgb(0x88, 0x88, 0x88));
+    private static readonly System.Windows.Media.Brush SyncDotBrush = Freeze(System.Windows.Media.Color.FromRgb(0x4C, 0xC2, 0xFF));
+    private static readonly System.Windows.Media.Brush WarnDotBrush = Freeze(System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+    private static readonly System.Windows.Media.Brush LiveDotBrush = Freeze(System.Windows.Media.Color.FromRgb(0x6A, 0xCC, 0x5B));
+    private static readonly System.Windows.Media.Brush ErrBgBrush = Freeze(System.Windows.Media.Color.FromArgb(0x33, 0xC4, 0x2B, 0x1C));
+    private static readonly System.Windows.Media.Brush ErrBorderBrush = Freeze(System.Windows.Media.Color.FromRgb(0xC4, 0x2B, 0x1C));
+
+    private static System.Windows.Media.SolidColorBrush Freeze(System.Windows.Media.Color c)
+    {
+        var b = new System.Windows.Media.SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
     private Services.AppUpdater.CheckResult? _pendingUpdate;
     private Services.ParsedReleaseNotes? _parsedReleaseNotes;
-    private readonly Services.LiveTelemetryService _globalTelemetry = new();
+    private readonly Services.LiveTelemetryService _globalTelemetry = Services.LiveTelemetryService.Shared;
     private readonly System.Windows.Threading.DispatcherTimer _globalTelemetryTimer;
     private bool _globalTelemetryPolling;
     public bool AppUpdateAvailable { get; private set; }
@@ -30,7 +44,11 @@ public partial class MainWindow : FluentWindow
         {
             Interval = TimeSpan.FromMilliseconds(1000)
         };
-        _globalTelemetryTimer.Tick += async (_, _) => await PollGlobalLiveStatusAsync();
+        _globalTelemetryTimer.Tick += async (_, _) =>
+        {
+            try { await PollGlobalLiveStatusAsync(); }
+            catch { }
+        };
 
         Closed += (_, _) => _globalTelemetryTimer.Stop();
 
@@ -93,8 +111,7 @@ public partial class MainWindow : FluentWindow
             var snap = await _globalTelemetry.PollAsync();
             if (!snap.Connected)
             {
-                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0x88, 0x88, 0x88));
+                GlobalLiveDot.Fill = OfflineDotBrush;
                 GlobalLiveLineText.Text = "Offline • Steam not running";
                 GlobalLiveStatusCard.ToolTip = "Offline — Steam / DLL not running (click for Live Activity)";
                 return;
@@ -105,23 +122,20 @@ public partial class MainWindow : FluentWindow
 
             if (snap.ActiveRequests > 0 || snap.ActiveOps.Count > 0)
             {
-                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0x4C, 0xC2, 0xFF));
+                GlobalLiveDot.Fill = SyncDotBrush;
                 int active = Math.Max(snap.ActiveRequests, snap.ActiveOps.Count);
                 GlobalLiveLineText.Text = $"Sync ({active}) • ↓ {down}/s ↑ {up}/s";
                 GlobalLiveStatusCard.ToolTip = $"Syncing ({active} active) • {snap.Provider}\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits  •  {snap.RateLimitHits} 403s";
             }
             else if (snap.RateLimitHits > 0)
             {
-                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+                GlobalLiveDot.Fill = WarnDotBrush;
                 GlobalLiveLineText.Text = $"Live • ↓ {down}/s ↑ {up}/s • {snap.RateLimitHits} 403s";
                 GlobalLiveStatusCard.ToolTip = $"Live • {snap.Provider} ({snap.RateLimitHits} rate-limit hits)\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits";
             }
             else
             {
-                GlobalLiveDot.Fill = new System.Windows.Media.SolidColorBrush(
-                    System.Windows.Media.Color.FromRgb(0x6A, 0xCC, 0x5B));
+                GlobalLiveDot.Fill = LiveDotBrush;
                 GlobalLiveLineText.Text = $"Live • ↓ {down}/s ↑ {up}/s";
                 GlobalLiveStatusCard.ToolTip = $"Live • {snap.Provider}\n↓ {down}/s  ↑ {up}/s  •  {snap.CacheHits} cache hits";
             }
@@ -162,61 +176,9 @@ public partial class MainWindow : FluentWindow
         NavCloudProvider.Visibility = vis;
         NavApps.Visibility = vis;
         NavCleanup.Visibility = Visibility.Collapsed;
-
-        NavManifestPinning.Visibility = Visibility.Collapsed;
         NavChoiceMode.Visibility = Visibility.Collapsed;
 
         RootNavigation.UpdateLayout();
-    }
-
-    /// <summary>True on first run of a new release version; writes a .news-seen marker.</summary>
-    private static bool ShouldShowNews()
-    {
-        try
-        {
-            var informational = Assembly.GetExecutingAssembly()
-                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (string.IsNullOrEmpty(informational)) return false;
-
-            var plus = informational.IndexOf('+');
-            var version = plus >= 0 ? informational.Substring(0, plus) : informational;
-
-            if (version.Contains("-TEST", StringComparison.OrdinalIgnoreCase)) return false;
-
-            var markerPath = Path.Combine(Services.SteamDetector.GetConfigDir(), ".news-seen");
-
-            if (File.Exists(markerPath))
-            {
-                var seen = File.ReadAllText(markerPath).Trim();
-                if (seen == version) return false;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
-            File.WriteAllText(markerPath, version);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Returns true if the DLL isn't deployed or config.json doesn't exist yet.
-    /// </summary>
-    private static bool NeedsSetup()
-    {
-        var steamPath = Services.SteamDetector.FindSteamPath();
-        if (steamPath == null) return true;
-
-        if (!File.Exists(Path.Combine(steamPath, "cloud_redirect.dll")))
-            return true;
-
-        var configPath = Services.SteamDetector.GetConfigFilePath();
-        if (!File.Exists(configPath))
-            return true;
-
-        return false;
     }
 
     /// <summary>
@@ -270,32 +232,39 @@ public partial class MainWindow : FluentWindow
     {
         if (_pendingUpdate?.DownloadUrl == null) return;
 
-        bool alsoUpdateDll = false;
-        var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
-        if (!string.IsNullOrEmpty(steamPath))
+        try
         {
-            var box = new Wpf.Ui.Controls.MessageBox
+            bool alsoUpdateDll = false;
+            var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
+            if (!string.IsNullOrEmpty(steamPath))
             {
-                Title = CloudRedirect.Resources.S.Get("AppUpdate_DialogTitle"),
-                Content = new TextBlock
+                var box = new Wpf.Ui.Controls.MessageBox
                 {
-                    Text = CloudRedirect.Resources.S.Get("AppUpdate_DialogPrompt"),
-                    TextWrapping = TextWrapping.Wrap
-                },
-                PrimaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_UpdateAppAndDll"),
-                PrimaryButtonAppearance = ControlAppearance.Primary,
-                SecondaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_AppOnly"),
-                CloseButtonText = CloudRedirect.Resources.S.Get("Common_Cancel")
-            };
+                    Title = CloudRedirect.Resources.S.Get("AppUpdate_DialogTitle"),
+                    Content = new TextBlock
+                    {
+                        Text = CloudRedirect.Resources.S.Get("AppUpdate_DialogPrompt"),
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    PrimaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_UpdateAppAndDll"),
+                    PrimaryButtonAppearance = ControlAppearance.Primary,
+                    SecondaryButtonText = CloudRedirect.Resources.S.Get("AppUpdate_AppOnly"),
+                    CloseButtonText = CloudRedirect.Resources.S.Get("Common_Cancel")
+                };
 
-            var choice = await box.ShowDialogAsync();
-            if (choice == Wpf.Ui.Controls.MessageBoxResult.None)
-                return; // Cancelled
+                var choice = await box.ShowDialogAsync();
+                if (choice == Wpf.Ui.Controls.MessageBoxResult.None)
+                    return; // Cancelled
 
-            alsoUpdateDll = choice == Wpf.Ui.Controls.MessageBoxResult.Primary;
+                alsoUpdateDll = choice == Wpf.Ui.Controls.MessageBoxResult.Primary;
+            }
+
+            await StartPendingUpdateAsync(alsoUpdateDll);
         }
-
-        await StartPendingUpdateAsync(alsoUpdateDll);
+        catch (Exception ex)
+        {
+            await Services.Dialog.ShowErrorAsync(S.Get("Dashboard_UpdateFailed"), ex.Message);
+        }
     }
 
     private async Task StartPendingUpdateAsync(bool alsoUpdateDll = false)
@@ -335,10 +304,8 @@ public partial class MainWindow : FluentWindow
             UpdateBannerTitle.Text = S.Get("Dashboard_UpdateFailed");
             UpdateBannerStatus.Text = error;
             UpdateProgressBar.Visibility = Visibility.Collapsed;
-            UpdateBanner.Background = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromArgb(0x33, 0xC4, 0x2B, 0x1C));
-            UpdateBanner.BorderBrush = new System.Windows.Media.SolidColorBrush(
-                System.Windows.Media.Color.FromRgb(0xC4, 0x2B, 0x1C));
+            UpdateBanner.Background = ErrBgBrush;
+            UpdateBanner.BorderBrush = ErrBorderBrush;
             UpdateNowButton.Visibility = Visibility.Visible;
             UpdateSkipButton.Visibility = Visibility.Visible;
             if (_parsedReleaseNotes != null && (_parsedReleaseNotes.HasNotes || !string.IsNullOrEmpty(_pendingUpdate?.HtmlUrl)))
@@ -351,18 +318,25 @@ public partial class MainWindow : FluentWindow
     {
         if (_parsedReleaseNotes == null) return;
 
-        bool canUpdateDll = await Task.Run(() => Services.SteamDetector.FindSteamPath() != null);
-        var popup = new Windows.ReleaseNotesWindow(
-            _parsedReleaseNotes,
-            allowUpdate: _pendingUpdate?.DownloadUrl != null,
-            canUpdateDll: canUpdateDll)
+        try
         {
-            Owner = this
-        };
-        popup.ShowDialog();
+            bool canUpdateDll = await Task.Run(() => Services.SteamDetector.FindSteamPath() != null);
+            var popup = new Windows.ReleaseNotesWindow(
+                _parsedReleaseNotes,
+                allowUpdate: _pendingUpdate?.DownloadUrl != null,
+                canUpdateDll: canUpdateDll)
+            {
+                Owner = this
+            };
+            popup.ShowDialog();
 
-        if (popup.UpdateRequested)
-            await StartPendingUpdateAsync(alsoUpdateDll: popup.UpdateDllRequested);
+            if (popup.UpdateRequested)
+                await StartPendingUpdateAsync(alsoUpdateDll: popup.UpdateDllRequested);
+        }
+        catch (Exception ex)
+        {
+            await Services.Dialog.ShowErrorAsync(S.Get("Dashboard_UpdateFailed"), ex.Message);
+        }
     }
 
     private void UpdateSkip_Click(object sender, RoutedEventArgs e)
@@ -464,47 +438,19 @@ public partial class MainWindow : FluentWindow
 
     private async void RestartSteamItem_Click(object sender, RoutedEventArgs e)
     {
-        var steamPath = Services.SteamDetector.FindSteamPath();
-        if (steamPath == null) return;
-
-        var steamExe = Path.Combine(steamPath, "steam.exe");
-        if (!File.Exists(steamExe)) return;
-
-        // Graceful shutdown first
-        var procs = Process.GetProcessesByName("steam");
-        bool wasRunning = procs.Length > 0;
-        foreach (var p in procs) p.Dispose();
-
-        if (wasRunning)
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = steamExe,
-                Arguments = "-shutdown",
-                UseShellExecute = true
-            })?.Dispose();
-
-            // Wait up to 15s for Steam to close
-            for (int i = 0; i < 30; i++)
-            {
-                await Task.Delay(500);
-                var check = Process.GetProcessesByName("steam");
-                bool still = check.Length > 0;
-                foreach (var p in check) p.Dispose();
-                if (!still) break;
-            }
-        }
-
         try
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = steamExe,
-                UseShellExecute = true
-            })?.Dispose();
+            var steamPath = await Task.Run(() => Services.SteamDetector.FindSteamPath());
+            if (steamPath == null) return;
+
+            var steamExe = Path.Combine(steamPath, "steam.exe");
+            if (!File.Exists(steamExe)) return;
+
+            await Services.DllInstallerService.EnsureSteamClosedAsync(steamPath);
+            Services.DllInstallerService.LaunchSteam(steamPath);
+
+            RestartSteamItem.Visibility = Visibility.Collapsed;
         }
         catch { }
-
-        RestartSteamItem.Visibility = Visibility.Collapsed;
     }
 }

@@ -98,28 +98,6 @@ public:
         if (outSupported) *outSupported = false;
         return {};
     }
-
-    virtual bool SupportsVersioning() const { return false; }
-
-    virtual bool ListVersions(const std::string& /*path*/,
-                              std::vector<FileInfo>& outVersions) {
-        outVersions.clear();
-        return false;
-    }
-
-    virtual bool DownloadVersion(const std::string& path,
-                                 const std::string& versionId,
-                                 std::vector<uint8_t>& outData) {
-        if (versionId.empty()) return Download(path, outData);
-        return false;
-    }
-
-    // Permanently remove one specific version (by id) of a key, leaving other
-    // versions intact. Default: unsupported.
-    virtual bool RemoveVersion(const std::string& /*path*/,
-                               const std::string& /*versionId*/) {
-        return false;
-    }
 };
 
 std::unique_ptr<ICloudProvider> CreateCloudProvider(const std::string& name);

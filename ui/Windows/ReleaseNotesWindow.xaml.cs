@@ -251,13 +251,18 @@ public partial class ReleaseNotesWindow : FluentWindow
     private void GitHub_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_notes.HtmlUrl)) return;
+        if (!Uri.TryCreate(_notes.HtmlUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo
             {
-                FileName = _notes.HtmlUrl,
+                FileName = uri.AbsoluteUri,
                 UseShellExecute = true
-            });
+            })?.Dispose();
         }
         catch { }
     }

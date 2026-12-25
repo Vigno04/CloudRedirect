@@ -10,26 +10,6 @@ namespace ScResolver {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-// Find the Nth call target (E8 rel32) scanning from `start` within `maxBytes`.
-static uintptr_t FindNthCallTarget(uintptr_t start, size_t maxBytes, int n) {
-    if (!start || !maxBytes || n < 1) return 0;
-    int count = 0;
-    __try {
-        const auto* p = reinterpret_cast<const uint8_t*>(start);
-        for (size_t i = 0; i + 5 <= maxBytes; ++i) {
-            if (p[i] == 0xE8) {
-                int32_t disp = *reinterpret_cast<const int32_t*>(p + i + 1);
-                uintptr_t target = start + i + 5 + disp;
-                if (target >= SigScanner::GetImageBase() &&
-                    target < SigScanner::GetImageBase() + SigScanner::GetImageSize()) {
-                    if (++count == n) return target;
-                }
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    return 0;
-}
-
 // Find a string in .rdata, then locate the first LEA xref in .text that
 // references it, and walk backward to the containing function's prologue.
 static uintptr_t ResolveFuncByStringXref(const char* searchStr, const char* label) {

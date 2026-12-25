@@ -112,7 +112,4 @@ void SetPendingPublish(uint32_t accountId, uint32_t appId,
                        std::shared_future<void> fut);
 void WaitForPendingPublish(uint32_t accountId, uint32_t appId);
 
-CloudAppState MigrateFromLegacy(uint64_t cn,
-                                 const std::unordered_map<std::string, FileEntry>& legacyFiles);
-
 } // namespace CloudStorage

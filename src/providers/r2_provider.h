@@ -22,7 +22,6 @@ protected:
     std::string DefaultEndpoint() const override;
     std::string DefaultRegion() const override { return "auto"; }
     bool ForceUnsignedPayload() const override { return true; }
-    bool ProbeVersioningAtInit() const override { return false; }
     const char* LogTag() const override { return "[R2]"; }
 
 private:

@@ -674,8 +674,6 @@
   "Android_PermBatteryDesc": "Exención de ahorro de batería (evita bloqueos de red/OAuth)",
   "Android_EnableNotifications": "Activar notificaciones",
   "Android_DisableBatteryOpt": "Desactivar ahorro",
-  "Android_PermMustGrantHint": "Debes conceder Notificaciones y Exención de batería para usar la sincronización en segundo plano.",
-  "Android_Verify": "Verificar",
   "Android_ResumeV4Title": "Reanudar paso a v4",
   "Android_V3DetectedTitle": "Formato de guardado v3 detectado",
   "Android_ResumeV4Desc": "Se encontró una migración v3 → v4 interrumpida (probablemente por límites de Google Drive). ¿Quieres reanudar desde donde lo dejaste?",
@@ -808,7 +806,6 @@
   "Android_ProfilesAndEmulators": "Perfiles y emuladores",
   "Android_LimboHeader": "Limbo: {0} • {1}…",
   "Android_LimboGames": "Juegos: {0}",
-  "Android_MainProfile": "Main",
   "Android_Linking": "Vinculando…",
   "Android_LinkToMain": "Vincular a Main",
   "Android_NewProfileDots": "Nuevo perfil…",
@@ -989,5 +986,6 @@
   "Activity_ActiveOps": "Operaciones activas",
   "Activity_Provider": "Proveedor: {0}",
   "Activity_Idle": "Inactivo — no hay transferencias en la nube en curso.",
-  "Activity_RecentEvents": "Eventos recientes (Depuración)"
+  "Activity_RecentEvents": "Eventos recientes (Depuración)",
+  "Dashboard_TamperText": "CloudRedirect installed version {0}, but the DLL on disk now looks like version {1}. A program seems to be rewriting it. Disable its auto-update and detach it from CloudRedirect (for tools like LuaTools, click Disable on its CloudRedirect add-on or turn off its auto-updates), then click Update now to reinstall."
 }

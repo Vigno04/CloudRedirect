@@ -5,7 +5,6 @@
 #include "cloud_storage.h"
 #include "cloud_metadata_paths.h"
 #include "coop_yield.h"
-#include "file_util.h"
 #include "json.h"
 #include "local_storage.h"
 #include "log.h"
@@ -761,14 +760,6 @@ void ReleaseCloudSession(uint32_t accountId, uint32_t appId, uint64_t clientId) 
         LOG("[AppState] ReleaseCloudSession app %u: session cleared (client=%llu)",
             appId, clientId);
     }
-}
-
-CloudAppState MigrateFromLegacy(uint64_t cn,
-                                 const std::unordered_map<std::string, FileEntry>& legacyFiles) {
-    CloudAppState state;
-    state.cn = cn;
-    state.files = legacyFiles;
-    return state;
 }
 
 } // namespace CloudStorage

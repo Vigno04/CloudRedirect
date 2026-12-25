@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "utils.h"
+#include "posix_atomic_write.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -23,10 +24,24 @@
 #include <QThread>
 #include <QVariantMap>
 #include <QSysInfo>
+#include <QCryptographicHash>
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
 #include <algorithm>
+#include <memory>
+
+static QByteArray encodeFormBody(const QList<QPair<QString, QString>> &fields)
+{
+    QByteArray out;
+    for (int i = 0; i < fields.size(); ++i) {
+        if (i > 0) out.append('&');
+        out.append(QUrl::toPercentEncoding(fields[i].first));
+        out.append('=');
+        out.append(QUrl::toPercentEncoding(fields[i].second));
+    }
+    return out;
+}
 
 // Defined below; used by loadConfig() before its definition.
 static bool r2CredentialsValid(const QString &path);
@@ -252,55 +267,18 @@ void Backend::scanStorageForApps()
     emit appsChanged();
 }
 
-void Backend::loadSLSsteamApps()
+void Backend::refreshProviderAuthFlag()
 {
-    m_apps.clear();
-    QString home = realHomePath();
-
-    QStringList configPaths = {
-        xdgConfigHome() + "/SLSsteam/config.yaml",
-        home + "/.var/app/com.valvesoftware.Steam/.config/SLSsteam/config.yaml",
-    };
-
-    for (const auto &configPath : configPaths) {
-        QFile f(configPath);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-            continue;
-
-        QTextStream in(&f);
-        bool inAdditionalApps = false;
-
-        while (!in.atEnd()) {
-            QString line = in.readLine();
-            QString trimmed = line.trimmed();
-
-            if (!line.startsWith(' ') && !line.startsWith('\t') && !trimmed.startsWith('-')) {
-                if (inAdditionalApps) break;
-                if (trimmed.startsWith("AdditionalApps")) {
-                    inAdditionalApps = true;
-                    continue;
-                }
-            }
-
-            if (inAdditionalApps && trimmed.startsWith("- ")) {
-                QString numStr = trimmed.mid(2).trimmed();
-                int commentIdx = numStr.indexOf('#');
-                if (commentIdx >= 0) numStr = numStr.left(commentIdx).trimmed();
-
-                bool ok;
-                uint appId = numStr.toUInt(&ok);
-                if (ok && appId > 0) {
-                    QString name = m_nameCache.value(appId, QString("App %1").arg(appId));
-                    m_apps.append({appId, name, QString(), QString(), 0, 0, true, false});
-                }
-            }
-        }
-        f.close();
-
-        if (!m_apps.isEmpty()) break;
+    m_providerAuthenticated = false;
+    if (m_providerName == "gdrive" || m_providerName == "onedrive") {
+        m_providerAuthenticated = isProviderAuthenticated(m_providerName);
+    } else if (m_providerName == "r2") {
+        m_providerAuthenticated = r2CredentialsValid(r2CredentialPath());
+    } else if (m_providerName == "s3") {
+        m_providerAuthenticated = s3CredentialsValid(s3CredentialPath());
+    } else if (m_providerName == "folder" && !m_syncFolderPath.isEmpty()) {
+        m_providerAuthenticated = QDir(m_syncFolderPath).exists();
     }
-
-    emit appsChanged();
 }
 
 void Backend::loadConfig()
@@ -333,19 +311,11 @@ void Backend::loadConfig()
         m_providerName.toUtf8().constData(), m_syncFolderPath.toUtf8().constData(),
         m_notificationsEnabled ? "true" : "false");
 
-    m_providerAuthenticated = false;
-    if (m_providerName == "gdrive" || m_providerName == "onedrive") {
-        QString tokenPath = defaultTokenPath(m_providerName);
-        if (QFile::exists(tokenPath)) {
-            m_providerAuthenticated = true;
-        }
-    } else if (m_providerName == "r2") {
-        m_providerAuthenticated = r2CredentialsValid(r2CredentialPath());
-    } else if (m_providerName == "s3") {
-        m_providerAuthenticated = s3CredentialsValid(s3CredentialPath());
-    } else if (m_providerName == "folder" && !m_syncFolderPath.isEmpty()) {
-        m_providerAuthenticated = QDir(m_syncFolderPath).exists();
-    }
+    m_providerPath = (m_providerName == "gdrive" || m_providerName == "onedrive")
+        ? defaultTokenPath(m_providerName)
+        : (m_providerName == "r2" ? r2CredentialPath()
+        : (m_providerName == "s3" ? s3CredentialPath() : QString()));
+    refreshProviderAuthFlag();
 
     // Load store cache (names and header URLs)
     QString cachePath = crConfigDir() + "/store_cache.json";
@@ -409,22 +379,8 @@ void Backend::saveConfig()
     if (m_gdriveClientSecret.isEmpty()) obj.remove("gdrive_client_secret");
     else obj["gdrive_client_secret"] = m_gdriveClientSecret;
 
-    // Atomic write: write to temp, then rename
-    QString tempPath = configPath + ".tmp";
-    QFile f(tempPath);
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(obj).toJson());
-        f.close();
-        // rename() is atomic on POSIX if same filesystem; fallback to copy+delete
-        if (!QFile::rename(tempPath, configPath)) {
-            QFile::remove(configPath);
-            if (!QFile::rename(tempPath, configPath)) {
-                QFile::copy(tempPath, configPath);
-                QFile::remove(tempPath);
-            }
-        }
-    }
-
+    posixAtomicWriteFile(configPath, QJsonDocument(obj).toJson(), 0644);
+    refreshProviderAuthFlag();
     emit settingsChanged();
 }
 
@@ -441,8 +397,17 @@ QString Backend::storagePath() const { return m_storagePath; }
 bool Backend::isDeployed() const { return m_deployed; }
 
 QString Backend::providerName() const { return m_providerName; }
-void Backend::setProviderName(const QString &name) { 
-    m_providerName = name; 
+void Backend::setProviderName(const QString &name) {
+    m_providerName = name;
+    if (name == "gdrive" || name == "onedrive")
+        m_providerPath = defaultTokenPath(name);
+    else if (name == "r2")
+        m_providerPath = r2CredentialPath();
+    else if (name == "s3")
+        m_providerPath = s3CredentialPath();
+    else
+        m_providerPath.clear();
+    refreshProviderAuthFlag();
     saveConfig();
 }
 QString Backend::providerPath() const { return m_providerPath; }
@@ -487,18 +452,6 @@ void Backend::setSyncPlaytime(bool enabled)
     m_syncPlaytime = enabled;
     saveConfig();
     emit settingsChanged();
-}
-
-QVariantList Backend::getManagedApps()
-{
-    QVariantList list;
-    for (const auto &app : m_apps) {
-        QVariantMap m;
-        m["appId"] = app.appId;
-        m["name"] = app.name;
-        list.append(m);
-    }
-    return list;
 }
 
 QVariantList Backend::getAppDetails()
@@ -569,11 +522,7 @@ void Backend::deleteAppData(uint appId)
     undoLog["accountId"] = m_accountId;
     undoLog["operations"] = undoOps;
 
-    QFile undoFile(backupDir + "/undo_log.json");
-    if (undoFile.open(QIODevice::WriteOnly)) {
-        undoFile.write(QJsonDocument(undoLog).toJson());
-        undoFile.close();
-    }
+    posixAtomicWriteFile(backupDir + "/undo_log.json", QJsonDocument(undoLog).toJson(), 0644);
 
     // Verify backup completeness before destroying originals
     if (sourceFileCount > 0 && undoOps.size() < sourceFileCount) {
@@ -696,11 +645,7 @@ void Backend::resolveAppNames()
             cacheObj[QString::number(it.key())] = entry;
         }
 
-        QFile f(cachePath);
-        if (f.open(QIODevice::WriteOnly)) {
-            f.write(QJsonDocument(cacheObj).toJson());
-            f.close();
-        }
+        posixAtomicWriteFile(cachePath, QJsonDocument(cacheObj).toJson(), 0644);
 
         emit appNamesResolved();
         emit appsChanged();
@@ -719,16 +664,6 @@ void Backend::refreshStatus()
 QString Backend::defaultTokenPath(const QString &provider) const
 {
     return crConfigDir() + "/tokens_" + provider + ".json";
-}
-
-void Backend::startOAuth(const QString &provider)
-{
-    QString tokenPath = m_providerPath;
-    if (tokenPath.isEmpty()) {
-        tokenPath = defaultTokenPath(provider);
-        m_providerPath = tokenPath;
-    }
-    emit settingsChanged();
 }
 
 void Backend::openLogFile()
@@ -830,7 +765,7 @@ QString Backend::accountId() const { return m_accountId; }
 QString Backend::accountName() const { return m_accountName; }
 
 #ifndef CR_VERSION
-#define CR_VERSION "2.0.5"
+#define CR_VERSION "4.1.6"
 #endif
 QString Backend::version() const { return QStringLiteral(CR_VERSION); }
 
@@ -878,20 +813,23 @@ QString Backend::readAccessToken() const
         
         // Synchronous refresh with reduced timeout
         QNetworkAccessManager nam;
-        QUrlQuery body;
-        QString gdId = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_ID) : m_gdriveClientId;
-        QString gdSec = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_SECRET) : m_gdriveClientSecret;
-        body.addQueryItem("client_id", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_ID : gdId);
-        body.addQueryItem("client_secret", m_providerName == "onedrive" ? ONEDRIVE_CLIENT_SECRET : gdSec);
-        body.addQueryItem("refresh_token", refreshToken);
-        body.addQueryItem("grant_type", "refresh_token");
+        QList<QPair<QString, QString>> formFields;
+        const QString gdId = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_ID) : m_gdriveClientId;
+        const QString gdSec = m_gdriveClientId.isEmpty() ? QString(GDRIVE_CLIENT_SECRET) : m_gdriveClientSecret;
+        formFields.append({QStringLiteral("client_id"), m_providerName == "onedrive" ? QString(ONEDRIVE_CLIENT_ID) : gdId});
+        const QString secret = (m_providerName == "onedrive") ? QString(ONEDRIVE_CLIENT_SECRET) : gdSec;
+        if (!secret.isEmpty())
+            formFields.append({QStringLiteral("client_secret"), secret});
+        formFields.append({QStringLiteral("refresh_token"), refreshToken});
+        formFields.append({QStringLiteral("grant_type"), QStringLiteral("refresh_token")});
         if (m_providerName == "onedrive")
-            body.addQueryItem("scope", "Files.ReadWrite offline_access");
+            formFields.append({QStringLiteral("scope"), QStringLiteral("Files.ReadWrite offline_access")});
         
         QNetworkRequest req(QUrl(m_providerName == "onedrive"
             ? "https://login.microsoftonline.com/common/oauth2/v2.0/token"
             : "https://oauth2.googleapis.com/token"));
         req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+        const QByteArray postData = encodeFormBody(formFields);
         
         // Retry up to 2 times (broken IPv6 fails instantly, retry gives IPv4 a chance)
         QNetworkReply *reply = nullptr;
@@ -899,7 +837,7 @@ QString Backend::readAccessToken() const
             QEventLoop loop;
             QTimer timeout;
             timeout.setSingleShot(true);
-            reply = nam.post(req, body.toString(QUrl::FullyEncoded).toUtf8());
+            reply = nam.post(req, postData);
             QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
             QObject::connect(&timeout, &QTimer::timeout, reply, &QNetworkReply::abort);
             timeout.start(10000);
@@ -915,24 +853,15 @@ QString Backend::readAccessToken() const
             QJsonObject respObj = respDoc.object();
             QString newToken = respObj.value("access_token").toString();
             qint64 newExpiry = QDateTime::currentSecsSinceEpoch() + respObj.value("expires_in").toInteger(3600);
+            QString newRefresh = respObj.value("refresh_token").toString();
             
             if (!newToken.isEmpty()) {
-                // Update token file atomically
+                // Update token file atomically while preserving 0600 permissions.
                 obj["access_token"] = newToken;
                 obj["expires_at"] = newExpiry;
-                QString tempPath = tokenPath + ".tmp";
-                QFile wf(tempPath);
-                if (wf.open(QIODevice::WriteOnly)) {
-                    wf.write(QJsonDocument(obj).toJson());
-                    wf.close();
-                    if (!QFile::rename(tempPath, tokenPath)) {
-                        QFile::remove(tokenPath);
-                        if (!QFile::rename(tempPath, tokenPath)) {
-                            QFile::copy(tempPath, tokenPath);
-                            QFile::remove(tempPath);
-                        }
-                    }
-                }
+                if (!newRefresh.isEmpty())
+                    obj["refresh_token"] = newRefresh;
+                posixAtomicWriteFile(tokenPath, QJsonDocument(obj).toJson(), 0600);
                 reply->deleteLater();
                 return newToken;
             }
@@ -974,9 +903,25 @@ void Backend::fetchRemoteApps()
         fetchOneDriveApps(token);
 }
 
-void Backend::refreshAndFetch()
+void Backend::mergeRemoteAppIds(const QSet<uint32_t> &remoteIds)
 {
-    fetchRemoteApps();
+    m_remoteAppIds = remoteIds;
+    QSet<uint32_t> localAppIds;
+    for (auto &app : m_apps) {
+        localAppIds.insert(app.appId);
+        app.isRemote = m_remoteAppIds.contains(app.appId);
+    }
+    for (uint32_t appId : m_remoteAppIds) {
+        if (!localAppIds.contains(appId)) {
+            QString name = m_nameCache.value(appId, QString("App %1").arg(appId));
+            m_apps.append({appId, name, QString(), QString(), 0, 0, false, true});
+        }
+    }
+    fprintf(stderr, "[Backend] Remote apps: %d remote IDs, %d total apps\n",
+            static_cast<int>(m_remoteAppIds.size()), static_cast<int>(m_apps.size()));
+    emit appsChanged();
+    emit remoteAppsFetched();
+    QTimer::singleShot(0, this, &Backend::resolveAppNames);
 }
 
 void Backend::fetchCliRemoteApps(const QString &provider)
@@ -1117,66 +1062,58 @@ void Backend::fetchGoogleDriveApps(const QString &token)
             }
 
             QString accountFolderId = files2[0].toObject().value("id").toString();
-
-            // Step 3: List app folders inside account folder
-            QString query3 = QString("'%1' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
-                .arg(accountFolderId);
-            QUrl url3("https://www.googleapis.com/drive/v3/files");
-            QUrlQuery params3;
-            params3.addQueryItem("q", query3);
-            params3.addQueryItem("fields", "files(name)");
-            params3.addQueryItem("pageSize", "1000");
-            url3.setQuery(params3);
-
-            QNetworkRequest req3(url3);
-            req3.setRawHeader("Authorization", ("Bearer " + token).toUtf8());
-
-            auto *reply3 = m_nam->get(req3);
-            connect(reply3, &QNetworkReply::finished, this, [this, reply3]() {
-                reply3->deleteLater();
-                if (reply3->error() != QNetworkReply::NoError) {
-                    fprintf(stderr, "[Backend] GDrive: failed to list app folders\n");
-                    emit remoteAppsFetched();
-                    return;
-                }
-
-                QJsonDocument doc3 = QJsonDocument::fromJson(reply3->readAll());
-                QJsonArray appFolders = doc3.object().value("files").toArray();
-
-                m_remoteAppIds.clear();
-                for (const auto &val : appFolders) {
-                    QString name = val.toObject().value("name").toString();
-                    bool ok;
-                    uint appId = name.toUInt(&ok);
-                    if (ok && appId > 0 && !kHiddenAppIds.contains(appId)) {
-                        m_remoteAppIds.insert(appId);
-                    }
-                }
-
-                // Merge with local apps
-                QSet<uint32_t> localAppIds;
-                for (auto &app : m_apps) {
-                    localAppIds.insert(app.appId);
-                    if (m_remoteAppIds.contains(app.appId)) {
-                        app.isRemote = true;
-                    }
-                }
-
-                // Add remote-only apps
-                for (uint32_t appId : m_remoteAppIds) {
-                    if (!localAppIds.contains(appId)) {
-                        QString name = m_nameCache.value(appId, QString("App %1").arg(appId));
-                        m_apps.append({appId, name, QString(), QString(), 0, 0, false, true});
-                    }
-                }
-
-                fprintf(stderr, "[Backend] Remote apps: %d remote IDs, %d total apps\n",
-                        (int)m_remoteAppIds.size(), (int)m_apps.size());
-                emit appsChanged();
-                emit remoteAppsFetched();
-                QTimer::singleShot(0, this, &Backend::resolveAppNames);
-            });
+            fetchGoogleDriveAppsPage(accountFolderId, token, QString(), QSet<uint32_t>{});
         });
+    });
+}
+
+void Backend::fetchGoogleDriveAppsPage(const QString &accountFolderId, const QString &token,
+                                       const QString &pageToken, const QSet<uint32_t> &accum)
+{
+    QString query3 = QString("'%1' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false")
+        .arg(accountFolderId);
+    QUrl url3("https://www.googleapis.com/drive/v3/files");
+    QUrlQuery params3;
+    params3.addQueryItem("q", query3);
+    params3.addQueryItem("fields", "nextPageToken,files(name)");
+    params3.addQueryItem("pageSize", "1000");
+    if (!pageToken.isEmpty())
+        params3.addQueryItem("pageToken", pageToken);
+    url3.setQuery(params3);
+
+    QNetworkRequest req3(url3);
+    req3.setRawHeader("Authorization", ("Bearer " + token).toUtf8());
+
+    auto *reply3 = m_nam->get(req3);
+    connect(reply3, &QNetworkReply::finished, this, [this, reply3, accountFolderId, token, accum]() {
+        reply3->deleteLater();
+        if (reply3->error() != QNetworkReply::NoError) {
+            fprintf(stderr, "[Backend] GDrive: failed to list app folders\n");
+            emit remoteAppsFetched();
+            return;
+        }
+
+        QJsonDocument doc3 = QJsonDocument::fromJson(reply3->readAll());
+        QJsonObject obj = doc3.object();
+        QJsonArray appFolders = obj.value("files").toArray();
+
+        QSet<uint32_t> nextAccum = accum;
+        for (const auto &val : appFolders) {
+            QString name = val.toObject().value("name").toString();
+            bool ok = false;
+            uint appId = name.toUInt(&ok);
+            if (ok && appId > 0 && !kHiddenAppIds.contains(appId)) {
+                nextAccum.insert(appId);
+            }
+        }
+
+        const QString nextToken = obj.value("nextPageToken").toString();
+        if (!nextToken.isEmpty()) {
+            fetchGoogleDriveAppsPage(accountFolderId, token, nextToken, nextAccum);
+            return;
+        }
+
+        mergeRemoteAppIds(nextAccum);
     });
 }
 
@@ -1187,12 +1124,16 @@ void Backend::fetchOneDriveApps(const QString &token)
     QUrlQuery params;
     params.addQueryItem("$select", "name,folder");
     url.setQuery(params);
+    fetchOneDriveAppsPage(url, token, QSet<uint32_t>{});
+}
 
+void Backend::fetchOneDriveAppsPage(const QUrl &url, const QString &token, const QSet<uint32_t> &accum)
+{
     QNetworkRequest req(url);
     req.setRawHeader("Authorization", ("Bearer " + token).toUtf8());
 
     auto *reply = m_nam->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, token, accum]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             fprintf(stderr, "[Backend] OneDrive: failed to list account folder: %s\n",
@@ -1202,41 +1143,66 @@ void Backend::fetchOneDriveApps(const QString &token)
         }
 
         QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-        QJsonArray items = doc.object().value("value").toArray();
-        m_remoteAppIds.clear();
+        QJsonObject obj = doc.object();
+        QJsonArray items = obj.value("value").toArray();
+
+        QSet<uint32_t> nextAccum = accum;
         for (const auto &val : items) {
             QJsonObject item = val.toObject();
             if (!item.contains("folder")) continue;
             QString name = item.value("name").toString();
-            bool ok;
+            bool ok = false;
             uint appId = name.toUInt(&ok);
             if (ok && appId > 0 && !kHiddenAppIds.contains(appId))
-                m_remoteAppIds.insert(appId);
+                nextAccum.insert(appId);
         }
 
-        QSet<uint32_t> localAppIds;
-        for (auto &app : m_apps) {
-            localAppIds.insert(app.appId);
-            if (m_remoteAppIds.contains(app.appId))
-                app.isRemote = true;
-        }
-        for (uint32_t appId : m_remoteAppIds) {
-            if (!localAppIds.contains(appId)) {
-                QString name = m_nameCache.value(appId, QString("App %1").arg(appId));
-                m_apps.append({appId, name, QString(), QString(), 0, 0, false, true});
+        const QString nextLink = obj.value("@odata.nextLink").toString();
+        if (!nextLink.isEmpty()) {
+            QUrl nextUrl(nextLink);
+            if (nextUrl.isValid() && nextUrl.scheme() == "https" &&
+                nextUrl.host().compare("graph.microsoft.com", Qt::CaseInsensitive) == 0) {
+                fetchOneDriveAppsPage(nextUrl, token, nextAccum);
+                return;
             }
         }
 
-        fprintf(stderr, "[Backend] OneDrive remote apps: %d remote IDs, %d total apps\n",
-                (int)m_remoteAppIds.size(), (int)m_apps.size());
-        emit appsChanged();
-        emit remoteAppsFetched();
-        QTimer::singleShot(0, this, &Backend::resolveAppNames);
+        mergeRemoteAppIds(nextAccum);
     });
 }
 
 void Backend::deleteCloudAppData(uint appId)
 {
+    if (m_providerName == "r2" || m_providerName == "s3" ||
+        m_providerName == "webdav" || m_providerName == "folder") {
+        const QString cli = cliExecutablePath();
+        if (cli.isEmpty() || m_accountId.isEmpty()) return;
+
+        auto *proc = new QProcess(this);
+        proc->setProcessChannelMode(QProcess::SeparateChannels);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [proc, appId](int exitCode, QProcess::ExitStatus) {
+            if (exitCode != 0) {
+                fprintf(stderr, "[Backend] CLI delete-remote-app failed for app %u (exit %d): %s\n",
+                        appId, exitCode, proc->readAllStandardError().constData());
+            } else {
+                fprintf(stderr, "[Backend] Deleted remote cloud data via CLI for app %u\n", appId);
+            }
+            proc->deleteLater();
+        });
+        connect(proc, &QProcess::errorOccurred, this, [proc, appId](QProcess::ProcessError) {
+            fprintf(stderr, "[Backend] CLI delete-remote-app launch error for app %u: %s\n",
+                    appId, proc->errorString().toUtf8().constData());
+            proc->deleteLater();
+        });
+
+        QString prog;
+        QStringList args;
+        cliLaunch(cli, {"delete-remote-app", m_providerName, m_accountId, QString::number(appId)}, prog, args);
+        proc->start(prog, args);
+        return;
+    }
+
     QString token = readAccessToken();
     if (token.isEmpty()) return;
 
@@ -1371,7 +1337,11 @@ void Backend::deleteOneDriveAppData(uint appId, const QString &token)
 void Backend::listAndDeleteOneDriveFiles(const QString &folderId, const QString &token, uint appId)
 {
     QUrl url(QString("https://graph.microsoft.com/v1.0/me/drive/items/%1/children?$select=id,name,folder").arg(folderId));
+    listAndDeleteOneDrivePage(url, token, appId);
+}
 
+void Backend::listAndDeleteOneDrivePage(const QUrl &url, const QString &token, uint appId)
+{
     QNetworkRequest req(url);
     req.setRawHeader("Authorization", ("Bearer " + token).toUtf8());
 
@@ -1393,41 +1363,19 @@ void Backend::listAndDeleteOneDriveFiles(const QString &folderId, const QString 
             bool isFolder = item.contains("folder");
 
             if (isFolder) {
-                // Recurse into subfolder to find files
                 listAndDeleteOneDriveFiles(itemId, token, appId);
             } else {
-                // Delete the file
                 deleteOneDriveItem(itemId, token, appId);
             }
         }
 
-        // Handle pagination
-        QString nextLink = doc.object().value("@odata.nextLink").toString();
+        // Handle arbitrary-depth pagination recursively.
+        const QString nextLink = doc.object().value("@odata.nextLink").toString();
         if (!nextLink.isEmpty()) {
-            int pathStart = nextLink.indexOf("/v1.0/");
-            if (pathStart >= 0) {
-                QString nextPath = nextLink.mid(pathStart);
-                QUrl nextUrl("https://graph.microsoft.com" + nextPath);
-                QNetworkRequest nextReq(nextUrl);
-                nextReq.setRawHeader("Authorization", ("Bearer " + token).toUtf8());
-                auto *nextReply = m_nam->get(nextReq);
-                connect(nextReply, &QNetworkReply::finished, this, [this, nextReply, token, appId]() {
-                    nextReply->deleteLater();
-                    if (nextReply->error() != QNetworkReply::NoError) return;
-                    
-                    QJsonDocument nextDoc = QJsonDocument::fromJson(nextReply->readAll());
-                    QJsonArray nextItems = nextDoc.object().value("value").toArray();
-                    for (const auto &val : nextItems) {
-                        QJsonObject item = val.toObject();
-                        QString itemId = item.value("id").toString();
-                        bool isFolder = item.contains("folder");
-                        if (isFolder) {
-                            listAndDeleteOneDriveFiles(itemId, token, appId);
-                        } else {
-                            deleteOneDriveItem(itemId, token, appId);
-                        }
-                    }
-                });
+            QUrl nextUrl(nextLink);
+            if (nextUrl.isValid() && nextUrl.scheme() == "https" &&
+                nextUrl.host().compare("graph.microsoft.com", Qt::CaseInsensitive) == 0) {
+                listAndDeleteOneDrivePage(nextUrl, token, appId);
             }
         }
     });
@@ -1604,15 +1552,7 @@ QString Backend::getAppHeaderUrl(uint appId) const
             if (reply->error() != QNetworkReply::NoError) return;
             QByteArray data = reply->readAll();
             if (data.isEmpty() || data.size() > 5 * 1024 * 1024) return;
-            QDir().mkpath(cacheDir);
-            QString tmpPath = localPath + ".tmp";
-            QFile f(tmpPath);
-            if (f.open(QIODevice::WriteOnly)) {
-                f.write(data);
-                f.close();
-                QFile::remove(localPath);
-                QFile::rename(tmpPath, localPath);
-            }
+            posixAtomicWriteFile(localPath, data, 0644);
         });
     }
 
@@ -1770,40 +1710,14 @@ bool Backend::saveR2Credentials(const QString &accountId,
     if (!endpoint.trimmed().isEmpty())
         o["endpoint"] = endpoint.trimmed();
 
-    QDir().mkpath(crConfigDir());
-
-    // Atomic write with 0600 perms (credentials are sensitive), mirroring the
-    // OAuth token writer in oauthservice.cpp.
-    const QByteArray data = QJsonDocument(o).toJson();
-    const QString tempPath = credPath + ".tmp";
-    int fd = open(tempPath.toUtf8().constData(),
-                  O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) {
-        fprintf(stderr, "[Backend] saveR2Credentials: cannot open temp file\n");
-        return false;
-    }
-    qint64 written = 0;
-    while (written < data.size()) {
-        ssize_t n = ::write(fd, data.constData() + written, data.size() - written);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            ::close(fd);
-            unlink(tempPath.toUtf8().constData());
-            fprintf(stderr, "[Backend] saveR2Credentials: write failed\n");
-            return false;
-        }
-        written += n;
-    }
-    ::close(fd);
-    if (rename(tempPath.toUtf8().constData(), credPath.toUtf8().constData()) != 0) {
-        unlink(tempPath.toUtf8().constData());
-        fprintf(stderr, "[Backend] saveR2Credentials: rename failed\n");
+    // Atomic write with 0600 perms (credentials are sensitive).
+    if (!posixAtomicWriteFile(credPath, QJsonDocument(o).toJson(), 0600)) {
+        fprintf(stderr, "[Backend] saveR2Credentials: failed to save credentials\n");
         return false;
     }
 
     // Register the credential path in config so the native side resolves it even
-    // if the convention filename ever changes. saveConfig() preserves unknown
-    // keys, so read-modify-write token_paths here directly.
+    // if the convention filename ever changes.
     const QString configPath = crConfigDir() + "/config.json";
     QJsonObject cfg;
     QFile cf(configPath);
@@ -1816,19 +1730,7 @@ bool Backend::saveR2Credentials(const QString &accountId,
     QJsonObject tokenPaths = cfg.value("token_paths").toObject();
     tokenPaths["r2"] = credPath;
     cfg["token_paths"] = tokenPaths;
-    {
-        const QByteArray cfgData = QJsonDocument(cfg).toJson();
-        const QString cfgTemp = configPath + ".tmp";
-        QFile w(cfgTemp);
-        if (w.open(QIODevice::WriteOnly)) {
-            w.write(cfgData);
-            w.close();
-            if (!QFile::rename(cfgTemp, configPath)) {
-                QFile::remove(configPath);
-                QFile::rename(cfgTemp, configPath);
-            }
-        }
-    }
+    posixAtomicWriteFile(configPath, QJsonDocument(cfg).toJson(), 0644);
 
     // Refresh cached auth flag and notify QML.
     m_providerAuthenticated = (m_providerName == "r2");
@@ -1928,34 +1830,9 @@ bool Backend::saveS3Credentials(const QString &accessKeyId,
     if (!caCertPath.trimmed().isEmpty())
         o["ca_cert_path"] = caCertPath.trimmed();
 
-    QDir().mkpath(crConfigDir());
-
-    // Atomic write with 0600 perms (credentials are sensitive), mirroring the
-    // R2 credential writer above.
-    const QByteArray data = QJsonDocument(o).toJson();
-    const QString tempPath = credPath + ".tmp";
-    int fd = open(tempPath.toUtf8().constData(),
-                  O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) {
-        fprintf(stderr, "[Backend] saveS3Credentials: cannot open temp file\n");
-        return false;
-    }
-    qint64 written = 0;
-    while (written < data.size()) {
-        ssize_t n = ::write(fd, data.constData() + written, data.size() - written);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            ::close(fd);
-            unlink(tempPath.toUtf8().constData());
-            fprintf(stderr, "[Backend] saveS3Credentials: write failed\n");
-            return false;
-        }
-        written += n;
-    }
-    ::close(fd);
-    if (rename(tempPath.toUtf8().constData(), credPath.toUtf8().constData()) != 0) {
-        unlink(tempPath.toUtf8().constData());
-        fprintf(stderr, "[Backend] saveS3Credentials: rename failed\n");
+    // Atomic write with 0600 perms (credentials are sensitive).
+    if (!posixAtomicWriteFile(credPath, QJsonDocument(o).toJson(), 0600)) {
+        fprintf(stderr, "[Backend] saveS3Credentials: failed to save credentials\n");
         return false;
     }
 
@@ -1973,19 +1850,7 @@ bool Backend::saveS3Credentials(const QString &accessKeyId,
     QJsonObject tokenPaths = cfg.value("token_paths").toObject();
     tokenPaths["s3"] = credPath;
     cfg["token_paths"] = tokenPaths;
-    {
-        const QByteArray cfgData = QJsonDocument(cfg).toJson();
-        const QString cfgTemp = configPath + ".tmp";
-        QFile w(cfgTemp);
-        if (w.open(QIODevice::WriteOnly)) {
-            w.write(cfgData);
-            w.close();
-            if (!QFile::rename(cfgTemp, configPath)) {
-                QFile::remove(configPath);
-                QFile::rename(cfgTemp, configPath);
-            }
-        }
-    }
+    posixAtomicWriteFile(configPath, QJsonDocument(cfg).toJson(), 0644);
 
     // Refresh cached auth flag and notify QML.
     m_providerAuthenticated = (m_providerName == "s3");
@@ -1993,34 +1858,85 @@ bool Backend::saveS3Credentials(const QString &accessKeyId,
     return true;
 }
 
-bool Backend::shouldOfferAutoUpdates() const
+void Backend::runFlatpakHostAsync(
+    const QStringList &args,
+    int timeoutMs,
+    std::function<void(int exitCode, const QByteArray &stdoutData, const QByteArray &stderrData)> onDone)
+{
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::SeparateChannels);
+    auto done = std::make_shared<bool>(false);
+    auto cb = std::make_shared<std::function<void(int, const QByteArray &, const QByteArray &)>>(std::move(onDone));
+
+    auto *timer = new QTimer(proc);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [proc, done, cb]() {
+        if (*done) return;
+        *done = true;
+        proc->disconnect();
+        proc->kill();
+        proc->deleteLater();
+        (*cb)(-1, QByteArray(), QByteArray("Timed out"));
+    });
+    timer->start(timeoutMs);
+
+    connect(proc, &QProcess::errorOccurred, this, [proc, timer, done, cb](QProcess::ProcessError) {
+        if (*done) return;
+        *done = true;
+        timer->stop();
+        const QByteArray err = proc->errorString().toUtf8();
+        proc->deleteLater();
+        (*cb)(-1, QByteArray(), err);
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [proc, timer, done, cb](int exitCode, QProcess::ExitStatus) {
+        if (*done) return;
+        *done = true;
+        timer->stop();
+        const QByteArray out = proc->readAllStandardOutput();
+        const QByteArray err = proc->readAllStandardError();
+        proc->deleteLater();
+        (*cb)(exitCode, out, err);
+    });
+
+    if (inFlatpak()) {
+        proc->start("flatpak-spawn", QStringList{"--host", "flatpak"} + args);
+    } else {
+        proc->start("flatpak", args);
+    }
+}
+
+void Backend::checkAutoUpdatesPrompt()
 {
     // Only relevant inside a Flatpak
-    if (!QFile::exists("/.flatpak-info"))
-        return false;
-
-    if (!flatpakRepoDescriptorHasGpgKey())
-        return false;
+    if (!inFlatpak() || !flatpakRepoDescriptorHasGpgKey()) {
+        emit autoUpdatesPromptReady(false);
+        return;
+    }
 
     // Check if user already dismissed
-    QString configPath = crConfigDir() + "/config.json";
+    const QString configPath = crConfigDir() + "/config.json";
     QFile f(configPath);
     if (f.open(QIODevice::ReadOnly)) {
         QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
         f.close();
-        if (doc.isObject() && doc.object().value("auto_update_prompted").toBool())
-            return false;
+        if (doc.isObject() && doc.object().value("auto_update_prompted").toBool()) {
+            emit autoUpdatesPromptReady(false);
+            return;
+        }
     }
 
-    // Check if a repo is already configured for this app
-    QProcess proc;
-    proc.start("flatpak-spawn", {"--host", "flatpak", "remote-list", "--user", "--columns=name,url"});
-    proc.waitForFinished(5000);
-    QString output = proc.readAllStandardOutput();
-    if (output.contains("cloudredirect"))
-        return false;
-
-    return true;
+    // Non-blocking check if the remote is already configured
+    runFlatpakHostAsync({"remote-list", "--user", "--columns=name,url"}, 5000,
+        [this](int exitCode, const QByteArray &out, const QByteArray &) {
+            if (exitCode != 0) {
+                emit autoUpdatesPromptReady(false);
+                return;
+            }
+            const QString output = QString::fromUtf8(out);
+            emit autoUpdatesPromptReady(!output.contains("cloudredirect"));
+        });
 }
 
 void Backend::enableAutoUpdates()
@@ -2039,20 +1955,17 @@ void Backend::enableAutoUpdates()
 
     // Use the hosted .flatpakrepo URL; the local file is inside the sandbox
     // and inaccessible to the host flatpak process via flatpak-spawn.
-    QString repoUrl = "https://vigno04.github.io/CloudRedirect/cloudredirect.flatpakrepo";
-
-    QProcess proc;
-    proc.start("flatpak-spawn", {"--host", "flatpak", "remote-add", "--user", "--if-not-exists", "cloudredirect", repoUrl});
-    proc.waitForFinished(15000);
-
-    if (proc.exitCode() == 0) {
-        fprintf(stderr, "[Backend] Added cloudredirect Flatpak remote\n");
-    } else {
-        fprintf(stderr, "[Backend] Failed to add remote: %s\n",
-                proc.readAllStandardError().constData());
-    }
-
+    const QString repoUrl = "https://vigno04.github.io/CloudRedirect/cloudredirect.flatpakrepo";
     dismissAutoUpdatePrompt();
+
+    runFlatpakHostAsync({"remote-add", "--user", "--if-not-exists", "cloudredirect", repoUrl}, 15000,
+        [](int exitCode, const QByteArray &, const QByteArray &err) {
+            if (exitCode == 0) {
+                fprintf(stderr, "[Backend] Added cloudredirect Flatpak remote\n");
+            } else {
+                fprintf(stderr, "[Backend] Failed to add remote: %s\n", err.constData());
+            }
+        });
 }
 
 void Backend::dismissAutoUpdatePrompt()
@@ -2069,30 +1982,7 @@ void Backend::dismissAutoUpdatePrompt()
     }
 
     obj["auto_update_prompted"] = true;
-
-    QDir().mkpath(crConfigDir());
-    QString tempPath = configPath + ".tmp";
-    QFile tmp(tempPath);
-    if (tmp.open(QIODevice::WriteOnly)) {
-        tmp.write(QJsonDocument(obj).toJson());
-        tmp.close();
-        if (!QFile::rename(tempPath, configPath)) {
-            QFile::remove(configPath);
-            QFile::rename(tempPath, configPath);
-        }
-    }
-}
-
-static QString runFlatpakHostCommand(const QStringList &args, int timeoutMs = 15000)
-{
-    QProcess proc;
-    if (QFile::exists("/.flatpak-info")) {
-        proc.start("flatpak-spawn", QStringList{"--host", "flatpak"} + args);
-    } else {
-        proc.start("flatpak", args);
-    }
-    proc.waitForFinished(timeoutMs);
-    return proc.readAllStandardOutput();
+    posixAtomicWriteFile(configPath, QJsonDocument(obj).toJson(), 0644);
 }
 
 static QVariantMap parseReleaseNotesStandard(const QString &tagName,
@@ -2413,83 +2303,86 @@ void Backend::verifyAndSaveGDriveOAuth(const QString &rawClientId,
 
 void Backend::checkForFlatpakUpdate()
 {
-    // Only relevant inside or alongside a Flatpak install
-    QString remotes = runFlatpakHostCommand({"remote-list", "--user", "--columns=name"});
-    if (!remotes.contains("cloudredirect"))
-        return;
+    runFlatpakHostAsync({"remote-list", "--user", "--columns=name"}, 15000,
+        [this](int exitCode, const QByteArray &out, const QByteArray &) {
+            if (exitCode != 0 || !QString::fromUtf8(out).contains("cloudredirect"))
+                return;
 
-    // Get remote version and compare against running version
-    QString info = runFlatpakHostCommand({"remote-info", "--user", "cloudredirect", "org.cloudredirect.CloudRedirect"});
-    QString remoteVersion;
-    for (const QString &line : info.split('\n')) {
-        if (line.trimmed().startsWith("Version:")) {
-            remoteVersion = line.mid(line.indexOf(':') + 1).trimmed();
-            break;
-        }
-    }
+            runFlatpakHostAsync({"remote-info", "--user", "cloudredirect", "org.cloudredirect.CloudRedirect"}, 15000,
+                [this](int infoExit, const QByteArray &infoOut, const QByteArray &) {
+                    if (infoExit != 0)
+                        return;
 
-    if (remoteVersion.isEmpty())
-        return;
+                    QString remoteVersion;
+                    for (const QString &line : QString::fromUtf8(infoOut).split('\n')) {
+                        if (line.trimmed().startsWith("Version:")) {
+                            remoteVersion = line.mid(line.indexOf(':') + 1).trimmed();
+                            break;
+                        }
+                    }
+                    if (remoteVersion.isEmpty())
+                        return;
 
-    // Compare versions: only notify if remote is strictly newer
-    QString current = QCoreApplication::applicationVersion();
-    auto parseVer = [](const QString &v) -> QList<int> {
-        // Strip prerelease suffix (e.g. "-TEST4") for comparison
-        QString base = v.section('-', 0, 0).section('+', 0, 0);
-        QList<int> parts;
-        for (const QString &p : base.split('.'))
-            parts.append(p.toInt());
-        while (parts.size() < 3) parts.append(0);
-        return parts;
-    };
+                    const QString current = QCoreApplication::applicationVersion();
+                    auto parseVer = [](const QString &v) -> QList<int> {
+                        QString base = v.section('-', 0, 0).section('+', 0, 0);
+                        QList<int> parts;
+                        for (const QString &p : base.split('.'))
+                            parts.append(p.toInt());
+                        while (parts.size() < 3) parts.append(0);
+                        return parts;
+                    };
 
-    QList<int> rv = parseVer(remoteVersion);
-    QList<int> cv = parseVer(current);
-    bool remoteNewer = false;
-    for (int i = 0; i < 3; ++i) {
-        if (rv[i] > cv[i]) { remoteNewer = true; break; }
-        if (rv[i] < cv[i]) break;
-    }
+                    const QList<int> rv = parseVer(remoteVersion);
+                    const QList<int> cv = parseVer(current);
+                    bool remoteNewer = false;
+                    for (int i = 0; i < 3; ++i) {
+                        if (rv[i] > cv[i]) { remoteNewer = true; break; }
+                        if (rv[i] < cv[i]) break;
+                    }
+                    if (!remoteNewer)
+                        return;
 
-    if (!remoteNewer)
-        return;
+                    const QString tag = remoteVersion.startsWith('v') ? remoteVersion : ("v" + remoteVersion);
+                    m_pendingUpdateInfo = parseReleaseNotesStandard(tag, QString(), QString(), current, cv, rv, QString());
 
-    QString tag = remoteVersion.startsWith('v') ? remoteVersion : ("v" + remoteVersion);
-    m_pendingUpdateInfo = parseReleaseNotesStandard(tag, QString(), QString(), current, cv, rv, QString());
+                    if (!m_nam) {
+                        emit flatpakUpdateAvailable();
+                        return;
+                    }
 
-    if (!m_nam) {
-        emit flatpakUpdateAvailable();
-        return;
-    }
-
-    // Fetch GitHub release notes asynchronously so the dialog can render structured Markdown
-    QNetworkRequest req(QUrl("https://api.github.com/repos/Vigno04/CloudRedirect/releases/tags/" + tag));
-    req.setHeader(QNetworkRequest::UserAgentHeader, "CloudRedirect-AutoUpdate");
-    req.setTransferTimeout(5000);
-    QNetworkReply *reply = m_nam->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, tag, current, cv, rv]() {
-        reply->deleteLater();
-        if (reply->error() == QNetworkReply::NoError) {
-            QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
-            if (doc.isObject()) {
-                QJsonObject obj = doc.object();
-                m_pendingUpdateInfo = parseReleaseNotesStandard(
-                    obj.value("tag_name").toString(tag),
-                    obj.value("name").toString(),
-                    obj.value("body").toString(),
-                    current, cv, rv,
-                    obj.value("html_url").toString());
-            }
-        }
-        emit flatpakUpdateAvailable();
-    });
+                    QNetworkRequest req(QUrl("https://api.github.com/repos/Vigno04/CloudRedirect/releases/tags/" + tag));
+                    req.setHeader(QNetworkRequest::UserAgentHeader, "CloudRedirect-AutoUpdate");
+                    req.setTransferTimeout(5000);
+                    QNetworkReply *reply = m_nam->get(req);
+                    connect(reply, &QNetworkReply::finished, this, [this, reply, tag, current, cv, rv]() {
+                        reply->deleteLater();
+                        if (reply->error() == QNetworkReply::NoError) {
+                            QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+                            if (doc.isObject()) {
+                                QJsonObject obj = doc.object();
+                                m_pendingUpdateInfo = parseReleaseNotesStandard(
+                                    obj.value("tag_name").toString(tag),
+                                    obj.value("name").toString(),
+                                    obj.value("body").toString(),
+                                    current, cv, rv,
+                                    obj.value("html_url").toString());
+                            }
+                        }
+                        emit flatpakUpdateAvailable();
+                    });
+                });
+        });
 }
 
 void Backend::applyFlatpakUpdate()
 {
-    QString output = runFlatpakHostCommand({"update", "--user", "-y", "org.cloudredirect.CloudRedirect"}, 120000);
-    bool ok = (output.contains("org.cloudredirect.CloudRedirect") && !output.contains("error:"));
-    emit flatpakUpdateCompleted(ok);
+    runFlatpakHostAsync({"update", "--user", "-y", "org.cloudredirect.CloudRedirect"}, 120000,
+        [this](int exitCode, const QByteArray &out, const QByteArray &) {
+            const QString output = QString::fromUtf8(out);
+            const bool ok = (exitCode == 0) && output.contains("org.cloudredirect.CloudRedirect") && !output.contains("error:");
+            emit flatpakUpdateCompleted(ok);
+        });
 }
 
 // ── Cloud provider migration ────────────────────────────────────────────
@@ -2571,29 +2464,12 @@ QVariantMap Backend::checkProviderCredentials(const QString &provider) const
 }
 
 // Locate the deployed CLI (crDataDir()/cloud_redirect_cli). It's a 32-bit
-// binary run on the host via flatpak-spawn, so resolve the host path.
+// binary run on the host via flatpak-spawn, so resolve the host path and keep
+// it synced with any newer bundled binary.
 QString Backend::cliExecutablePath() const
 {
-    QString deployed = crDataDir() + "/cloud_redirect_cli";
-    if (QFile::exists(deployed))
-        return deployed;
+    const QString deployed = crDataDir() + "/cloud_redirect_cli";
 
-    // Not deployed; outside a flatpak, try local candidates.
-    if (!inFlatpak()) {
-        const QString bundledEnv = qEnvironmentVariable("CR_BUNDLED_CLI");
-        if (!bundledEnv.isEmpty() && QFile::exists(bundledEnv))
-            return bundledEnv;
-        const QStringList candidates = {
-            QCoreApplication::applicationDirPath() + "/cloud_redirect_cli",
-            xdgDataHome() + "/cloud_redirect/cloud_redirect_cli",
-        };
-        for (const QString &c : candidates) {
-            if (QFile::exists(c))
-                return c;
-        }
-    }
-
-    // Auto-deploy: if a bundled source exists, copy it to the data dir now.
     QString source;
     const QString bundledEnv = qEnvironmentVariable("CR_BUNDLED_CLI");
     if (!bundledEnv.isEmpty() && QFile::exists(bundledEnv))
@@ -2602,17 +2478,32 @@ QString Backend::cliExecutablePath() const
         source = QCoreApplication::applicationDirPath() + "/cloud_redirect_cli";
     else if (QFile::exists("/app/share/cloud_redirect/cloud_redirect_cli"))
         source = "/app/share/cloud_redirect/cloud_redirect_cli";
+    else if (!inFlatpak() && QFile::exists(xdgDataHome() + "/cloud_redirect/cloud_redirect_cli"))
+        source = xdgDataHome() + "/cloud_redirect/cloud_redirect_cli";
 
     if (!source.isEmpty()) {
-        QDir().mkpath(crDataDir());
-        if (QFile::copy(source, deployed)) {
-            QFile::setPermissions(deployed,
-                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner |
-                QFileDevice::ReadGroup | QFileDevice::ExeGroup |
-                QFileDevice::ReadOther | QFileDevice::ExeOther);
-            return deployed;
+        if (!inFlatpak() && !QFile::exists(deployed))
+            return source;
+
+        bool needsCopy = !QFile::exists(deployed);
+        if (!needsCopy && source != deployed) {
+            QFileInfo srcInfo(source);
+            QFileInfo dstInfo(deployed);
+            if (srcInfo.size() != dstInfo.size() ||
+                srcInfo.lastModified() > dstInfo.lastModified()) {
+                needsCopy = true;
+            }
+        }
+        if (needsCopy && source != deployed) {
+            if (posixAtomicCopyFile(source, deployed, 0755))
+                return deployed;
+            if (!inFlatpak())
+                return source;
         }
     }
+
+    if (QFile::exists(deployed))
+        return deployed;
 
     return QString();
 }
@@ -2984,42 +2875,99 @@ bool Backend::switchActiveProvider(const QString &provider)
     tokenPaths[provider] = tokenPath;
     cfg["token_paths"] = tokenPaths;
 
-    QDir().mkpath(crConfigDir());
-    const QByteArray data = QJsonDocument(cfg).toJson();
-    const QString tempPath = configPath + ".tmp";
-    QFile w(tempPath);
-    if (!w.open(QIODevice::WriteOnly))
+    if (!posixAtomicWriteFile(configPath, QJsonDocument(cfg).toJson(), 0644))
         return false;
-    w.write(data);
-    w.close();
-    if (!QFile::rename(tempPath, configPath)) {
-        QFile::remove(configPath);
-        if (!QFile::rename(tempPath, configPath)) {
-            QFile::remove(tempPath);
-            return false;
-        }
-    }
 
     // Reflect in the in-memory state + notify QML bindings.
     m_providerName = provider;
     m_providerPath = tokenPath;
+    refreshProviderAuthFlag();
     emit settingsChanged();
     return true;
 }
 
 QString Backend::runV4Cli(const QString &command, const QStringList &args)
 {
-    const QString cliPath = m_deployer ? m_deployer->cliPath() : QStringLiteral("cloud_redirect_cli");
+    const QString cliPath = cliExecutablePath();
+    if (cliPath.isEmpty()) {
+        return QStringLiteral("{\"success\":false,\"error\":\"cloud_redirect_cli not found. Deploy CloudRedirect first.\"}");
+    }
+    QString program;
+    QStringList launchArgs;
+    cliLaunch(cliPath, QStringList{command} + args, program, launchArgs);
+
     QProcess proc;
-    QStringList allArgs;
-    allArgs << command << args;
-    proc.start(cliPath, allArgs);
+    proc.setProcessChannelMode(QProcess::SeparateChannels);
+    proc.start(program, launchArgs);
     if (!proc.waitForStarted(5000)) {
         return QStringLiteral("{\"success\":false,\"error\":\"Failed to start cloud_redirect_cli\"}");
     }
-    proc.waitForFinished(180000);
+    if (!proc.waitForFinished(180000)) {
+        proc.kill();
+        proc.waitForFinished(2000);
+        return QStringLiteral("{\"success\":false,\"error\":\"cloud_redirect_cli timed out\"}");
+    }
     const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-    return out.isEmpty() ? QStringLiteral("{\"success\":false,\"error\":\"Empty CLI output\"}") : out;
+    if (!out.isEmpty())
+        return out;
+    const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+    QJsonObject obj;
+    obj["success"] = false;
+    obj["error"] = err.isEmpty() ? QStringLiteral("Empty CLI output") : err;
+    return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+}
+
+void Backend::runV4CliAsync(const QString &requestId, const QString &command, const QStringList &args)
+{
+    const QString cliPath = cliExecutablePath();
+    if (cliPath.isEmpty()) {
+        const QString err = QStringLiteral("cloud_redirect_cli not found. Deploy CloudRedirect first.");
+        emit v4CliFinished(requestId, false, QString(), err);
+        return;
+    }
+
+    QString program;
+    QStringList launchArgs;
+    cliLaunch(cliPath, QStringList{command} + args, program, launchArgs);
+
+    auto *proc = new QProcess(this);
+    proc->setProcessChannelMode(QProcess::SeparateChannels);
+    auto done = std::make_shared<bool>(false);
+
+    auto *timer = new QTimer(proc);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, this, [this, proc, done, requestId]() {
+        if (*done) return;
+        *done = true;
+        proc->disconnect(this);
+        proc->kill();
+        proc->deleteLater();
+        emit v4CliFinished(requestId, false, QString(), QStringLiteral("cloud_redirect_cli timed out"));
+    });
+    timer->start(180000);
+
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, timer, done, requestId](QProcess::ProcessError) {
+        if (*done) return;
+        *done = true;
+        timer->stop();
+        const QString err = QStringLiteral("Failed to start cloud_redirect_cli: ") + proc->errorString();
+        proc->deleteLater();
+        emit v4CliFinished(requestId, false, QString(), err);
+    });
+
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc, timer, done, requestId](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (*done) return;
+        *done = true;
+        timer->stop();
+        const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+        proc->deleteLater();
+        const bool ok = (exitStatus == QProcess::NormalExit && exitCode == 0 && !out.isEmpty());
+        emit v4CliFinished(requestId, ok, out, ok ? QString() : (err.isEmpty() ? QStringLiteral("CLI exited with code %1").arg(exitCode) : err));
+    });
+
+    proc->start(program, launchArgs);
 }
 
 QString Backend::loadV4Cache(const QString &provider) const
@@ -3044,19 +2992,8 @@ void Backend::saveV4Cache(const QString &provider, const QString &json)
     obj["provider"] = provider;
     obj["updated_utc"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
-    const QString dir = crConfigDir();
-    QDir().mkpath(dir);
-    const QString cachePath = dir + "/v4_cache.json";
-    const QString tmpPath = cachePath + ".tmp";
-    QFile f(tmpPath);
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(obj).toJson());
-        f.close();
-        if (!QFile::rename(tmpPath, cachePath)) {
-            QFile::remove(cachePath);
-            QFile::rename(tmpPath, cachePath);
-        }
-    }
+    const QString cachePath = crConfigDir() + "/v4_cache.json";
+    posixAtomicWriteFile(cachePath, QJsonDocument(obj).toJson(), 0644);
 }
 
 void Backend::invalidateV4Cache()
@@ -3119,7 +3056,9 @@ void Backend::pollLiveTelemetry()
     }
     const int pid = rdoc.object().value("pid").toInt();
     const int port = rdoc.object().value("port").toInt();
-    if (port <= 0 || port > 65535 || (pid > 0 && !QFile::exists(QStringLiteral("/proc/%1").arg(pid)))) {
+    // Inside Flatpak, /proc reflects the sandbox PID namespace rather than the host Steam PID,
+    // so rely on HTTP reachability at 127.0.0.1:<port>/telemetry instead of /proc/<pid>.
+    if (port <= 0 || port > 65535 || (!inFlatpak() && pid > 0 && !QFile::exists(QStringLiteral("/proc/%1").arg(pid)))) {
         setDisconnected();
         return;
     }

@@ -82,33 +82,50 @@ static void* ScanSig(uintptr_t base, size_t size, const uint8_t* b, const uint8_
     return nullptr;
 }
 
-// Crash guard: a layout mismatch in the parse/writer calls faults to SIGSEGV;
-// convert it to a skipped update instead of a crash.
-static sigjmp_buf g_jmp;
-static volatile sig_atomic_t g_inCall = 0;
-static void CrashHandler(int sig) {
-    if (g_inCall) siglongjmp(g_jmp, sig);
+// Crash guard: thread-local sigjmp_buf with one-time chained handler.
+static thread_local sigjmp_buf g_jmp;
+static thread_local volatile sig_atomic_t g_inCall = 0;
+static struct sigaction g_prevSegv = {};
+static struct sigaction g_prevBus = {};
+static std::once_flag g_callGuardOnce;
+
+static void CrashHandler(int sig, siginfo_t* info, void* uctx) {
+    if (g_inCall) {
+        g_inCall = 0;
+        siglongjmp(g_jmp, sig);
+    }
+    const struct sigaction& prev = (sig == SIGBUS) ? g_prevBus : g_prevSegv;
+    if ((prev.sa_flags & SA_SIGINFO) && prev.sa_sigaction) {
+        prev.sa_sigaction(sig, info, uctx);
+        return;
+    }
+    if (prev.sa_handler && prev.sa_handler != SIG_DFL && prev.sa_handler != SIG_IGN) {
+        prev.sa_handler(sig);
+        return;
+    }
+    struct sigaction dfl = {};
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, nullptr);
     raise(sig);
 }
+
 class CallGuard {
 public:
     CallGuard() {
-        struct sigaction sa = {};
-        sa.sa_handler = CrashHandler;
-        sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_RESETHAND;
-        sigaction(SIGSEGV, &sa, &m_segv);
-        sigaction(SIGBUS, &sa, &m_bus);
+        std::call_once(g_callGuardOnce, []() {
+            struct sigaction sa = {};
+            sa.sa_sigaction = CrashHandler;
+            sigemptyset(&sa.sa_mask);
+            sa.sa_flags = SA_SIGINFO;
+            sigaction(SIGSEGV, &sa, &g_prevSegv);
+            sigaction(SIGBUS, &sa, &g_prevBus);
+        });
         g_inCall = 1;
     }
     ~CallGuard() {
         g_inCall = 0;
-        sigaction(SIGSEGV, &m_segv, nullptr);
-        sigaction(SIGBUS, &m_bus, nullptr);
     }
-private:
-    struct sigaction m_segv = {};
-    struct sigaction m_bus = {};
 };
 
 // CUser-capture detour on the writer entry. Writer (__cdecl) prologue:
@@ -169,15 +186,19 @@ static bool BuildTrampoline(uint8_t* hookPoint) {
     p += WRITER_STOLEN;
 
     emit({0x60});                                   // pushad
+    emit({0x89, 0xE3});                             // mov ebx, esp (save original esp; callee-saved)
+    emit({0x83, 0xE4, 0xF0});                       // and esp, -16 (16-byte stack alignment)
+    emit({0x83, 0xEC, 0x0C});                       // sub esp, 12 (12 + 4 = 16 before call)
     emit({0xFF, 0x75, 0x08});                       // push dword [ebp+8]  (CUser)
     emit({0xB8}); emit32((uint32_t)(uintptr_t)&LivePlaytime_CaptureUser); // mov eax, hook
     emit({0xFF, 0xD0});                             // call eax
-    emit({0x83, 0xC4, 0x04});                       // add esp, 4
+    emit({0x89, 0xDC});                             // mov esp, ebx (restore original esp)
     emit({0x61});                                   // popad
 
     uintptr_t resume = (uintptr_t)g_writerStart + WRITER_RESUME;
     emit({0x68}); emit32((uint32_t)resume);         // push resume
     emit({0xC3});                                   // ret
+    mprotect(g_trampoline, ps, PROT_READ | PROT_EXEC);
     return true;
 }
 

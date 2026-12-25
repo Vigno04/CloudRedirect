@@ -21,41 +21,6 @@ using CloudIntercept::kLegacyFileTokensFilename;
 namespace CloudStorage {
 namespace {
 
-static Manifest RepairManifestWithRemoteBlobListing(
-    const Manifest& cloudManifest,
-    const Manifest& localManifest,
-    const std::unordered_set<std::string>& remoteBlobNames,
-    size_t* repairedCount) {
-    Manifest repaired = cloudManifest;
-    size_t added = 0;
-    for (const auto& filename : remoteBlobNames) {
-        if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-        if (repaired.find(filename) != repaired.end()) continue;
-        auto localIt = localManifest.find(filename);
-        if (localIt == localManifest.end()) continue;
-        repaired[filename] = localIt->second;
-        ++added;
-    }
-    if (repairedCount) *repairedCount = added;
-    return repaired;
-}
-
-static Manifest PruneManifestToRemoteBlobListing(
-    const Manifest& manifest,
-    const std::unordered_set<std::string>& remoteBlobNames,
-    size_t* prunedCount) {
-    Manifest pruned;
-    size_t removed = 0;
-    for (const auto& [filename, entry] : manifest) {
-        if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-        if (remoteBlobNames.find(filename) != remoteBlobNames.end()) {
-            pruned[filename] = entry;
-        } else { ++removed; }
-    }
-    if (prunedCount) *prunedCount = removed;
-    return pruned;
-}
-
 // Provider ref + local root, set by ManifestStore_Init.
 static ICloudProvider*                     g_manifestProvider = nullptr;
 static std::string                        g_manifestLocalRoot;
@@ -123,22 +88,14 @@ static std::vector<uint8_t> HexToSha(const std::string& hex) {
     return sha;
 }
 
-static Manifest ParseManifestJson(const std::string& json) {
+static Manifest ParseManifestObject(const Json::Value& root) {
     Manifest result;
-    if (json.empty()) return result;
-
     constexpr size_t MAX_MANIFEST_ENTRIES = 100000;
-
-    auto root = Json::Parse(json);
-    if (root.type != Json::Type::Object) {
-        LOG("[ManifestStore] ParseManifestJson: invalid JSON (type=%d, len=%zu)",
-            (int)root.type, json.size());
-        return result;
-    }
+    if (root.type != Json::Type::Object) return result;
 
     for (const auto& [filename, entry] : root.objVal) {
         if (result.size() >= MAX_MANIFEST_ENTRIES) {
-            LOG("[ManifestStore] ParseManifestJson: entry limit reached (%zu), rejecting manifest",
+            LOG("[ManifestStore] ParseManifestObject: entry limit reached (%zu), rejecting manifest",
                 MAX_MANIFEST_ENTRIES);
             result.clear();
             return result;
@@ -154,6 +111,18 @@ static Manifest ParseManifestJson(const std::string& json) {
     return result;
 }
 
+static Manifest ParseManifestJson(const std::string& json) {
+    if (json.empty()) return {};
+
+    auto root = Json::Parse(json);
+    if (root.type != Json::Type::Object) {
+        LOG("[ManifestStore] ParseManifestJson: invalid JSON (type=%d, len=%zu)",
+            (int)root.type, json.size());
+        return {};
+    }
+    return ParseManifestObject(root);
+}
+
 static std::string ManifestToJson(const Manifest& manifest) {
     Json::Value root = Json::Object();
     for (const auto& [filename, entry] : manifest) {
@@ -164,67 +133,6 @@ static std::string ManifestToJson(const Manifest& manifest) {
         root.objVal[filename] = std::move(obj);
     }
     return Json::Stringify(root);
-}
-
-enum class ManifestUploadMode {
-    LocalOnly,
-    Async,
-    Sync,
-};
-
-static bool SaveManifestImpl(uint32_t accountId, uint32_t appId,
-                             const Manifest& manifest,
-                             ManifestUploadMode uploadMode) {
-    const char* opName = uploadMode == ManifestUploadMode::LocalOnly
-        ? "SaveManifestLocal" : "SaveManifest";
-
-    Manifest cleanedManifest;
-    for (const auto& [filename, entry] : manifest) {
-        if (CloudIntercept::IsInternalMetadataFile(filename)) {
-            LOG("[ManifestStore] %s app %u: stripping internal metadata '%s' from manifest",
-                opName, appId, filename.c_str());
-            continue;
-        }
-        cleanedManifest[filename] = entry;
-    }
-
-    std::string json = ManifestToJson(cleanedManifest);
-    std::string localPath = ManifestLocalPath(accountId, appId);
-    {
-        std::error_code ec;
-        auto parentPath = std::filesystem::path(FileUtil::Utf8ToPath(localPath)).parent_path();
-        std::filesystem::create_directories(parentPath, ec);
-    }
-
-    if (!FileUtil::AtomicWriteText(localPath, json)) {
-        LOG("[ManifestStore] %s app %u: failed to write local manifest", opName, appId);
-        return false;
-    }
-    SetCachedManifest(accountId, appId, cleanedManifest);
-
-    if (g_manifestProvider && g_manifestProvider->IsAuthenticated()) {
-        if (uploadMode == ManifestUploadMode::Sync) {
-            InflightSyncScope guard;
-            if (!guard) return false;
-            std::string cloudPath = CloudMetadataPath(accountId, appId, kManifestFilename);
-            if (!UploadCloudMetadataText(accountId, appId, kManifestFilename, json)) {
-                LOG("[ManifestStore] %s app %u: synchronous cloud upload failed",
-                    opName, appId);
-                return false;
-            }
-            RemoveCloudMetadataIfPresent(accountId, appId, kLegacyManifestFilename);
-        } else if (uploadMode == ManifestUploadMode::Async) {
-            std::string cloudPath = CloudMetadataPath(accountId, appId, kManifestFilename);
-            CloudWorkQueue::WorkItem wi;
-            wi.type = CloudWorkQueue::WorkItem::Upload;
-            wi.cloudPath = std::move(cloudPath);
-            wi.data.assign(json.begin(), json.end());
-            CloudWorkQueue::EnqueueWork(std::move(wi));
-        }
-    }
-
-    LOG("[ManifestStore] %s app %u: saved %zu files", opName, appId, cleanedManifest.size());
-    return true;
 }
 
 } // namespace
@@ -295,86 +203,38 @@ ManifestFetchResult FetchCloudManifest(uint32_t accountId, uint32_t appId) {
         return { ManifestFetchStatus::ParseFailed, {} };
     }
 
-    auto manifest = ParseManifestJson(json);
+    auto manifest = ParseManifestObject(root);
     LOG("[ManifestStore] FetchCloudManifest app %u: loaded %zu files from cloud manifest",
         appId, manifest.size());
     return { ManifestFetchStatus::Ok, std::move(manifest) };
 }
 
-bool SaveManifest(uint32_t accountId, uint32_t appId, const Manifest& manifest) {
-    return SaveManifestImpl(accountId, appId, manifest, ManifestUploadMode::Async);
-}
-
 bool SaveManifestLocal(uint32_t accountId, uint32_t appId, const Manifest& manifest) {
-    return SaveManifestImpl(accountId, appId, manifest, ManifestUploadMode::LocalOnly);
-}
-
-bool PublishFullManifestForCommit(uint32_t accountId, uint32_t appId) {
-    auto mtx = AcquireAppSyncMutex(accountId, appId);
-    std::lock_guard<std::mutex> lock(*mtx);
-
-    if (!CloudWorkQueue::DrainQueueForApp(accountId, appId)) {
-        LOG("[ManifestStore] PublishFullManifestForCommit app %u: pending work failed", appId);
-        return false;
-    }
-
-    Manifest manifest = BuildManifestFromLocalBlobs(accountId, appId);
-    if (!SaveManifestImpl(accountId, appId, manifest, ManifestUploadMode::Sync)) {
-        LOG("[ManifestStore] PublishFullManifestForCommit app %u: publish failed", appId);
-        return false;
-    }
-
-    LOG("[ManifestStore] PublishFullManifestForCommit app %u: published %zu files",
-        appId, manifest.size());
-    return true;
-}
-
-bool PublishManifestDeltaForCommit(uint32_t accountId, uint32_t appId,
-                                   const std::vector<std::string>& uploads,
-                                   const std::vector<std::string>& deletes) {
-    auto mtx = AcquireAppSyncMutex(accountId, appId);
-    std::lock_guard<std::mutex> lock(*mtx);
-
-    if (!CloudWorkQueue::DrainQueueForApp(accountId, appId)) {
-        LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: pending work failed", appId);
-        return false;
-    }
-
-    Manifest manifest;
-    if (!TryLoadLocalManifest(accountId, appId, manifest)) {
-        LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: no local manifest, rebuilding from local blobs", appId);
-        manifest = BuildManifestFromLocalBlobs(accountId, appId);
-    }
-
-    for (const auto& filename : deletes)  manifest.erase(filename);
-    size_t skippedUploads = 0;
-    for (const auto& filename : uploads) {
-        if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-        auto entry = LocalStorage::GetFileEntry(accountId, appId, filename);
-        if (!entry.has_value()) {
-            LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: skipping missing local entry for %s",
+    Manifest cleanedManifest;
+    for (const auto& [filename, entry] : manifest) {
+        if (CloudIntercept::IsInternalMetadataFile(filename)) {
+            LOG("[ManifestStore] SaveManifestLocal app %u: stripping internal metadata '%s' from manifest",
                 appId, filename.c_str());
-            ++skippedUploads;
             continue;
         }
-        ManifestEntry me;
-        me.sha = entry->sha;
-        me.timestamp = entry->timestamp;
-        me.size = entry->rawSize;
-        manifest[filename] = std::move(me);
-    }
-    if (skippedUploads > 0) {
-        LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: skipped %zu uploads with missing local entries",
-            appId, skippedUploads);
+        cleanedManifest[filename] = entry;
     }
 
-    if (!SaveManifestImpl(accountId, appId, manifest, ManifestUploadMode::Sync)) {
-        LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: publish failed", appId);
+    std::string json = ManifestToJson(cleanedManifest);
+    std::string localPath = ManifestLocalPath(accountId, appId);
+    {
+        std::error_code ec;
+        auto parentPath = std::filesystem::path(FileUtil::Utf8ToPath(localPath)).parent_path();
+        std::filesystem::create_directories(parentPath, ec);
+    }
+
+    if (!FileUtil::AtomicWriteText(localPath, json)) {
+        LOG("[ManifestStore] SaveManifestLocal app %u: failed to write local manifest", appId);
         return false;
     }
+    SetCachedManifest(accountId, appId, cleanedManifest);
 
-    LOG("[ManifestStore] PublishManifestDeltaForCommit app %u: published delta (%zu up, %zu del, "
-        "%zu total)", appId, uploads.size(), deletes.size(), manifest.size());
+    LOG("[ManifestStore] SaveManifestLocal app %u: saved %zu files", appId, cleanedManifest.size());
     return true;
 }
 
@@ -441,119 +301,6 @@ Manifest BuildManifestFromLocalBlobs(uint32_t accountId, uint32_t appId) {
     LOG("[ManifestStore] BuildManifestFromLocalBlobs app %u: built with %zu files",
         appId, manifest.size());
     return manifest;
-}
-
-ManifestRepairStatus RepairCloudManifest(uint32_t accountId, uint32_t appId,
-                                          Manifest& manifest,
-                                          bool pruneAbsentRemote,
-                                          bool persistRepair) {
-    InflightSyncScope guard;
-    if (!guard) return ManifestRepairStatus::Incomplete;
-    if (!g_manifestProvider || !g_manifestProvider->IsAuthenticated())
-        return ManifestRepairStatus::Complete;
-
-    std::string blobPrefix = std::to_string(accountId) + "/"
-                           + std::to_string(appId) + "/blobs/";
-    std::vector<ICloudProvider::FileInfo> remoteBlobs;
-    bool complete = false;
-    if (!g_manifestProvider->ListChecked(blobPrefix, remoteBlobs, &complete) || !complete) {
-        LOG("[ManifestStore] RepairManifest app %u: listing unavailable; skipping repair", appId);
-        return ManifestRepairStatus::Incomplete;
-    }
-
-    std::unordered_set<std::string> remoteBlobNames;
-    std::unordered_map<std::string, ICloudProvider::FileInfo> remoteBlobInfo;
-    // CAS: remote blobs are SHA-addressed. Build a set of SHA hex strings
-    // present on cloud, then derive filenames from the manifest.
-    std::unordered_set<std::string> remoteBlobSHAs;
-    for (const auto& fi : remoteBlobs) {
-        uint32_t parsedAccountId = 0, parsedAppId = 0;
-        std::string leaf;
-        if (!ParseCloudBlobPath(fi.path, parsedAccountId, parsedAppId, leaf)) continue;
-        if (parsedAccountId != accountId || parsedAppId != appId) continue;
-        // CAS blobs are pure 40-char hex.
-        if (leaf.size() == 40 &&
-            leaf.find_first_not_of("0123456789abcdef") == std::string::npos) {
-            remoteBlobSHAs.insert(leaf);
-        } else {
-            // Legacy filename-addressed blob.
-            std::string filename = CanonicalizeInternalMetadataName(leaf);
-            if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-            remoteBlobNames.insert(filename);
-            remoteBlobInfo[filename] = fi;
-        }
-    }
-    // A manifest entry whose SHA blob exists on cloud is considered present.
-    for (const auto& [filename, entry] : manifest) {
-        if (entry.sha.empty()) continue;
-        if (CloudIntercept::IsReservedBlobFilename(filename)) continue;
-        std::string shaHex = ShaToHex(entry.sha);
-        if (remoteBlobSHAs.count(shaHex)) {
-            remoteBlobNames.insert(filename);
-            // remoteBlobInfo not needed for CAS entries (we download by SHA path)
-        }
-    }
-
-    size_t repairedCount = 0;
-    Manifest localManifest = BuildManifestFromLocalBlobs(accountId, appId);
-    Manifest repaired = RepairManifestWithRemoteBlobListing(
-        manifest, localManifest, remoteBlobNames, &repairedCount);
-
-    size_t downloadedCount = 0;
-    bool incomplete = false;
-    for (const auto& filename : remoteBlobNames) {
-        if (repaired.find(filename) != repaired.end()) continue;
-        auto infoIt = remoteBlobInfo.find(filename);
-        if (infoIt == remoteBlobInfo.end()) { incomplete = true; continue; }
-
-        std::vector<uint8_t> data;
-        if (!g_manifestProvider->Download(infoIt->second.path, data)) {
-            LOG("[ManifestStore] RepairManifest app %u: failed to download blob %s",
-                appId, filename.c_str());
-            incomplete = true; continue;
-        }
-
-        const uint8_t emptyBlob = 0;
-        const uint8_t* blobPtr = data.empty() ? &emptyBlob : data.data();
-        if (!LocalStorage::WriteFileNoIncrement(accountId, appId, filename,
-                blobPtr, data.size())) {
-            LOG("[ManifestStore] RepairManifest app %u: failed to cache blob %s",
-                appId, filename.c_str());
-            incomplete = true; continue;
-        }
-        if (infoIt->second.modifiedTime != 0) {
-            LocalStorage::SetFileTimestamp(accountId, appId, filename,
-                                           infoIt->second.modifiedTime);
-        }
-
-        ManifestEntry entry;
-        entry.sha = LocalStorage::SHA1(blobPtr, data.size());
-        entry.timestamp = infoIt->second.modifiedTime;
-        entry.size = data.size();
-        repaired[filename] = std::move(entry);
-        ++downloadedCount;
-    }
-
-    size_t prunedCount = 0;
-    if (pruneAbsentRemote) {
-        repaired = PruneManifestToRemoteBlobListing(repaired, remoteBlobNames, &prunedCount);
-    }
-
-    if (incomplete) return ManifestRepairStatus::Incomplete;
-    if (repairedCount == 0 && downloadedCount == 0 && prunedCount == 0)
-        return ManifestRepairStatus::Complete;
-
-    LOG("[ManifestStore] RepairManifest app %u: restored %zu local + %zu downloaded, "
-        "pruned %zu", appId, repairedCount, downloadedCount, prunedCount);
-    
-    if (!persistRepair) {
-        manifest = std::move(repaired);
-        return ManifestRepairStatus::Repaired;
-    }
-    if (!SaveManifestLocal(accountId, appId, repaired))
-        return ManifestRepairStatus::Incomplete;
-    manifest = std::move(repaired);
-    return ManifestRepairStatus::Repaired;
 }
 
 bool UpdateManifestEntry(uint32_t accountId, uint32_t appId,

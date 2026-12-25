@@ -9,8 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class MigrationUiState(
     val running: Boolean = false,
@@ -34,14 +36,16 @@ object MigrationRunner {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(MigrationUiState())
     val state: StateFlow<MigrationUiState> = _state.asStateFlow()
+    private val isRunningFlag = AtomicBoolean(false)
 
     @Volatile
     private var activePauseFile: File? = null
+    @Volatile
     private var appContext: Context? = null
 
     fun pauseMigration() {
         val pf = activePauseFile ?: return
-        if (!_state.value.running) return
+        if (!isRunningFlag.get()) return
         runCatching { pf.writeText("1") }
         _state.value = _state.value.copy(
             pausing = true,
@@ -50,7 +54,7 @@ object MigrationRunner {
     }
 
     fun startMigration(ctx: Context, provider: String, steamAccountId: String, onFinished: () -> Unit) {
-        if (_state.value.running) return
+        if (!isRunningFlag.compareAndSet(false, true)) return
         val appCtx = ctx.applicationContext
         appContext = appCtx
         val client = V4CloudClient(appCtx)
@@ -67,7 +71,7 @@ object MigrationRunner {
         appScope.launch {
             SyncKeepAliveService.acquire(appCtx, appCtx.getString(com.cloudredirect.app.R.string.android_mig_in_progress), 0)
             val poller = launch {
-                while (_state.value.running) {
+                while (isRunningFlag.get()) {
                     if (progressFile.isFile) {
                         runCatching {
                             val o = JSONObject(progressFile.readText())
@@ -140,18 +144,21 @@ object MigrationRunner {
                     message = appCtx.getString(com.cloudredirect.app.R.string.android_mig_error, e.message ?: "")
                 )
             } finally {
+                isRunningFlag.set(false)
                 poller.cancel()
                 progressFile.delete()
                 pauseFile.delete()
                 activePauseFile = null
                 SyncKeepAliveService.release(appCtx)
-                onFinished()
+                withContext(Dispatchers.Main) {
+                    onFinished()
+                }
             }
         }
     }
 
     fun clearResult() {
-        if (!_state.value.running) {
+        if (!isRunningFlag.get()) {
             _state.value = MigrationUiState()
         }
     }

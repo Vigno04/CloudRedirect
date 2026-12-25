@@ -22,7 +22,7 @@ struct Value {
     bool has(const std::string& key) const;
 
     const std::string& str() const { return strVal; }
-    int64_t integer() const { return (int64_t)numVal; }
+    int64_t integer() const;
     double number() const { return numVal; }
     bool boolean() const { return boolVal; }
     size_t size() const;

@@ -85,17 +85,23 @@ bool LocalDiskProvider::Upload(const std::string& path,
     std::filesystem::create_directories(parent, ec);
     if (ec) {
         // Retry once: the pre-check above may race with concurrent uploads.
-        // Walk the exact failing path and remove any file blocking a directory.
-        auto cur = parent;
-        for (int depth = 0; depth < 12 && cur.has_parent_path(); ++depth) {
-            std::error_code probe;
-            if (std::filesystem::is_regular_file(cur, probe) && !probe) {
-                LOG("[LocalDiskProvider] Removing file blocking dir (retry): %s",
-                    FileUtil::PathToUtf8(cur).c_str());
-                std::filesystem::remove(cur, probe);
-                break;
+        // Walk the exact failing path (bounded by m_root) and remove any file blocking a directory.
+        std::error_code rootEc;
+        auto root = std::filesystem::canonical(FileUtil::LongPath(FileUtil::Utf8ToPath(m_root)), rootEc);
+        if (!rootEc) {
+            auto cur = parent;
+            for (int depth = 0; depth < 12 && cur.has_parent_path(); ++depth) {
+                std::error_code probe;
+                auto canon = std::filesystem::weakly_canonical(cur, probe);
+                if (!probe && canon == root) break;
+                if (std::filesystem::is_regular_file(cur, probe) && !probe) {
+                    LOG("[LocalDiskProvider] Removing file blocking dir (retry): %s",
+                        FileUtil::PathToUtf8(cur).c_str());
+                    std::filesystem::remove(cur, probe);
+                    break;
+                }
+                cur = cur.parent_path();
             }
-            cur = cur.parent_path();
         }
         ec.clear();
         std::filesystem::create_directories(parent, ec);
@@ -115,10 +121,19 @@ bool LocalDiskProvider::Download(const std::string& path,
                                  std::vector<uint8_t>& outData) {
     std::string full = ToFullPath(path);
     if (full.empty()) return false;
-    std::ifstream f(FileUtil::LongPath(FileUtil::Utf8ToPath(full)), std::ios::binary);
+    auto fullPath = FileUtil::LongPath(FileUtil::Utf8ToPath(full));
+    std::ifstream f(fullPath, std::ios::binary | std::ios::ate);
     if (!f) return false;
-    outData.assign(std::istreambuf_iterator<char>(f),
-                   std::istreambuf_iterator<char>());
+    auto sz = f.tellg();
+    if (sz < 0) return false;
+    outData.resize(static_cast<size_t>(sz));
+    if (sz > 0) {
+        f.seekg(0, std::ios::beg);
+        if (!f.read(reinterpret_cast<char*>(outData.data()), sz)) {
+            outData.clear();
+            return false;
+        }
+    }
     return true;
 }
 
@@ -207,7 +222,8 @@ bool LocalDiskProvider::ListChecked(const std::string& prefix, std::vector<FileI
         if (ec2) { sawSkippedEntries = true; continue; }
         auto sctp = std::chrono::time_point_cast<std::chrono::seconds>(
             ftime - fileClockNow + sysClockNow);
-        fi.modifiedTime = (uint64_t)sctp.time_since_epoch().count();
+        int64_t secs = sctp.time_since_epoch().count();
+        fi.modifiedTime = secs > 0 ? static_cast<uint64_t>(secs) : 0;
 
         result.push_back(std::move(fi));
     }

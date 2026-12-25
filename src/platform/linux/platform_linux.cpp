@@ -1,5 +1,6 @@
 // Linux platform adapter implementation
 #include "platform.h"
+#include <atomic>
 #include <cstring>
 #include <cerrno>
 #include <algorithm>
@@ -48,7 +49,9 @@ public:
     }
     
     bool AtomicWriteBinary(const std::string& path, const void* data, size_t len) override {
-        std::string tmp = path + ".tmp";
+        static std::atomic<uint64_t> s_seq{0};
+        uint64_t seq = s_seq.fetch_add(1, std::memory_order_relaxed);
+        std::string tmp = path + ".tmp." + std::to_string(static_cast<long>(getpid())) + "." + std::to_string(seq);
 
         int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         if (fd < 0) return false;
@@ -66,7 +69,7 @@ public:
         }
 
         if (fsync(fd) != 0) { close(fd); unlink(tmp.c_str()); return false; }
-        close(fd);
+        if (close(fd) != 0) { unlink(tmp.c_str()); return false; }
 
         if (rename(tmp.c_str(), path.c_str()) != 0) {
             unlink(tmp.c_str());
@@ -119,9 +122,10 @@ public:
         }
     }
     
-    // No reparse points on Linux
-    bool IsPathRedirectingReparsePoint(const std::string& /*path*/) override {
-        return false;
+    bool IsPathRedirectingReparsePoint(const std::string& path) override {
+        std::error_code ec;
+        auto st = std::filesystem::symlink_status(Utf8ToPath(path), ec);
+        return !ec && std::filesystem::is_symlink(st);
     }
     
     char PathSeparator() const override { return '/'; }

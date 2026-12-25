@@ -28,7 +28,6 @@ public partial class MigrationPage : Page
     private readonly SteamStoreClient _storeClient = SteamStoreClient.Shared;
     private CancellationTokenSource? _cts;
     private CancellationTokenSource? _scanCts;
-    private Process? _cliProcess;
     private MigrationResult? _lastResult;
     private string? _lastSrc;
     private string? _lastDst;
@@ -126,7 +125,7 @@ public partial class MigrationPage : Page
         StartButton.IsEnabled = false; // re-enabled after scan completes
 
         // Kick off source scan.
-        ScanSourceProvider(src);
+        _ = ScanSourceProviderAsync(src);
     }
 
     private void SetValidation(string text, bool isError)
@@ -146,7 +145,7 @@ public partial class MigrationPage : Page
         _sourceApps = null;
     }
 
-    private async void ScanSourceProvider(string provider)
+    private async Task ScanSourceProviderAsync(string provider)
     {
         // Cancel any previous scan.
         _scanCts?.Cancel();
@@ -160,7 +159,7 @@ public partial class MigrationPage : Page
 
         try
         {
-            var apps = await Task.Run(() => FetchSourceApps(provider, token), token);
+            var apps = await FetchSourceAppsAsync(provider, token);
 
             if (token.IsCancellationRequested) return;
 
@@ -202,31 +201,12 @@ public partial class MigrationPage : Page
     /// Uses `scan-all` CLI command: shallow ListSubfolders per account.
     /// Only returns app IDs — no file counting (that happens during migration).
     /// </summary>
-    private List<MigrationAppInfo> FetchSourceApps(string provider, CancellationToken cancel)
+    private static async Task<List<MigrationAppInfo>> FetchSourceAppsAsync(string provider, CancellationToken cancel)
     {
-        string? cliPath = EmbeddedCli.EnsureExtracted();
-        if (string.IsNullOrEmpty(cliPath) || !File.Exists(cliPath))
-            throw new InvalidOperationException("CLI not available");
+        var run = await CliProcessRunner.RunAsync(new[] { "scan-all", provider }, cancel).ConfigureAwait(false);
+        string output = run.Stdout;
 
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = cliPath,
-                Arguments = $"scan-all {provider}",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            }
-        };
-
-        process.Start();
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        cancel.ThrowIfCancellationRequested();
-
-        if (process.ExitCode != 0)
+        if (run.ExitCode != 0)
         {
             try
             {
@@ -235,7 +215,8 @@ public partial class MigrationPage : Page
                     throw new InvalidOperationException(ep.GetString() ?? "Unknown error");
             }
             catch (JsonException) { }
-            throw new InvalidOperationException($"CLI exited with code {process.ExitCode}");
+            throw new InvalidOperationException(
+                !string.IsNullOrWhiteSpace(run.Stderr) ? run.Stderr.Trim() : $"CLI exited with code {run.ExitCode}");
         }
 
         var apps = new List<MigrationAppInfo>();
@@ -384,49 +365,52 @@ public partial class MigrationPage : Page
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
-        string src = (string)((ComboBoxItem)SourceCombo.SelectedItem).Tag;
-        string dst = (string)((ComboBoxItem)DestCombo.SelectedItem).Tag;
-
-        // Pre-flight auth check.
-        StartButton.IsEnabled = false;
-        SetValidation(S.Get("Migration_CheckingCredentials"), isError: false);
-
-        var (srcOk, srcMsg) = await Task.Run(() => CheckProviderAuth(src));
-        if (!srcOk)
-        {
-            SetValidation($"Source ({GetProviderLabel(src)}): {srcMsg}", isError: true);
-            StartButton.IsEnabled = true;
-            return;
-        }
-
-        var (dstOk, dstMsg) = await Task.Run(() => CheckProviderAuth(dst));
-        if (!dstOk)
-        {
-            SetValidation($"Destination ({GetProviderLabel(dst)}): {dstMsg}", isError: true);
-            StartButton.IsEnabled = true;
-            return;
-        }
-
-        // Proceed.
-        _lastSrc = src;
-        _lastDst = dst;
-
-        ConfigPanel.Visibility = Visibility.Collapsed;
-        ProgressPanel.Visibility = Visibility.Visible;
-        ResultPanel.Visibility = Visibility.Collapsed;
-
-        ProgressBar.Value = 0;
-        ProgressBar.IsIndeterminate = true; // until the CLI reports its file total
-        ProgressStatus.Text = S.Get("Migration_Starting");
-        ProgressDetail.Text = "";
-        ProgressSpeed.Text = "";
-        ProgressTitle.Text = $"{GetProviderLabel(src)} → {GetProviderLabel(dst)}";
-        CancelButton.IsEnabled = true;
-
-        _cts = new CancellationTokenSource();
-
         try
         {
+            if (SourceCombo.SelectedItem is not ComboBoxItem srcItem ||
+                DestCombo.SelectedItem is not ComboBoxItem dstItem ||
+                srcItem.Tag is not string src ||
+                dstItem.Tag is not string dst)
+                return;
+
+            // Pre-flight auth check.
+            StartButton.IsEnabled = false;
+            SetValidation(S.Get("Migration_CheckingCredentials"), isError: false);
+
+            var (srcOk, srcMsg) = await Task.Run(() => CheckProviderAuth(src));
+            if (!srcOk)
+            {
+                SetValidation($"Source ({GetProviderLabel(src)}): {srcMsg}", isError: true);
+                StartButton.IsEnabled = true;
+                return;
+            }
+
+            var (dstOk, dstMsg) = await Task.Run(() => CheckProviderAuth(dst));
+            if (!dstOk)
+            {
+                SetValidation($"Destination ({GetProviderLabel(dst)}): {dstMsg}", isError: true);
+                StartButton.IsEnabled = true;
+                return;
+            }
+
+            // Proceed.
+            _lastSrc = src;
+            _lastDst = dst;
+
+            ConfigPanel.Visibility = Visibility.Collapsed;
+            ProgressPanel.Visibility = Visibility.Visible;
+            ResultPanel.Visibility = Visibility.Collapsed;
+
+            ProgressBar.Value = 0;
+            ProgressBar.IsIndeterminate = true; // until the CLI reports its file total
+            ProgressStatus.Text = S.Get("Migration_Starting");
+            ProgressDetail.Text = "";
+            ProgressSpeed.Text = "";
+            ProgressTitle.Text = $"{GetProviderLabel(src)} → {GetProviderLabel(dst)}";
+            CancelButton.IsEnabled = true;
+
+            _cts = new CancellationTokenSource();
+
             var result = await RunMigrationAsync(src, dst, _cts.Token);
             _lastResult = result;
             ShowResult(result);
@@ -448,64 +432,19 @@ public partial class MigrationPage : Page
     private async Task<MigrationResult> RunMigrationAsync(
         string src, string dst, CancellationToken cancel)
     {
-        string? cliPath = EmbeddedCli.EnsureExtracted();
-        if (string.IsNullOrEmpty(cliPath) || !File.Exists(cliPath))
-            return new MigrationResult { Error = "Embedded CLI executable not available" };
-
         var result = new MigrationResult();
         var sw = Stopwatch.StartNew();
 
-        var psi = new ProcessStartInfo
+        var (exitCode, stderr) = await CliProcessRunner.RunStreamingStdoutAsync(
+            new[] { "migrate", src, dst },
+            line => ProcessProgressLine(line, result, sw),
+            cancel).ConfigureAwait(false);
+
+        result.ExitCode = exitCode;
+        if (result.ExitCode != 0 && !result.Completed && string.IsNullOrEmpty(result.Error))
         {
-            FileName = cliPath,
-            Arguments = $"migrate {src} {dst}",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-
-        using var process = new Process { StartInfo = psi };
-        _cliProcess = process;
-
-        try
-        {
-            process.Start();
-
-            // Drain stderr concurrently so a full pipe buffer can never block
-            // the child process (a classic deadlock when only stdout is read).
-            // Must be accessed AFTER Start() or the stream isn't redirected yet.
-            var stderrTask = process.StandardError.ReadToEndAsync();
-
-            // Parse stdout entirely on this background thread. UI updates are
-            // marshalled asynchronously and throttled (see FlushProgress) so a
-            // high-frequency progress stream can never flood the dispatcher.
-            string? line;
-            var reader = process.StandardOutput;
-            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
-            {
-                if (cancel.IsCancellationRequested) break;
-                if (line.Length == 0) continue;
-                ProcessProgressLine(line, result, sw);
-            }
-
-            await process.WaitForExitAsync(cancel).ConfigureAwait(false);
-            result.ExitCode = process.ExitCode;
-
-            // A nonzero exit with a "complete" line means partial success (some
-            // files failed) — that is NOT a hard error; ShowResult renders the
-            // "complete with errors / retry" branch from result.Failed. Only
-            // treat a nonzero exit as fatal when the run never completed.
-            if (result.ExitCode != 0 && !result.Completed && string.IsNullOrEmpty(result.Error))
-            {
-                var err = await stderrTask.ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(err))
-                    result.Error = err.Trim();
-            }
-        }
-        finally
-        {
-            _cliProcess = null;
+            if (!string.IsNullOrWhiteSpace(stderr))
+                result.Error = stderr.Trim();
         }
 
         // Push the final state once, synchronously, so the result panel is
@@ -816,9 +755,6 @@ public partial class MigrationPage : Page
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
         _cts?.Cancel();
-        // Kill the whole tree so in-flight provider API calls die promptly
-        // rather than the reader loop waiting on the next line of output.
-        try { _cliProcess?.Kill(entireProcessTree: true); } catch { }
         CancelButton.IsEnabled = false;
         ProgressStatus.Text = S.Get("Migration_Cancelling");
     }
@@ -841,16 +777,20 @@ public partial class MigrationPage : Page
     private async void SwitchProviderButton_Click(object sender, RoutedEventArgs e)
     {
         if (_lastDst == null) return;
-        var (ok, err) = TrySwitchActiveProvider(_lastDst);
-        if (ok)
+        try
         {
-            SwitchProviderButton.IsEnabled = false;
-            SwitchProviderButton.Content = S.Format("Migration_SwitchedTo", GetProviderLabel(_lastDst));
+            var (ok, err) = TrySwitchActiveProvider(_lastDst);
+            if (ok)
+            {
+                SwitchProviderButton.IsEnabled = false;
+                SwitchProviderButton.Content = S.Format("Migration_SwitchedTo", GetProviderLabel(_lastDst));
+            }
+            else
+            {
+                await Dialog.ShowErrorAsync("Error", $"Failed to update config: {err}");
+            }
         }
-        else
-        {
-            await Dialog.ShowErrorAsync("Error", $"Failed to update config: {err}");
-        }
+        catch { }
     }
 
     // Writes the active provider + its token path into config.json so the app
@@ -891,13 +831,7 @@ public partial class MigrationPage : Page
         _ => key
     };
 
-    private static string FormatBytes(long bytes) => bytes switch
-    {
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:F1} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):F1} MB",
-        _ => $"{bytes / (1024.0 * 1024 * 1024):F2} GB"
-    };
+    private static string FormatBytes(long bytes) => FileUtils.FormatSize(bytes);
 
     // ── Models ──────────────────────────────────────────────────────────
 

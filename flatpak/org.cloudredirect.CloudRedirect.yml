@@ -55,6 +55,12 @@ modules:
     sources:
       - type: dir
         path: ../ui-linux
+      - type: dir
+        path: ../i18n
+        dest: i18n
+      - type: file
+        path: icons/256x256/apps/cloudredirect.png
+        dest: icons
       - type: file
         path: ../Version.props
     post-install:

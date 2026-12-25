@@ -250,57 +250,6 @@ std::optional<std::vector<uint8_t>> HandleLegacyGetUserStats(
     return out;
 }
 
-// Legacy EMsg 820: CMsgClientStoreUserStats2. Response is EMsg 821.
-std::optional<std::vector<uint8_t>> HandleLegacyStoreUserStats2(
-    const uint8_t* body, size_t bodyLen, uint64_t steamId) {
-    (void)steamId;
-
-    auto fields = PB::Parse(body, bodyLen);
-
-    uint64_t gameId = 0;
-    auto* f1 = PB::FindField(fields, 1);
-    if (f1) gameId = f1->varintVal;
-
-    uint32_t appId = (uint32_t)(gameId & 0xFFFFFF);
-    if (appId == 0) return std::nullopt;
-
-    bool explicitReset = false;
-    auto* f5 = PB::FindField(fields, 5);
-    if (f5) explicitReset = (f5->varintVal != 0);
-
-    LOG("[Stats] Legacy StoreUserStats2 app=%u gameId=%llu reset=%d ns=%d",
-        appId, (unsigned long long)gameId, explicitReset, IsNamespaceApp(appId) ? 1 : 0);
-
-    if (explicitReset) {
-        StatsStore::ResetStats(appId);   // clears stats/achievements under the store lock
-    }
-
-    std::vector<StatsStore::StatEntry> entries;
-    for (auto& f : fields) {
-        if (f.fieldNum == 6 && f.wireType == PB::LengthDelimited) {
-            auto sub = PB::Parse(f.data, f.dataLen);
-            uint32_t statId = 0, statVal = 0;
-            auto* sid = PB::FindField(sub, 1);
-            auto* sval = PB::FindField(sub, 2);
-            if (sid) statId = (uint32_t)sid->varintVal;
-            if (sval) statVal = (uint32_t)sval->varintVal;
-            entries.push_back({statId, statVal});
-        }
-    }
-
-    uint32_t newCrc = StatsStore::SetStats(appId, entries);
-    LOG("[Stats]   Stored %zu stats, newCrc=%u", entries.size(), newCrc);
-
-    PB::Writer resp;
-    resp.WriteFixed64(1, gameId);       // game_id
-    resp.WriteVarint(2, 1);             // eresult = OK
-    resp.WriteVarint(3, newCrc);        // crc_stats
-
-    StatsStore::FlushAll();
-
-    return resp.Data();
-}
-
 // Observe CMsgClientGamesPlayed (EMsg 5410) for playtime session tracking.
 std::vector<uint32_t> ObserveGamesPlayed(const uint8_t* body, size_t bodyLen) {
     auto fields = PB::Parse(body, bodyLen);

@@ -12,9 +12,6 @@ flatpak/cloud_redirect.so
 flatpak/cloud_redirect_cli
 build.ps1
 ui/Resources/cloud_redirect_cli.exe
-tests/*
-!tests/pending_ops_journal_tests.cpp
-!tests/r2_provider_tests.cpp
 ui/CloudRedirect.Tests/
 src/testutil/
 docs/*
@@ -33,3 +30,7 @@ android/build/
 android/app/build/
 android/app/src/main/jniLibs/
 android/*.iml
+android/.cxx/
+android/release.keystore
+*.keystore
+*.jks

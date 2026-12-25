@@ -25,10 +25,6 @@ void DisableYieldHook() {
     g_hookDisabled.store(true, std::memory_order_release);
 }
 
-bool HasYieldHook() {
-    return g_hookSet.load(std::memory_order_acquire);
-}
-
 void YieldNow() {
     if (g_hookDisabled.load(std::memory_order_acquire)) return;
     if (g_hookSet.load(std::memory_order_acquire) && g_hook) {

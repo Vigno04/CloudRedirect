@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version tag (e.g. v4.0.0)'
+        description: 'Release version tag (e.g. v4.2.0)'
         required: true
-        default: 'v4.0.0'
+        default: 'v4.2.0'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-android:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +32,15 @@ jobs:
             echo "::error::Git tag 'v$TAG' does not match Version.props ('$EXPECTED'). Update Version.props before tagging."
             exit 1
           fi
+
+      - name: Validate Localization Parity & Targets
+        run: python3 scripts/sync_i18n.py --check
+
+  build-android:
+    needs: [validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Setup ccache (Android)
         uses: hendrikmuhs/ccache-action@v1.2
@@ -101,22 +110,27 @@ jobs:
             ./gradlew assembleDebug --no-daemon --build-cache --parallel
           fi
 
+      - name: Cleanup Keystore
+        if: always()
+        run: rm -f android/release.keystore
+
       - name: Package Android Release Asset
         run: |
           mkdir -p dist/android/jniLibs/arm64-v8a dist/android/jniLibs/armeabi-v7a dist/android/kotlin
           cp build-android-arm64-v8a/libcloud_redirect_android.so dist/android/jniLibs/arm64-v8a/
           cp build-android-armeabi-v7a/libcloud_redirect_android.so dist/android/jniLibs/armeabi-v7a/
-          cp src/platform/android/kotlin/CloudRedirectNative.kt dist/android/kotlin/
+          cp android/app/src/main/java/com/cloudredirect/nativecore/CloudRedirectNative.kt dist/android/kotlin/
           cd dist/android
           zip -r ../cloud_redirect_android.zip jniLibs kotlin
           cd ..
+          sha256sum cloud_redirect_android.zip > cloud_redirect_android.zip.sha256
           if [ -f ../android/app/build/outputs/apk/release/app-release.apk ]; then
             cp ../android/app/build/outputs/apk/release/app-release.apk ./CloudRedirect-Android.apk
-          else
-            cp ../android/app/build/outputs/apk/debug/app-debug.apk ./CloudRedirect-Android.apk
+            sha256sum CloudRedirect-Android.apk > CloudRedirect-Android.apk.sha256
+          elif [ -f ../android/app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp ../android/app/build/outputs/apk/debug/app-debug.apk ./CloudRedirect-Android-debug.apk
+            sha256sum CloudRedirect-Android-debug.apk > CloudRedirect-Android-debug.apk.sha256
           fi
-          sha256sum cloud_redirect_android.zip > cloud_redirect_android.zip.sha256
-          sha256sum CloudRedirect-Android.apk > CloudRedirect-Android.apk.sha256
 
       - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
@@ -125,10 +139,11 @@ jobs:
           path: |
             dist/cloud_redirect_android.zip
             dist/cloud_redirect_android.zip.sha256
-            dist/CloudRedirect-Android.apk
-            dist/CloudRedirect-Android.apk.sha256
+            dist/CloudRedirect-Android*.apk
+            dist/CloudRedirect-Android*.apk.sha256
 
   build-linux:
+    needs: [validate]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -139,29 +154,36 @@ jobs:
           key: linux-gcc-${{ hashFiles('CMakeLists.txt') }}
           max-size: 256M
 
-      - name: Install Ninja
+      - name: Install Build Dependencies (Ninja & 32-bit Multilib)
         run: |
-          if ! command -v ninja >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq ninja-build
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build g++-multilib gcc-multilib
 
-      - name: Configure & Build Linux Core, CLI and Tests
+      - name: Configure & Build 64-bit Native Tests (Linux)
         run: |
-          cmake -S . -B build-linux -G Ninja \
+          cmake -S . -B build-linux-tests -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build-linux --parallel
+          cmake --build build-linux-tests --target pending_ops_journal_tests r2_provider_tests v4_engine_tests core_utils_tests --parallel
+          ctest --test-dir build-linux-tests --output-on-failure --parallel
 
-      - name: Run Native Tests (Linux)
-        run: ctest --test-dir build-linux --output-on-failure --parallel
+      - name: Configure & Build 32-bit Linux Core & CLI
+        run: |
+          cmake -S . -B build-linux32 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLINUX_32BIT=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-linux32 --target cloud_redirect cloud_redirect_cli --parallel
+          file build-linux32/cloud_redirect.so | grep -q "ELF 32-bit"
+          file build-linux32/cloud_redirect_cli | grep -q "ELF 32-bit"
 
       - name: Package Linux Release Asset
         run: |
           mkdir -p dist/linux
-          cp build-linux/cloud_redirect.so dist/linux/
-          cp build-linux/cloud_redirect_cli dist/linux/
+          cp build-linux32/cloud_redirect.so dist/linux/
+          cp build-linux32/cloud_redirect_cli dist/linux/
           tar -czf dist/cloud_redirect_linux.tar.gz -C dist/linux cloud_redirect.so cloud_redirect_cli
           cd dist
           sha256sum cloud_redirect_linux.tar.gz > cloud_redirect_linux.tar.gz.sha256
@@ -175,6 +197,7 @@ jobs:
             dist/cloud_redirect_linux.tar.gz.sha256
 
   build-windows:
+    needs: [validate]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -202,7 +225,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sccache
-          key: ${{ runner.os }}-sccache-${{ hashFiles('CMakeLists.txt') }}-${{ github.run_id }}
+          key: ${{ runner.os }}-sccache-${{ hashFiles('CMakeLists.txt', 'src/**', 'third_party/**') }}
           restore-keys: |
             ${{ runner.os }}-sccache-${{ hashFiles('CMakeLists.txt') }}-
             ${{ runner.os }}-sccache-
@@ -246,6 +269,8 @@ jobs:
   release:
     needs: [build-android, build-linux, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 

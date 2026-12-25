@@ -43,10 +43,13 @@ static std::string GetConfigDir() {
     wchar_t* appDataPath = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath))) {
         int len = WideCharToMultiByte(CP_UTF8, 0, appDataPath, -1, nullptr, 0, nullptr, nullptr);
-        std::string result(len - 1, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, appDataPath, -1, result.data(), len, nullptr, nullptr);
+        std::string result;
+        if (len > 1) {
+            result.assign(static_cast<size_t>(len - 1), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, appDataPath, -1, result.data(), len, nullptr, nullptr);
+        }
         CoTaskMemFree(appDataPath);
-        return result + "\\CloudRedirect\\";
+        return result.empty() ? std::string() : (result + "\\CloudRedirect\\");
     }
     return "";
 #else
@@ -60,17 +63,11 @@ static std::string GetTokenPath(const std::string& provider) {
 
     std::string configJson;
     std::string configPath = configDir + "config.json";
-    FILE* f = fopen(configPath.c_str(), "rb");
+    std::ifstream f(FileUtil::Utf8ToPath(configPath), std::ios::binary);
     if (f) {
-        fseek(f, 0, SEEK_END);
-        long len = ftell(f);
-        if (len >= 0) {
-            rewind(f);
-            configJson.resize((size_t)len);
-            size_t read = fread(configJson.data(), 1, (size_t)len, f);
-            configJson.resize(read);
-        }
-        fclose(f);
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        configJson = ss.str();
     }
 
     return ResolveProviderTokenPath(configDir, configJson, provider);
@@ -88,14 +85,23 @@ static std::string NormalizeCloudRoot(std::string cloudRoot) {
 
 static std::string JsonEscape(const std::string& s) {
     std::ostringstream out;
-    for (char c : s) {
+    for (unsigned char c : s) {
         switch (c) {
             case '"': out << "\\\""; break;
             case '\\': out << "\\\\"; break;
+            case '\b': out << "\\b"; break;
+            case '\f': out << "\\f"; break;
             case '\n': out << "\\n"; break;
             case '\r': out << "\\r"; break;
             case '\t': out << "\\t"; break;
-            default: out << c;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out << buf;
+                } else {
+                    out << static_cast<char>(c);
+                }
         }
     }
     return out.str();
@@ -605,7 +611,10 @@ std::string CmdDeleteBlobs(const std::string& provider, const std::string& accou
         if (prov->Remove(path)) {
             deleted++;
         } else {
-            deleted++; // idempotent: treat absent as success
+            failed++;
+            if (!firstFailed) failedNames << ",";
+            failedNames << JsonString(name);
+            firstFailed = false;
         }
     }
     failedNames << "]";

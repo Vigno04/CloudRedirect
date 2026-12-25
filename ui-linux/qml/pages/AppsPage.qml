@@ -6,16 +6,32 @@ Page {
     title: root.tr("Apps_Title", "Games")
 
     property var appsList: []
+    property var v4GamesCache: []
     property var filteredLocalApps: []
     property var filteredRemoteApps: []
     property string searchText: ""
     property string selectedSystem: "all"
     property var availableSystems: ["all", "steam"]
     property string statusText: ""
+    property int v4ReqSeq: 0
+    property int activeListSeq: 0
 
     Component.onCompleted: {
         reloadApps()
+        requestV4Games()
         if (backend) backend.fetchRemoteApps()
+    }
+
+    function requestV4Games() {
+        if (!backend) return
+        var prov = backend.providerName || ""
+        if (!prov || prov === "local" || prov === "folder") {
+            v4GamesCache = []
+            return
+        }
+        v4ReqSeq += 1
+        activeListSeq = v4ReqSeq
+        backend.runV4CliAsync("apps_list:" + activeListSeq, "v4-list-games", [prov])
     }
 
     function reloadApps() {
@@ -32,35 +48,30 @@ Page {
             sysSet[item.system] = true
         }
 
-        // Merge multi-system Cloud v4 games (e.g. nds, gba, switch, steam)
-        if (backend) {
-            var prov = backend.providerName || ""
-            if (prov && prov !== "local") {
-                try {
-                    var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
-                    if (lg && lg.games) {
-                        for (var j = 0; j < lg.games.length; j++) {
-                            var g = lg.games[j]
-                            var sys = (g.system || "steam").toLowerCase()
-                            var gid = String(g.game_id || "")
-                            if (!gid) continue
-                            sysSet[sys] = true
-                            var key = sys + ":" + gid
-                            if (!seen[key]) {
-                                seen[key] = true
-                                merged.push({
-                                    appId: gid,
-                                    name: g.title || (sys.toUpperCase() + " " + gid),
-                                    system: sys,
-                                    isLocal: false,
-                                    isRemote: true,
-                                    fileCount: 0,
-                                    totalSize: 0
-                                })
-                            }
-                        }
-                    }
-                } catch (e) {}
+        // Merge cached multi-system Cloud v4 games asynchronously populated via v4-list-games
+        for (var j = 0; j < v4GamesCache.length; j++) {
+            var g = v4GamesCache[j]
+            var sys = (g.system || "steam").toLowerCase()
+            var gid = String(g.game_id || "")
+            if (!gid) continue
+            sysSet[sys] = true
+            var key = sys + ":" + gid
+            if (!seen[key]) {
+                seen[key] = true
+                merged.push({
+                    appId: gid,
+                    name: g.title || (sys.toUpperCase() + " " + gid),
+                    system: sys,
+                    profile: g.profile || "",
+                    isLocal: false,
+                    isRemote: true,
+                    fileCount: 0,
+                    totalSize: 0,
+                    sizeFormatted: "0 B",
+                    headerUrl: sys === "steam" && /^\d+$/.test(gid)
+                        ? ("https://shared.steamstatic.com/store_item_assets/steam/apps/" + gid + "/header.jpg")
+                        : ""
+                })
             }
         }
 
@@ -72,6 +83,17 @@ Page {
         availableSystems = ["all"].concat(systems)
         appsList = merged
         updateFilteredLists()
+    }
+
+    function compareAppIds(a, b) {
+        var sa = String(a.appId)
+        var sb = String(b.appId)
+        var aNum = /^\d+$/.test(sa)
+        var bNum = /^\d+$/.test(sb)
+        if (aNum && bNum) return Number(sa) - Number(sb)
+        if (aNum) return -1
+        if (bNum) return 1
+        return sa.localeCompare(sb)
     }
 
     function updateFilteredLists() {
@@ -87,7 +109,7 @@ Page {
             var sysMatch = (selectedSystem === "all") || (appSys === selectedSystem)
             var matches = sysMatch && (
                           (needle === "") ||
-                          String(app.appId).indexOf(needle) >= 0 ||
+                          String(app.appId).toLowerCase().indexOf(needle) >= 0 ||
                           app.name.toLowerCase().indexOf(needle) >= 0 ||
                           appSys.indexOf(needle) >= 0)
 
@@ -101,8 +123,8 @@ Page {
             }
         }
 
-        localResult.sort(function(a, b) { return a.appId - b.appId })
-        remoteResult.sort(function(a, b) { return a.appId - b.appId })
+        localResult.sort(compareAppIds)
+        remoteResult.sort(compareAppIds)
 
         filteredLocalApps = localResult
         filteredRemoteApps = remoteResult
@@ -126,6 +148,22 @@ Page {
         }
         function onRemoteAppsFetched() {
             reloadApps()
+        }
+        function onSettingsChanged() {
+            requestV4Games()
+        }
+        function onV4CliFinished(requestId, ok, stdoutJson, error) {
+            if (requestId === "apps_list:" + activeListSeq) {
+                if (ok && stdoutJson) {
+                    try {
+                        var lg = JSON.parse(stdoutJson)
+                        v4GamesCache = (lg && lg.games) ? lg.games : []
+                        reloadApps()
+                    } catch (e) {}
+                }
+                return
+            }
+            gameSnapshotsDialog.handleV4Reply(requestId, ok, stdoutJson, error)
         }
     }
 
@@ -172,13 +210,17 @@ Page {
                 Button {
                     text: root.tr("V4_Rollback", "Restore Snapshot")
                     highlighted: true
+                    enabled: !gameSnapshotsDialog.actionBusy
                     onClicked: {
                         if (backend && rollbackConfirmDialog.targetApp && rollbackConfirmDialog.targetSnap) {
                             var app = rollbackConfirmDialog.targetApp
                             var snap = rollbackConfirmDialog.targetSnap
                             var v4Root = backend.localV4Root()
                             var dev = backend.deviceName()
-                            backend.runV4Cli("v4-rollback", [
+                            gameSnapshotsDialog.actionBusy = true
+                            v4ReqSeq += 1
+                            var reqId = "dlg_rollback:" + gameSnapshotsDialog.dialogSeq + ":" + v4ReqSeq
+                            backend.runV4CliAsync(reqId, "v4-rollback", [
                                 backend.providerName || "gdrive",
                                 gameSnapshotsDialog.resolvedSystem,
                                 gameSnapshotsDialog.resolvedProfile,
@@ -190,10 +232,8 @@ Page {
                                 dev,
                                 "linux"
                             ])
-                            backend.invalidateV4Cache()
                         }
                         rollbackConfirmDialog.close()
-                        gameSnapshotsDialog.reloadSnapshots()
                     }
                 }
             }
@@ -214,6 +254,9 @@ Page {
         property string resolvedSystem: "steam"
         property string resolvedProfile: ""
         property string infoMsg: ""
+        property int dialogSeq: 0
+        property bool loadingV4: false
+        property bool actionBusy: false
         title: targetApp ? targetApp.name : root.tr("GameDetails_Title", "Game Details")
         modal: true
         standardButtons: Dialog.Close
@@ -228,6 +271,7 @@ Page {
             achievements = []
             totalMins = 0; winMins = 0; linMins = 0; andMins = 0; lastPlayedUnix = 0
             infoMsg = ""
+            actionBusy = false
             open()
             reloadSnapshots()
         }
@@ -247,6 +291,13 @@ Page {
             return Math.floor(m / 60) + "h " + (m % 60) + "m"
         }
 
+        function startStateAndStatsFetch(prov, seq) {
+            backend.runV4CliAsync("dlg_state:" + seq, "v4-fetch-state",
+                [prov, resolvedSystem, resolvedProfile, String(targetApp.appId)])
+            backend.runV4CliAsync("dlg_stats:" + seq, "v4-get-stats",
+                [prov, resolvedSystem, resolvedProfile])
+        }
+
         function reloadSnapshots() {
             snapshots = []
             achievements = []
@@ -256,86 +307,136 @@ Page {
             var prov = backend.providerName || "gdrive"
             if (prov === "local" || prov === "folder") {
                 infoMsg = root.tr("GameDetails_SnapshotsRequireCloud", "Cloud v4 snapshots require a cloud provider (Google Drive, OneDrive, R2, or S3).")
+                loadingV4 = false
                 return
             }
 
-            // Resolve exact (system, profile) from v4-list-games if available
-            resolvedSystem = "steam"
-            resolvedProfile = backend.accountId || ""
-            try {
-                var lg = JSON.parse(backend.runV4Cli("v4-list-games", [prov]))
-                if (lg && lg.games) {
-                    for (var i = 0; i < lg.games.length; i++) {
-                        if (String(lg.games[i].game_id) === String(targetApp.appId)) {
-                            if (lg.games[i].system) resolvedSystem = lg.games[i].system
-                            if (lg.games[i].profile) resolvedProfile = lg.games[i].profile
-                            break
-                        }
-                    }
-                }
-            } catch (e) {}
+            dialogSeq += 1
+            var seq = dialogSeq
+            loadingV4 = true
+            resolvedSystem = (targetApp.system || "steam").toLowerCase()
+            resolvedProfile = targetApp.profile || backend.accountId || ""
 
-            // Load Snapshots
-            try {
-                var res = JSON.parse(backend.runV4Cli("v4-fetch-state", [prov, resolvedSystem, resolvedProfile, String(targetApp.appId)]))
-                if (res && res.error) {
-                    infoMsg = root.trf("GameDetails_V4Error", [res.error], "Cloud v4 error: " + res.error)
-                } else if (res && res.state && res.state.recent_snapshots && res.state.recent_snapshots.length > 0) {
-                    snapshots = res.state.recent_snapshots
-                } else {
-                    infoMsg = root.tr("GameDetails_NoSnapshots", "No Cloud v4 snapshots found for this game yet.\nSnapshots appear automatically after syncing on Cloud v4.")
+            // Check cached v4 games first to avoid an extra list round-trip when known.
+            for (var i = 0; i < v4GamesCache.length; i++) {
+                var cg = v4GamesCache[i]
+                if (String(cg.game_id) === String(targetApp.appId) &&
+                    (!targetApp.system || (cg.system || "steam").toLowerCase() === resolvedSystem)) {
+                    if (cg.system) resolvedSystem = cg.system.toLowerCase()
+                    if (cg.profile) resolvedProfile = cg.profile
+                    startStateAndStatsFetch(prov, seq)
+                    return
                 }
-            } catch (e) {
-                infoMsg = root.trf("GameDetails_LoadSnapshotsFailed", [String(e)], "Failed to load snapshots: " + e)
             }
 
-            // Load Playtime & Achievements from Cloud v4 stats
-            try {
-                var st = JSON.parse(backend.runV4Cli("v4-get-stats", [prov, resolvedSystem, resolvedProfile]))
-                var gObj = st && st.stats ? st.stats[String(targetApp.appId)] : null
-                if (gObj) {
-                    if (gObj.playtime) {
-                        totalMins = gObj.playtime.minutes_forever || 0
-                        winMins = gObj.playtime.windows || 0
-                        linMins = gObj.playtime.linux || 0
-                        andMins = gObj.playtime.android || 0
-                        lastPlayedUnix = gObj.playtime.last_played || 0
-                    }
-                    var achList = []
-                    if (gObj.achievements && !Array.isArray(gObj.achievements)) {
-                        for (var k in gObj.achievements) {
-                            var entry = gObj.achievements[k]
-                            achList.push({
-                                name: k,
-                                unlocked: !!entry.earned,
-                                ts: entry.earned_time || 0
-                            })
-                        }
-                    } else if (Array.isArray(gObj.achievements)) {
-                        for (var j = 0; j < gObj.achievements.length; j++) {
-                            var bucket = gObj.achievements[j]
-                            var bits = bucket.bits || 0
-                            var times = bucket.unlock_times || []
-                            var names = bucket.names || []
-                            for (var bit = 0; bit < 32; bit++) {
-                                var unlocked = (bits & (1 << bit)) !== 0
-                                var ts = times[bit] || 0
-                                if (!unlocked && ts === 0) continue
-                                achList.push({
-                                    name: names[bit] || ("Achievement #" + (bucket.stat_id || 0) + ":" + bit),
-                                    unlocked: unlocked,
-                                    ts: ts
-                                })
+            backend.runV4CliAsync("dlg_resolve:" + seq, "v4-list-games", [prov])
+        }
+
+        function handleV4Reply(requestId, ok, stdoutJson, error) {
+            var parts = requestId.split(":")
+            if (parts.length < 2) return
+            var kind = parts[0]
+            var seq = parseInt(parts[1], 10)
+            if (seq !== dialogSeq || !targetApp) return
+
+            if (kind === "dlg_resolve") {
+                if (ok && stdoutJson) {
+                    try {
+                        var lg = JSON.parse(stdoutJson)
+                        if (lg && lg.games) {
+                            v4GamesCache = lg.games
+                            for (var i = 0; i < lg.games.length; i++) {
+                                var g = lg.games[i]
+                                if (String(g.game_id) === String(targetApp.appId) &&
+                                    (!targetApp.system || (g.system || "steam").toLowerCase() === resolvedSystem)) {
+                                    if (g.system) resolvedSystem = g.system.toLowerCase()
+                                    if (g.profile) resolvedProfile = g.profile
+                                    break
+                                }
                             }
                         }
-                    }
-                    achList.sort(function(a, b) {
-                        if (b.unlocked !== a.unlocked) return b.unlocked ? 1 : -1
-                        return (b.ts || 0) - (a.ts || 0)
-                    })
-                    achievements = achList
+                    } catch (e) {}
                 }
-            } catch (e) {}
+                startStateAndStatsFetch(backend ? (backend.providerName || "gdrive") : "gdrive", seq)
+                return
+            }
+
+            if (kind === "dlg_state") {
+                loadingV4 = false
+                try {
+                    var res = stdoutJson ? JSON.parse(stdoutJson) : null
+                    if (res && res.error) {
+                        infoMsg = root.trf("GameDetails_V4Error", [res.error], "Cloud v4 error: " + res.error)
+                    } else if (res && res.state && res.state.recent_snapshots && res.state.recent_snapshots.length > 0) {
+                        snapshots = res.state.recent_snapshots
+                    } else if (!ok && error) {
+                        infoMsg = root.trf("GameDetails_LoadSnapshotsFailed", [error], "Failed to load snapshots: " + error)
+                    } else {
+                        infoMsg = root.tr("GameDetails_NoSnapshots", "No Cloud v4 snapshots found for this game yet.\nSnapshots appear automatically after syncing on Cloud v4.")
+                    }
+                } catch (e) {
+                    infoMsg = root.trf("GameDetails_LoadSnapshotsFailed", [String(e)], "Failed to load snapshots: " + e)
+                }
+                return
+            }
+
+            if (kind === "dlg_stats") {
+                if (!ok || !stdoutJson) return
+                try {
+                    var st = JSON.parse(stdoutJson)
+                    var gObj = st && st.stats ? st.stats[String(targetApp.appId)] : null
+                    if (gObj) {
+                        if (gObj.playtime) {
+                            totalMins = gObj.playtime.minutes_forever || 0
+                            winMins = gObj.playtime.windows || 0
+                            linMins = gObj.playtime.linux || 0
+                            andMins = gObj.playtime.android || 0
+                            lastPlayedUnix = gObj.playtime.last_played || 0
+                        }
+                        var achList = []
+                        if (gObj.achievements && !Array.isArray(gObj.achievements)) {
+                            for (var k in gObj.achievements) {
+                                var entry = gObj.achievements[k]
+                                achList.push({
+                                    name: k,
+                                    unlocked: !!entry.earned,
+                                    ts: entry.earned_time || 0
+                                })
+                            }
+                        } else if (Array.isArray(gObj.achievements)) {
+                            for (var j = 0; j < gObj.achievements.length; j++) {
+                                var bucket = gObj.achievements[j]
+                                var bits = bucket.bits || 0
+                                var times = bucket.unlock_times || []
+                                var names = bucket.names || []
+                                for (var bit = 0; bit < 32; bit++) {
+                                    var unlocked = (bits & (1 << bit)) !== 0
+                                    var ts = times[bit] || 0
+                                    if (!unlocked && ts === 0) continue
+                                    achList.push({
+                                        name: names[bit] || ("Achievement #" + (bucket.stat_id || 0) + ":" + bit),
+                                        unlocked: unlocked,
+                                        ts: ts
+                                    })
+                                }
+                            }
+                        }
+                        achList.sort(function(a, b) {
+                            if (b.unlocked !== a.unlocked) return b.unlocked ? 1 : -1
+                            return (b.ts || 0) - (a.ts || 0)
+                        })
+                        achievements = achList
+                    }
+                } catch (e) {}
+                return
+            }
+
+            if (kind === "dlg_pin" || kind === "dlg_rollback") {
+                actionBusy = false
+                if (kind === "dlg_rollback" && backend)
+                    backend.invalidateV4Cache()
+                reloadSnapshots()
+            }
         }
 
         ColumnLayout {
@@ -556,9 +657,13 @@ Page {
                             }
                             Button {
                                 text: modelData.pinned ? root.tr("Android_Unpin", "Unpin") : root.tr("Android_Pin", "Pin")
+                                enabled: !gameSnapshotsDialog.actionBusy
                                 onClicked: {
                                     if (!backend || !gameSnapshotsDialog.targetApp) return
-                                    backend.runV4Cli("v4-pin-snapshot", [
+                                    gameSnapshotsDialog.actionBusy = true
+                                    v4ReqSeq += 1
+                                    var reqId = "dlg_pin:" + gameSnapshotsDialog.dialogSeq + ":" + v4ReqSeq
+                                    backend.runV4CliAsync(reqId, "v4-pin-snapshot", [
                                         backend.providerName || "gdrive",
                                         gameSnapshotsDialog.resolvedSystem,
                                         gameSnapshotsDialog.resolvedProfile,
@@ -566,11 +671,11 @@ Page {
                                         String(modelData.cn),
                                         modelData.pinned ? "0" : "1"
                                     ])
-                                    gameSnapshotsDialog.reloadSnapshots()
                                 }
                             }
                             Button {
                                 text: root.tr("V4_Rollback", "Restore Snapshot")
+                                enabled: !gameSnapshotsDialog.actionBusy
                                 onClicked: {
                                     rollbackConfirmDialog.targetApp = gameSnapshotsDialog.targetApp
                                     rollbackConfirmDialog.targetSnap = modelData
@@ -658,7 +763,7 @@ Page {
             Label {
                 text: {
                     var provider = backend ? backend.providerName : "local"
-                    if (provider === "gdrive" || provider === "onedrive" || provider === "r2")
+                    if (provider === "gdrive" || provider === "onedrive" || provider === "r2" || provider === "s3")
                         return "The cloud copy in " + formatProviderName(provider) + " will also be deleted."
                     return ""
                 }
@@ -701,7 +806,6 @@ Page {
                             backend.deleteAppData(deleteDialog.targetApp.appId)
                         }
                         deleteDialog.close()
-                        reloadApps()
                     }
                 }
             }
@@ -826,6 +930,7 @@ Page {
                             backend.refreshStatus()
                             backend.fetchRemoteApps()
                         }
+                        requestV4Games()
                         reloadApps()
                     }
                 }
@@ -987,6 +1092,11 @@ Page {
                             Label {
                                 text: "Not downloaded locally  •  Will download on next game launch"
                                 opacity: 0.5
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: gameSnapshotsDialog.openForApp(modelData)
                             }
                         }
 

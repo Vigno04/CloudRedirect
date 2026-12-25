@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import com.cloudredirect.nativecore.OkHttpCloudRedirectBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeUnit
  */
 class OAuthProviderService(
     private val context: Context,
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = OkHttpCloudRedirectBridge.SHARED_CLIENT.newBuilder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -50,6 +51,19 @@ class OAuthProviderService(
         private const val ONEDRIVE_TOKEN_URL =
             "https://login.microsoftonline.com/common/oauth2/v2.0/token"
         private const val ONEDRIVE_PORT = 53682
+
+        internal fun htmlEscape(raw: String): String = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '"' -> append("&quot;")
+                    '\'' -> append("&#39;")
+                    else -> append(ch)
+                }
+            }
+        }
     }
 
     private val prefs = context.getSharedPreferences("cloudredirect_oauth", Context.MODE_PRIVATE)
@@ -111,59 +125,59 @@ class OAuthProviderService(
                     context.getString(com.cloudredirect.app.R.string.android_oauth_unsupported)
                 }
 
-            val state = randomUrlSafe(24)
-            val verifier = randomUrlSafe(48)
-            val challengeBytes = MessageDigest.getInstance("SHA-256")
-                .digest(verifier.toByteArray(Charsets.US_ASCII))
-            val challenge = Base64.encodeToString(
-                challengeBytes,
-                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-            )
+                val state = randomUrlSafe(24)
+                val verifier = randomUrlSafe(48)
+                val challengeBytes = MessageDigest.getInstance("SHA-256")
+                    .digest(verifier.toByteArray(Charsets.US_ASCII))
+                val challenge = Base64.encodeToString(
+                    challengeBytes,
+                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                )
 
-            val port = if (lower == "onedrive") ONEDRIVE_PORT else 0
-            val server = ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))
-            server.soTimeout = 180_000
+                val port = if (lower == "onedrive") ONEDRIVE_PORT else 0
+                val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
+                server.soTimeout = 180_000
 
-            try {
-                val actualPort = server.localPort
-                val redirectUri = if (lower == "onedrive") {
-                    "http://localhost:$actualPort/callback"
-                } else {
-                    "http://127.0.0.1:$actualPort/callback"
+                try {
+                    val actualPort = server.localPort
+                    val redirectUri = if (lower == "onedrive") {
+                        "http://localhost:$actualPort/callback"
+                    } else {
+                        "http://127.0.0.1:$actualPort/callback"
+                    }
+
+                    val authUrl = if (lower == "onedrive") {
+                        "$ONEDRIVE_AUTH_URL?client_id=${URLEncoder.encode(ONEDRIVE_CLIENT_ID, "UTF-8")}" +
+                            "&redirect_uri=${URLEncoder.encode(redirectUri, "UTF-8")}" +
+                            "&response_type=code&scope=${URLEncoder.encode(ONEDRIVE_SCOPE, "UTF-8")}" +
+                            "&prompt=consent&state=${URLEncoder.encode(state, "UTF-8")}" +
+                            "&code_challenge=$challenge&code_challenge_method=S256"
+                    } else {
+                        val cid = effectiveGDriveClientId()
+                        val scope = if (getCustomGDriveClientId().isNotBlank()) GDRIVE_SCOPE_CUSTOM else GDRIVE_SCOPE_DEFAULT
+                        "$GDRIVE_AUTH_URL?client_id=${URLEncoder.encode(cid, "UTF-8")}" +
+                            "&redirect_uri=${URLEncoder.encode(redirectUri, "UTF-8")}" +
+                            "&response_type=code&scope=${URLEncoder.encode(scope, "UTF-8")}" +
+                            "&access_type=offline&prompt=consent&state=${URLEncoder.encode(state, "UTF-8")}" +
+                            "&code_challenge=$challenge&code_challenge_method=S256"
+                    }
+
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+
+                    val code = waitForCallback(server, state)
+                        ?: throw IllegalStateException(
+                            context.getString(com.cloudredirect.app.R.string.android_oauth_cancelled_or_expired)
+                        )
+
+                    val tokenJson = exchangeCode(lower, code, redirectUri, verifier)
+                    saveCredentialsAndConfig(lower, "tokens_$lower.json", tokenJson)
+                    context.getString(com.cloudredirect.app.R.string.android_oauth_login_completed, lower.uppercase())
+                } finally {
+                    runCatching { server.close() }
                 }
-
-                val authUrl = if (lower == "onedrive") {
-                    "$ONEDRIVE_AUTH_URL?client_id=${URLEncoder.encode(ONEDRIVE_CLIENT_ID, "UTF-8")}" +
-                        "&redirect_uri=${URLEncoder.encode(redirectUri, "UTF-8")}" +
-                        "&response_type=code&scope=${URLEncoder.encode(ONEDRIVE_SCOPE, "UTF-8")}" +
-                        "&prompt=consent&state=${URLEncoder.encode(state, "UTF-8")}" +
-                        "&code_challenge=$challenge&code_challenge_method=S256"
-                } else {
-                    val cid = effectiveGDriveClientId()
-                    val scope = if (getCustomGDriveClientId().isNotBlank()) GDRIVE_SCOPE_CUSTOM else GDRIVE_SCOPE_DEFAULT
-                    "$GDRIVE_AUTH_URL?client_id=${URLEncoder.encode(cid, "UTF-8")}" +
-                        "&redirect_uri=${URLEncoder.encode(redirectUri, "UTF-8")}" +
-                        "&response_type=code&scope=${URLEncoder.encode(scope, "UTF-8")}" +
-                        "&access_type=offline&prompt=consent&state=${URLEncoder.encode(state, "UTF-8")}" +
-                        "&code_challenge=$challenge&code_challenge_method=S256"
-                }
-
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-
-                val code = waitForCallback(server, state)
-                    ?: throw IllegalStateException(
-                        context.getString(com.cloudredirect.app.R.string.android_oauth_cancelled_or_expired)
-                    )
-
-                val tokenJson = exchangeCode(lower, code, redirectUri, verifier)
-                saveCredentialsAndConfig(lower, "tokens_$lower.json", tokenJson)
-                context.getString(com.cloudredirect.app.R.string.android_oauth_login_completed, lower.uppercase())
-            } finally {
-                runCatching { server.close() }
-            }
             }
         }
     }
@@ -334,7 +348,7 @@ class OAuthProviderService(
     private fun saveCredentialsAndConfig(provider: String, fileName: String, credJson: JSONObject) {
         val crDir = File(context.filesDir, "CloudRedirect").apply { mkdirs() }
         val tokenFile = File(crDir, fileName)
-        tokenFile.writeText(credJson.toString(2), Charsets.UTF_8)
+        V4CloudClient.writeTextAtomically(tokenFile, credJson.toString(2), ownerOnly = true)
 
         val configFile = File(crDir, "config.json")
         val cfg = if (configFile.exists()) {
@@ -346,15 +360,26 @@ class OAuthProviderService(
         val tokenPaths = cfg.optJSONObject("token_paths") ?: JSONObject()
         tokenPaths.put(provider, tokenFile.absolutePath)
         cfg.put("token_paths", tokenPaths)
-        configFile.writeText(cfg.toString(2), Charsets.UTF_8)
+        V4CloudClient.writeTextAtomically(configFile, cfg.toString(2), ownerOnly = true)
     }
 
     private fun waitForCallback(server: ServerSocket, expectedState: String): String? {
-        while (true) {
+        val deadlineMs = System.currentTimeMillis() + 180_000L
+        while (System.currentTimeMillis() < deadlineMs) {
+            val remaining = (deadlineMs - System.currentTimeMillis()).toInt().coerceAtLeast(1000)
+            server.soTimeout = remaining
             server.accept().use { sock ->
+                sock.soTimeout = 15_000
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
-                val reqLine = reader.readLine() ?: return null
-                val path = reqLine.split(" ").getOrNull(1).orEmpty()
+                val reqLine = reader.readLine() ?: return@use
+                val parts = reqLine.split(" ")
+                if (parts.size < 2 || parts[0] != "GET") {
+                    val out = sock.getOutputStream()
+                    out.write("HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.flush()
+                    return@use
+                }
+                val path = parts[1]
                 if (!path.startsWith("/callback")) {
                     val out = sock.getOutputStream()
                     out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
@@ -365,19 +390,34 @@ class OAuthProviderService(
                 val params = query.split("&").mapNotNull { part ->
                     val idx = part.indexOf('=')
                     if (idx <= 0) null
-                    else URLDecoder.decode(part.substring(0, idx), "UTF-8") to
-                        URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                    else runCatching {
+                        URLDecoder.decode(part.substring(0, idx), "UTF-8") to
+                            URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                    }.getOrNull()
                 }.toMap()
 
                 val stateOk = params["state"] == expectedState
-                val code = if (stateOk) params["code"] else null
-                val okTitle = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_title)
-                val okBody = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_body)
-                val failTitle = context.getString(com.cloudredirect.app.R.string.android_oauth_callback_fail_title)
+                val okTitle = htmlEscape(context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_title))
+                val okBody = htmlEscape(context.getString(com.cloudredirect.app.R.string.android_oauth_callback_ok_body))
+                val failTitle = htmlEscape(context.getString(com.cloudredirect.app.R.string.android_oauth_callback_fail_title))
+
+                // Ignore stale/stray requests with mismatched state without aborting the active OAuth session.
+                if (!stateOk) {
+                    val html = "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$failTitle</h2><p>state_mismatch</p></body></html>"
+                    val bytes = html.toByteArray(Charsets.UTF_8)
+                    val out = sock.getOutputStream()
+                    out.write(("HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                    out.write(bytes)
+                    out.flush()
+                    return@use
+                }
+
+                val code = params["code"]
+                val safeErr = htmlEscape(params["error"] ?: "authorization_failed")
                 val html = if (!code.isNullOrEmpty()) {
                     "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$okTitle</h2><p>$okBody</p></body></html>"
                 } else {
-                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$failTitle</h2><p>${params["error"] ?: "state_mismatch"}</p></body></html>"
+                    "<html><body style='font-family:sans-serif;background:#121212;color:#fff;text-align:center;padding:48px'><h2>$failTitle</h2><p>$safeErr</p></body></html>"
                 }
                 val bytes = html.toByteArray(Charsets.UTF_8)
                 val out = sock.getOutputStream()
@@ -389,6 +429,7 @@ class OAuthProviderService(
                 return code
             }
         }
+        return null
     }
 
     private fun randomUrlSafe(len: Int): String {

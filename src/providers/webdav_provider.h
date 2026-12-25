@@ -71,7 +71,8 @@ private:
     // 网络错误不阻断初始化，等真正读写时再暴露。
     void ProbeCapabilities();
 
-    std::unique_ptr<IHttpTransport> m_transport;
+    mutable std::mutex m_transportMtx;
+    std::shared_ptr<IHttpTransport> m_transport;
 
     std::string m_baseUrl;           // scheme://authority/path/（带尾斜杠）
     std::string m_basePathDecoded;   // base 路径解码值（用于匹配 href）

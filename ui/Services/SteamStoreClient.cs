@@ -305,65 +305,66 @@ internal sealed class SteamStoreClient : IDisposable
     private async Task<Dictionary<uint, StoreAppInfo>> FetchFromApiAsync(List<uint> appIds)
     {
         var result = new Dictionary<uint, StoreAppInfo>();
+        const int MaxBatchSize = 50; // Stay well below HTTP 414 URI length limits
 
-        try
+        foreach (var batch in appIds.Chunk(MaxBatchSize))
         {
-            // Build the request JSON -- batch all IDs in one call
-            var ids = appIds.Select(id => new { appid = id }).ToArray();
-            var requestObj = new
+            try
             {
-                ids,
-                context = new { language = "english", country_code = "US" },
-                data_request = new { include_basic_info = true, include_assets = true }
-            };
-
-            var inputJson = JsonSerializer.Serialize(requestObj);
-            var encoded = Uri.EscapeDataString(inputJson);
-            var url = $"https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json={encoded}";
-
-            var resp = await _http.GetAsync(url).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-                return result;
-
-            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
-
-            if (!doc.RootElement.TryGetProperty("response", out var response))
-                return result;
-            if (!response.TryGetProperty("store_items", out var items))
-                return result;
-
-            foreach (var item in items.EnumerateArray())
-            {
-                if (!item.TryGetProperty("appid", out var appIdEl))
-                    continue;
-
-                uint appId = appIdEl.GetUInt32();
-
-                var info = new StoreAppInfo
+                var ids = batch.Select(id => new { appid = id }).ToArray();
+                var requestObj = new
                 {
-                    FetchedUtc = DateTime.UtcNow
+                    ids,
+                    context = new { language = "english", country_code = "US" },
+                    data_request = new { include_basic_info = true, include_assets = true }
                 };
 
-                // Name
-                if (item.TryGetProperty("name", out var nameEl))
-                    info.Name = nameEl.GetString() ?? "";
+                var inputJson = JsonSerializer.Serialize(requestObj);
+                var encoded = Uri.EscapeDataString(inputJson);
+                var url = $"https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json={encoded}";
 
-                // Header image URL: assets.header can be "header.jpg" (old) or "{hash}/header.jpg" (new)
-                if (item.TryGetProperty("assets", out var assets) &&
-                    assets.TryGetProperty("header", out var headerEl))
+                using var resp = await _http.GetAsync(url).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    continue;
+
+                var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(body);
+
+                if (!doc.RootElement.TryGetProperty("response", out var response))
+                    continue;
+                if (!response.TryGetProperty("store_items", out var items))
+                    continue;
+
+                foreach (var item in items.EnumerateArray())
                 {
-                    var header = headerEl.GetString();
-                    if (!string.IsNullOrEmpty(header))
-                        info.HeaderUrl = $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/{header}";
-                }
+                    if (!item.TryGetProperty("appid", out var appIdEl))
+                        continue;
 
-                result[appId] = info;
+                    uint appId = appIdEl.GetUInt32();
+
+                    var info = new StoreAppInfo
+                    {
+                        FetchedUtc = DateTime.UtcNow
+                    };
+
+                    if (item.TryGetProperty("name", out var nameEl))
+                        info.Name = nameEl.GetString() ?? "";
+
+                    if (item.TryGetProperty("assets", out var assets) &&
+                        assets.TryGetProperty("header", out var headerEl))
+                    {
+                        var header = headerEl.GetString();
+                        if (!string.IsNullOrEmpty(header))
+                            info.HeaderUrl = $"https://shared.steamstatic.com/store_item_assets/steam/apps/{appId}/{header}";
+                    }
+
+                    result[appId] = info;
+                }
             }
-        }
-        catch
-        {
-            // Network/parse failures are non-fatal -- we just don't get names
+            catch
+            {
+                // Network/parse failures are non-fatal -- continue remaining batches
+            }
         }
 
         return result;
@@ -408,6 +409,7 @@ internal sealed class SteamStoreClient : IDisposable
 
     private async Task SaveDiskCacheAsync()
     {
+        await _diskLock.WaitAsync().ConfigureAwait(false);
         try
         {
             var cache = new StoreCache
@@ -420,11 +422,15 @@ internal sealed class SteamStoreClient : IDisposable
                 Directory.CreateDirectory(dir);
 
             var json = JsonSerializer.Serialize(cache, StoreCacheJsonContext.Default.StoreCache);
-            await File.WriteAllTextAsync(CachePath, json).ConfigureAwait(false);
+            FileUtils.AtomicWriteAllText(CachePath, json);
         }
         catch
         {
             // Non-fatal
+        }
+        finally
+        {
+            _diskLock.Release();
         }
     }
 

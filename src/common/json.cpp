@@ -1,6 +1,8 @@
 #include "json.h"
+#include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <limits>
 
 namespace Json {
 
@@ -29,6 +31,14 @@ size_t Value::size() const {
     if (type == Type::Array) return arrVal.size();
     if (type == Type::Object) return objVal.size();
     return 0;
+}
+
+int64_t Value::integer() const {
+    if (!std::isfinite(numVal)) return 0;
+    // 2^63 (9223372036854775808.0) is exact in IEEE-754 double; INT64_MAX rounds up to 2^63.
+    if (numVal >= 9223372036854775808.0) return (std::numeric_limits<int64_t>::max)();
+    if (numVal < -9223372036854775808.0) return (std::numeric_limits<int64_t>::min)();
+    return static_cast<int64_t>(numVal);
 }
 
 // recursive descent parser
@@ -250,8 +260,10 @@ static void StringifyImpl(const Value& val, std::string& out, int depth) {
         case Type::Null: out += "null"; break;
         case Type::Bool: out += val.boolVal ? "true" : "false"; break;
         case Type::Number: {
-            if (val.numVal == (double)(int64_t)val.numVal &&
-                val.numVal >= -1e15 && val.numVal <= 1e15) {
+            if (!std::isfinite(val.numVal)) {
+                out += "null";
+            } else if (val.numVal >= -1e15 && val.numVal <= 1e15 &&
+                       val.numVal == static_cast<double>(static_cast<int64_t>(val.numVal))) {
                 char buf[32];
                 snprintf(buf, sizeof(buf), "%lld", (long long)(int64_t)val.numVal);
                 out += buf;

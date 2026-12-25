@@ -16,10 +16,6 @@ void SetYieldHook(YieldHook hook);
 // from inside the hook itself. YieldNow no-ops until a hook is re-registered.
 void DisableYieldHook();
 
-// True if a yield hook is installed, i.e. running under Steam. Callers use this to
-// pick a yield-poll wait over a hard join.
-bool HasYieldHook();
-
 // One cooperative yield (safe no-op without hook or outside coroutine).
 void YieldNow();
 

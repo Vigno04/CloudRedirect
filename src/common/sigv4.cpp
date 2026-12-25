@@ -108,12 +108,18 @@ SignResult Sign(const SignInput& in) {
 
 void FormatSigV4Time(int64_t unixSeconds, std::string& outAmzDate,
                      std::string& outDateStamp) {
-    time_t t = (time_t)unixSeconds;
-    struct tm g;
+    time_t t = (unixSeconds >= 0) ? (time_t)unixSeconds : (time_t)0;
+    struct tm g{};
 #ifdef _WIN32
-    gmtime_s(&g, &t);
+    if (gmtime_s(&g, &t) != 0) {
+        t = 0;
+        gmtime_s(&g, &t);
+    }
 #else
-    gmtime_r(&t, &g);
+    if (!gmtime_r(&t, &g)) {
+        t = 0;
+        gmtime_r(&t, &g);
+    }
 #endif
     char amz[32], ds[16];
     std::strftime(amz, sizeof(amz), "%Y%m%dT%H%M%SZ", &g);

@@ -20,9 +20,12 @@
   <url type="homepage">https://github.com/Vigno04/CloudRedirect</url>
   <url type="bugtracker">https://github.com/Vigno04/CloudRedirect/issues</url>
   
-  <developer_name>Davide Vignali (Vigno04)</developer_name>
+  <developer id="io.github.vigno04">
+    <name>Davide Vignali (Vigno04)</name>
+  </developer>
   
   <provides>
+    <binary>cloud-redirect-ui-wrapper</binary>
     <binary>cloud-redirect-ui</binary>
   </provides>
   
@@ -38,6 +41,21 @@
   <content_rating type="oars-1.1" />
   
   <releases>
+    <release version="4.2.0" date="2026-12-25">
+      <description>
+        <p>Cross-platform security hardening, hot-path performance optimizations, modular C++ and Android UI architecture, and expanded test coverage.</p>
+      </description>
+    </release>
+    <release version="4.1.6" date="2026-12-23">
+      <description>
+        <p>CloudRedirect v4 multi-system cloud save engine, snapshot timeline, Desktop Bridge, and reliability hardening.</p>
+      </description>
+    </release>
+    <release version="4.0.0" date="2026-12-01">
+      <description>
+        <p>Unified v4 engine with content-addressed snapshots, multi-system support, and resumable v3 to v4 migration.</p>
+      </description>
+    </release>
     <release version="2.6.5" date="2026-08-18" />
     <release version="2.6.4" date="2026-08-06" />
     <release version="2.6.3" date="2026-07-22" />
@@ -58,10 +76,6 @@
       </description>
     </release>
   </releases>
-  
-  <screenshots>
-    <!-- Add screenshots when available -->
-  </screenshots>
   
   <keywords>
     <keyword>steam</keyword>

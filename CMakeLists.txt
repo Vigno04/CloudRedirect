@@ -7,7 +7,13 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Parse source files as UTF-8 under MSVC to prevent codepage misinterpretation and suppress C4819.
 if(MSVC)
-    add_compile_options(/utf-8)
+    add_compile_options(/utf-8 /GS)
+    add_link_options(/DYNAMICBASE /NXCOMPAT)
+else()
+    add_compile_options(-fstack-protector-strong)
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT ANDROID)
+        add_compile_definitions(_FORTIFY_SOURCE=2)
+    endif()
 endif()
 
 # ── Read version from Version.props ─────────────────────────────────────
@@ -80,6 +86,23 @@ endif()
 
 set(CR_SO_VERSION "${CR_RELEASE_VERSION}+${GIT_SHA}")
 
+# ── Vendored third-party libraries ──────────────────────────────────────
+
+add_library(miniz STATIC
+    third_party/miniz/miniz.c
+    third_party/miniz/miniz_tdef.c
+    third_party/miniz/miniz_tinfl.c
+    third_party/miniz/miniz_zip.c
+)
+target_include_directories(miniz PUBLIC "${CMAKE_SOURCE_DIR}/third_party/miniz")
+target_compile_definitions(miniz PUBLIC MINIZ_NO_STDIO)
+if(NOT WIN32 AND NOT ANDROID)
+    target_compile_definitions(miniz PRIVATE _FILE_OFFSET_BITS=64)
+    if(LINUX_32BIT)
+        target_compile_options(miniz PRIVATE -m32)
+    endif()
+endif()
+
 # ── Common sources (platform-agnostic) ──────────────────────────────────
 
 set(COMMON_SOURCES
@@ -87,7 +110,6 @@ set(COMMON_SOURCES
     src/common/json.cpp
     src/common/coop_yield.cpp
     src/common/vdf.cpp
-    src/common/remotecache_repair.cpp
     src/common/manifest_store.cpp
     src/common/app_state.cpp
     src/common/telemetry.cpp
@@ -95,9 +117,12 @@ set(COMMON_SOURCES
     src/common/batch_tracker.cpp
     src/common/cloud_staging.cpp
     src/common/pending_ops_journal.cpp
+    src/common/cloud_quota_policy.cpp
     src/common/rpc_handlers.cpp
     src/common/batch_merge.cpp
     src/common/cloud_work_queue.cpp
+    src/common/conflict_backup.cpp
+    src/common/cloud_provider_factory.cpp
     src/common/cloud_storage.cpp
     src/common/local_storage.cpp
     src/common/local_metadata_store.cpp
@@ -110,12 +135,9 @@ set(COMMON_SOURCES
     src/common/steam_kv_injector.cpp
     src/common/parental_bypass.cpp
     src/common/metadata_sync.cpp
+    src/common/stats_merge.cpp
     src/common/stats_store.cpp
     src/common/stats_handlers.cpp
-    src/common/miniz.c
-    src/common/miniz_tdef.c
-    src/common/miniz_tinfl.c
-    src/common/miniz_zip.c
     src/common/v4/v4_format.cpp
     src/common/v4/v4_sync_engine.cpp
     src/common/v4/v4_bridge.cpp
@@ -143,6 +165,8 @@ if(WIN32)
         src/platform/win/dllmain.cpp
         "${CMAKE_CURRENT_BINARY_DIR}/version.rc"
         src/platform/win/cr_api.cpp
+        src/platform/win/auto_updater.cpp
+        src/platform/win/lua_sync.cpp
         src/platform/win/cloud_intercept.cpp
         src/platform/win/sig_scanner.cpp
         src/platform/win/sc_resolver.cpp
@@ -156,6 +180,7 @@ if(WIN32)
 elseif(ANDROID)
     set(ANDROID_COMMON_SOURCES ${COMMON_SOURCES})
     list(REMOVE_ITEM ANDROID_COMMON_SOURCES
+        src/common/cloud_quota_policy.cpp
         src/common/rpc_handlers.cpp
         src/common/stats_handlers.cpp
         src/common/steam_kv_injector.cpp
@@ -167,7 +192,6 @@ elseif(ANDROID)
         src/platform/android/token_store_android.cpp
         src/platform/android/jni_bridge.cpp
         src/platform/linux/http_util.cpp
-        src/platform/linux/file_util.cpp
         src/platform/linux/platform_linux.cpp
     )
 else()
@@ -185,7 +209,6 @@ else()
         src/platform/linux/http_server.cpp
         src/platform/linux/http_util.cpp
         src/platform/linux/platform_linux.cpp
-        src/platform/linux/file_util.cpp
     )
 endif()
 
@@ -206,13 +229,12 @@ if(ANDROID)
     )
 
     target_compile_definitions(cloud_redirect_android PRIVATE
-        MINIZ_NO_STDIO
         CR_VERSION_STRING="${CR_SO_VERSION}"
         CR_RELEASE_VERSION="${CR_RELEASE_VERSION}"
     )
 
     find_library(ANDROID_LOG_LIB log)
-    target_link_libraries(cloud_redirect_android PRIVATE ${ANDROID_LOG_LIB})
+    target_link_libraries(cloud_redirect_android PRIVATE miniz ${ANDROID_LOG_LIB})
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         target_link_options(cloud_redirect_android PRIVATE -s)
     endif()
@@ -231,10 +253,10 @@ else()
     )
 
     target_compile_definitions(cloud_redirect PRIVATE
-        MINIZ_NO_STDIO
         CR_VERSION_STRING="${CR_SO_VERSION}"
         CR_RELEASE_VERSION="${CR_RELEASE_VERSION}"
     )
+    target_link_libraries(cloud_redirect PRIVATE miniz)
 endif()
 
 if(WIN32)
@@ -268,16 +290,17 @@ elseif(NOT ANDROID)
         target_link_options(cloud_redirect PRIVATE -m32)
         target_link_libraries(cloud_redirect PRIVATE atomic)
         # Fix multilib include path for i686 libstdc++ headers on Fedora
-        # Try to detect GCC version for correct path
         execute_process(
             COMMAND ${CMAKE_CXX_COMPILER} -dumpversion
             OUTPUT_VARIABLE GCC_VERSION
             OUTPUT_STRIP_TRAILING_WHITESPACE
         )
         string(REGEX MATCH "^[0-9]+" GCC_MAJOR "${GCC_VERSION}")
-        target_include_directories(cloud_redirect SYSTEM BEFORE PRIVATE
-            /usr/include/c++/${GCC_MAJOR}/i686-redhat-linux
-        )
+        if(EXISTS "/usr/include/c++/${GCC_MAJOR}/i686-redhat-linux")
+            target_include_directories(cloud_redirect SYSTEM BEFORE PRIVATE
+                /usr/include/c++/${GCC_MAJOR}/i686-redhat-linux
+            )
+        endif()
     elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
         # Cross-compiling 32-bit on 64-bit: find the multilib atomic
         find_library(LIBATOMIC_32 NAMES atomic
@@ -295,7 +318,8 @@ elseif(NOT ANDROID)
             target_link_libraries(cloud_redirect PRIVATE atomic)
         endif()
     endif()
-    # Strip in release
+    # Hardening & strip in release
+    target_link_options(cloud_redirect PRIVATE -Wl,-z,relro,-z,now)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         target_link_options(cloud_redirect PRIVATE -s)
     endif()
@@ -305,6 +329,7 @@ elseif(NOT ANDROID)
         src/platform/linux/cli_main.cpp
     )
     target_link_libraries(cloud_redirect_cli PRIVATE dl)
+    target_link_options(cloud_redirect_cli PRIVATE -Wl,-z,relro,-z,now)
     if(LINUX_32BIT)
         target_compile_options(cloud_redirect_cli PRIVATE -m32)
         target_link_options(cloud_redirect_cli PRIVATE -m32)
@@ -320,220 +345,123 @@ endif()
 if(NOT ANDROID)
 enable_testing()
 
-if(EXISTS ${CMAKE_SOURCE_DIR}/tests/autocloud_native_tests.cpp)
-    add_compile_definitions(CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
-    if(WIN32)
-        add_executable(autocloud_native_tests
-            tests/autocloud_native_tests.cpp
-            src/common/local_storage.cpp
-            src/common/local_metadata_store.cpp
-        src/common/autocloud_scan.cpp
-        src/common/vdf.cpp
-            src/platform/win/log.cpp
-            src/platform/win/platform_win.cpp
-        )
-        target_include_directories(autocloud_native_tests PRIVATE src/common src/platform/win)
-        target_compile_definitions(autocloud_native_tests PRIVATE CLOUDREDIRECT_TESTING)
-        target_link_libraries(autocloud_native_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
-        add_test(NAME autocloud_native_tests COMMAND autocloud_native_tests)
-
-        add_executable(legacy_metadata_cleanup_tests
-            tests/legacy_metadata_cleanup_tests.cpp
-            src/common/legacy_metadata_cleanup.cpp
-            src/platform/win/log.cpp
-            src/platform/win/platform_win.cpp
-        )
-        target_include_directories(legacy_metadata_cleanup_tests PRIVATE src/common src/platform/win)
-        target_compile_definitions(legacy_metadata_cleanup_tests PRIVATE CLOUDREDIRECT_TESTING)
-        target_link_libraries(legacy_metadata_cleanup_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
-        add_test(NAME legacy_metadata_cleanup_tests COMMAND legacy_metadata_cleanup_tests)
-    endif()
-
-    add_executable(remotecache_repair_tests
-        tests/remotecache_repair_tests.cpp
-        src/common/remotecache_repair.cpp
-        src/common/vdf.cpp
-    )
-    target_include_directories(remotecache_repair_tests PRIVATE src/common)
-    add_test(NAME remotecache_repair_tests COMMAND remotecache_repair_tests)
-
-    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/sigv4_tests.cpp)
-        add_executable(sigv4_tests
-            tests/sigv4_tests.cpp
-            src/common/sigv4.cpp
-            src/common/sha256_hmac.cpp
-        )
-        target_include_directories(sigv4_tests PRIVATE src/common)
-        add_test(NAME sigv4_tests COMMAND sigv4_tests)
-    endif()
-
-    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/r2_provider_tests.cpp)
-        add_executable(r2_provider_tests
-            tests/r2_provider_tests.cpp
-            src/providers/s3_provider.cpp
-            src/providers/r2_provider.cpp
-            src/common/sigv4.cpp
-            src/common/sha256_hmac.cpp
-        )
-        target_include_directories(r2_provider_tests PRIVATE src/common src/providers)
-        if(WIN32)
-            target_include_directories(r2_provider_tests PRIVATE src/platform/win)
-            target_sources(r2_provider_tests PRIVATE
-                src/platform/win/http_util.cpp
-                src/platform/win/log.cpp
-                src/platform/win/platform_win.cpp)
-        else()
-            target_include_directories(r2_provider_tests PRIVATE src/platform/linux)
-            target_sources(r2_provider_tests PRIVATE
-                src/platform/linux/http_util.cpp
-                src/platform/linux/log.cpp
-                src/platform/linux/platform_linux.cpp)
-        endif()
-        add_test(NAME r2_provider_tests COMMAND r2_provider_tests)
-    endif()
-
-    add_executable(rpc_handlers_tests
-        tests/rpc_handlers_tests.cpp
-        src/common/protobuf.cpp
-    )
-    target_include_directories(rpc_handlers_tests PRIVATE src/common)
-    add_test(NAME rpc_handlers_tests COMMAND rpc_handlers_tests)
-
-    add_executable(batch_merge_tests
-        tests/batch_merge_tests.cpp
-        src/common/batch_merge.cpp
-    )
-    target_include_directories(batch_merge_tests PRIVATE src/common)
-    add_test(NAME batch_merge_tests COMMAND batch_merge_tests)
-
-    add_executable(cloud_staging_tests
-        tests/cloud_staging_tests.cpp
-        src/common/cloud_staging.cpp
-    )
-    target_include_directories(cloud_staging_tests PRIVATE src/common)
-    if(WIN32)
-        target_include_directories(cloud_staging_tests PRIVATE src/platform/win)
-    else()
-        target_include_directories(cloud_staging_tests PRIVATE src/platform/linux)
-    endif()
-    add_test(NAME cloud_staging_tests COMMAND cloud_staging_tests)
-
-    add_executable(cloud_storage_staging_tests
-        tests/cloud_storage_staging_tests.cpp
-        src/common/cloud_work_queue.cpp
-        src/common/cloud_storage.cpp
-        src/common/local_storage.cpp
-        src/common/local_metadata_store.cpp
-        src/common/legacy_metadata_cleanup.cpp
-        src/common/manifest_store.cpp
-        src/common/app_state.cpp
-    src/common/telemetry.cpp
-        src/common/coop_yield.cpp
-        src/common/token_store.cpp
-        src/common/cloud_staging.cpp
-        src/common/pending_ops_journal.cpp
-        src/common/json.cpp
-        src/common/cloud_provider_base.cpp
-        src/common/sigv4.cpp
-        src/common/sha256_hmac.cpp
-        src/common/autocloud_scan.cpp
-        src/common/vdf.cpp
-        src/common/miniz.c
-        src/common/miniz_tdef.c
-        src/common/miniz_tinfl.c
-        src/common/miniz_zip.c
-        src/providers/google_drive.cpp
-        src/providers/onedrive.cpp
-        src/providers/local_disk_provider.cpp
-        src/providers/s3_provider.cpp
-        src/providers/r2_provider.cpp
-        src/providers/webdav_provider.cpp
-    )
-    target_include_directories(cloud_storage_staging_tests PRIVATE src/common src/providers src/testutil)
-    if(WIN32)
-        target_include_directories(cloud_storage_staging_tests PRIVATE src/platform/win)
-        target_sources(cloud_storage_staging_tests PRIVATE
-            src/platform/win/log.cpp
-            src/platform/win/platform_win.cpp
-            src/platform/win/http_util.cpp
-            src/platform/win/http_transport_win.cpp
-            src/platform/win/token_store_win.cpp
-        )
-        target_link_libraries(cloud_storage_staging_tests PRIVATE Shlwapi Advapi32 ws2_32 winhttp Crypt32 Shell32 Ole32)
-    else()
-        target_include_directories(cloud_storage_staging_tests PRIVATE src/platform/linux)
-        target_sources(cloud_storage_staging_tests PRIVATE
-            src/platform/linux/log.cpp
-            src/platform/linux/platform_linux.cpp
-            src/platform/linux/http_util.cpp
-            src/platform/linux/http_transport_linux.cpp
-            src/platform/linux/token_store_linux.cpp
-        )
-        target_link_libraries(cloud_storage_staging_tests PRIVATE pthread dl)
-    endif()
-    add_test(NAME cloud_storage_staging_tests COMMAND cloud_storage_staging_tests)
-
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/pending_ops_journal_tests.cpp)
     add_executable(pending_ops_journal_tests
         tests/pending_ops_journal_tests.cpp
         src/common/pending_ops_journal.cpp
         src/common/json.cpp
     )
     target_include_directories(pending_ops_journal_tests PRIVATE src/common)
+    target_compile_definitions(pending_ops_journal_tests PRIVATE
+        CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
     if(WIN32)
         target_include_directories(pending_ops_journal_tests PRIVATE src/platform/win)
-        target_sources(pending_ops_journal_tests PRIVATE src/platform/win/log.cpp src/platform/win/platform_win.cpp)
+        target_sources(pending_ops_journal_tests PRIVATE
+            src/platform/win/log.cpp
+            src/platform/win/platform_win.cpp)
     else()
         target_include_directories(pending_ops_journal_tests PRIVATE src/platform/linux)
-        target_sources(pending_ops_journal_tests PRIVATE src/platform/linux/log.cpp src/platform/linux/platform_linux.cpp)
+        target_sources(pending_ops_journal_tests PRIVATE
+            src/platform/linux/log.cpp
+            src/platform/linux/platform_linux.cpp)
     endif()
     add_test(NAME pending_ops_journal_tests COMMAND pending_ops_journal_tests)
+endif()
 
-    add_executable(json_tests
-        tests/json_tests.cpp
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/r2_provider_tests.cpp)
+    add_executable(r2_provider_tests
+        tests/r2_provider_tests.cpp
+        src/providers/s3_provider.cpp
+        src/providers/r2_provider.cpp
+        src/common/sigv4.cpp
+        src/common/sha256_hmac.cpp
+        src/common/cloud_provider_base.cpp
+        src/common/telemetry.cpp
         src/common/json.cpp
     )
-    target_include_directories(json_tests PRIVATE src/common)
-    add_test(NAME json_tests COMMAND json_tests)
-
-    add_executable(protobuf_tests
-        tests/protobuf_tests.cpp
-        src/common/protobuf.cpp
-    )
-    target_include_directories(protobuf_tests PRIVATE src/common)
-    add_test(NAME protobuf_tests COMMAND protobuf_tests)
-
-    add_executable(vdf_tests
-        tests/vdf_tests.cpp
-        src/common/vdf.cpp
-    )
-    target_include_directories(vdf_tests PRIVATE src/common)
-    add_test(NAME vdf_tests COMMAND vdf_tests)
-
-    add_executable(stats_store_tests
-        tests/stats_store_tests.cpp
-        src/common/stats_store.cpp
-        src/common/json.cpp
-        src/common/metadata_sync.cpp
-        src/common/vdf.cpp
-    )
-    target_include_directories(stats_store_tests PRIVATE src/common)
+    target_include_directories(r2_provider_tests PRIVATE src/common src/providers)
+    target_compile_definitions(r2_provider_tests PRIVATE
+        CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
     if(WIN32)
-        target_include_directories(stats_store_tests PRIVATE src/platform/win)
-        target_sources(stats_store_tests PRIVATE
+        target_include_directories(r2_provider_tests PRIVATE src/platform/win)
+        target_sources(r2_provider_tests PRIVATE
+            src/platform/win/http_util.cpp
+            src/platform/win/http_transport_win.cpp
+            src/platform/win/token_store_win.cpp
             src/platform/win/log.cpp
-            src/platform/win/platform_win.cpp
-        )
-        target_link_libraries(stats_store_tests PRIVATE Shlwapi Advapi32 Crypt32 Shell32 Ole32)
+            src/platform/win/platform_win.cpp)
+        target_link_libraries(r2_provider_tests PRIVATE Shlwapi Advapi32 ws2_32 winhttp Crypt32 Shell32 Ole32)
     else()
-        target_include_directories(stats_store_tests PRIVATE src/platform/linux)
-        target_sources(stats_store_tests PRIVATE
+        target_include_directories(r2_provider_tests PRIVATE src/platform/linux)
+        target_sources(r2_provider_tests PRIVATE
+            src/platform/linux/http_util.cpp
+            src/platform/linux/http_transport_linux.cpp
+            src/platform/linux/token_store_linux.cpp
             src/platform/linux/log.cpp
-            src/platform/linux/platform_linux.cpp
-            src/platform/linux/file_util.cpp
-        )
-        target_link_libraries(stats_store_tests PRIVATE pthread dl)
+            src/platform/linux/platform_linux.cpp)
+        target_link_libraries(r2_provider_tests PRIVATE dl pthread)
     endif()
-    add_test(NAME stats_store_tests COMMAND stats_store_tests)
+    add_test(NAME r2_provider_tests COMMAND r2_provider_tests)
+endif()
+
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/v4_engine_tests.cpp)
+    add_executable(v4_engine_tests
+        tests/v4_engine_tests.cpp
+        src/common/v4/v4_format.cpp
+        src/common/v4/v4_sync_engine.cpp
+        src/common/v4/v4_bridge.cpp
+        src/common/json.cpp
+        src/common/sha256_hmac.cpp
+        src/providers/local_disk_provider.cpp
+    )
+    target_include_directories(v4_engine_tests PRIVATE src/common src/providers)
+    target_compile_definitions(v4_engine_tests PRIVATE
+        CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
+    target_link_libraries(v4_engine_tests PRIVATE miniz)
+    if(WIN32)
+        target_include_directories(v4_engine_tests PRIVATE src/platform/win)
+        target_sources(v4_engine_tests PRIVATE
+            src/platform/win/log.cpp
+            src/platform/win/platform_win.cpp)
+        target_link_libraries(v4_engine_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
+    else()
+        target_include_directories(v4_engine_tests PRIVATE src/platform/linux)
+        target_sources(v4_engine_tests PRIVATE
+            src/platform/linux/log.cpp
+            src/platform/linux/platform_linux.cpp)
+        target_link_libraries(v4_engine_tests PRIVATE pthread dl)
+    endif()
+    add_test(NAME v4_engine_tests COMMAND v4_engine_tests)
+endif()
+
+if(EXISTS ${CMAKE_SOURCE_DIR}/tests/core_utils_tests.cpp)
+    add_executable(core_utils_tests
+        tests/core_utils_tests.cpp
+        src/common/json.cpp
+        src/common/sha256_hmac.cpp
+        src/common/v4/v4_format.cpp
+        src/common/stats_merge.cpp
+        src/common/autocloud_scan.cpp
+        src/common/vdf.cpp
+    )
+    target_include_directories(core_utils_tests PRIVATE src/common)
+    target_compile_definitions(core_utils_tests PRIVATE
+        CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
+    target_link_libraries(core_utils_tests PRIVATE miniz)
+    if(WIN32)
+        target_include_directories(core_utils_tests PRIVATE src/platform/win)
+        target_sources(core_utils_tests PRIVATE
+            src/platform/win/log.cpp
+            src/platform/win/platform_win.cpp)
+        target_link_libraries(core_utils_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
+    else()
+        target_include_directories(core_utils_tests PRIVATE src/platform/linux)
+        target_sources(core_utils_tests PRIVATE
+            src/platform/linux/log.cpp
+            src/platform/linux/platform_linux.cpp)
+        target_link_libraries(core_utils_tests PRIVATE pthread dl)
+    endif()
+    add_test(NAME core_utils_tests COMMAND core_utils_tests)
 endif()
 
 # ── UI (Windows only) ───────────────────────────────────────────────────
@@ -554,107 +482,6 @@ if(WIN32)
         COMMENT "Publishing CloudRedirect UI"
         DEPENDS cloud_redirect cloud_redirect_cli
     )
-endif()
-
-# These focused regression tests are independently guarded so they also build
-# from a source package that does not contain the optional broader test tree.
-if(NOT ANDROID)
-    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/pending_ops_journal_tests.cpp
-       AND NOT TARGET pending_ops_journal_tests)
-        add_executable(pending_ops_journal_tests
-            tests/pending_ops_journal_tests.cpp
-            src/common/pending_ops_journal.cpp
-            src/common/json.cpp
-        )
-        target_include_directories(pending_ops_journal_tests PRIVATE src/common)
-        target_compile_definitions(pending_ops_journal_tests PRIVATE
-            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
-        if(WIN32)
-            target_include_directories(pending_ops_journal_tests PRIVATE src/platform/win)
-            target_sources(pending_ops_journal_tests PRIVATE
-                src/platform/win/log.cpp
-                src/platform/win/platform_win.cpp)
-        else()
-            target_include_directories(pending_ops_journal_tests PRIVATE src/platform/linux)
-            target_sources(pending_ops_journal_tests PRIVATE
-                src/platform/linux/log.cpp
-                src/platform/linux/platform_linux.cpp)
-        endif()
-        add_test(NAME pending_ops_journal_tests COMMAND pending_ops_journal_tests)
-    endif()
-
-    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/r2_provider_tests.cpp
-       AND NOT TARGET r2_provider_tests)
-        add_executable(r2_provider_tests
-            tests/r2_provider_tests.cpp
-            src/providers/s3_provider.cpp
-            src/providers/r2_provider.cpp
-            src/common/sigv4.cpp
-            src/common/sha256_hmac.cpp
-            src/common/cloud_provider_base.cpp
-            src/common/telemetry.cpp
-            src/common/json.cpp
-        )
-        target_include_directories(r2_provider_tests PRIVATE src/common src/providers)
-        target_compile_definitions(r2_provider_tests PRIVATE
-            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
-        if(WIN32)
-            target_include_directories(r2_provider_tests PRIVATE src/platform/win)
-            target_sources(r2_provider_tests PRIVATE
-                src/platform/win/http_util.cpp
-                src/platform/win/http_transport_win.cpp
-                src/platform/win/token_store_win.cpp
-                src/platform/win/log.cpp
-                src/platform/win/platform_win.cpp)
-        else()
-            target_include_directories(r2_provider_tests PRIVATE src/platform/linux)
-            target_sources(r2_provider_tests PRIVATE
-                src/platform/linux/http_util.cpp
-                src/platform/linux/http_transport_linux.cpp
-                src/platform/linux/token_store_linux.cpp
-                src/platform/linux/log.cpp
-                src/platform/linux/platform_linux.cpp)
-        endif()
-        add_test(NAME r2_provider_tests COMMAND r2_provider_tests)
-        if(WIN32)
-            target_link_libraries(r2_provider_tests PRIVATE Shlwapi Advapi32 ws2_32 winhttp Crypt32 Shell32 Ole32)
-        endif()
-    endif()
-
-    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/v4_engine_tests.cpp
-       AND NOT TARGET v4_engine_tests)
-        add_executable(v4_engine_tests
-            tests/v4_engine_tests.cpp
-            src/common/v4/v4_format.cpp
-            src/common/v4/v4_sync_engine.cpp
-            src/common/v4/v4_bridge.cpp
-            src/common/json.cpp
-            src/common/sha256_hmac.cpp
-            src/common/miniz.c
-            src/common/miniz_tdef.c
-            src/common/miniz_tinfl.c
-            src/common/miniz_zip.c
-            src/providers/local_disk_provider.cpp
-        )
-        target_include_directories(v4_engine_tests PRIVATE src/common src/providers)
-        target_compile_definitions(v4_engine_tests PRIVATE
-            MINIZ_NO_STDIO
-            CR_RELEASE_VERSION="${CR_RELEASE_VERSION}")
-        if(WIN32)
-            target_include_directories(v4_engine_tests PRIVATE src/platform/win)
-            target_sources(v4_engine_tests PRIVATE
-                src/platform/win/log.cpp
-                src/platform/win/platform_win.cpp)
-            target_link_libraries(v4_engine_tests PRIVATE Shlwapi Advapi32 Shell32 Ole32)
-        else()
-            target_include_directories(v4_engine_tests PRIVATE src/platform/linux)
-            target_sources(v4_engine_tests PRIVATE
-                src/platform/linux/log.cpp
-                src/platform/linux/platform_linux.cpp
-                src/platform/linux/file_util.cpp)
-        endif()
-        add_test(NAME v4_engine_tests COMMAND v4_engine_tests)
-    endif()
 endif()
 
 endif() # NOT ANDROID

@@ -4,7 +4,7 @@
 
 **Unified, multi-system cloud save synchronization & playtime tracking for Windows, Linux, and Android.**
 
-[![Version](https://img.shields.io/badge/version-4.0.0-blue.svg)](https://github.com/Vigno04/CloudRedirect/releases)
+[![Version](https://img.shields.io/badge/version-4.1.6-blue.svg)](https://github.com/Vigno04/CloudRedirect/releases)
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20Android-22c55e.svg)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -82,8 +82,8 @@ Users approve your app **once** inside CloudRedirect, and everything else—prov
 ### Android
 1. Install `CloudRedirect-Android.apk` from [Releases](https://github.com/Vigno04/CloudRedirect/releases).
 2. Grant Notifications & Battery Optimization exclusion when prompted (so background sync and approval prompts work reliably).
-3. Configure your storage provider in **Impostazioni → Cloud & Provider**.
-4. Launch games from **GameNative** or **melonDS Android**—tap **Approva** on the first-launch notification and link your profile in **Limbo** if prompted.
+3. Configure your storage provider in **Settings → Cloud & Provider**.
+4. Launch games from **GameNative** or **melonDS Android**—tap **Approve** on the first-launch notification and link your profile in **Limbo** if prompted.
 
 ## Building from Source
 
@@ -97,9 +97,14 @@ dotnet publish ui/CloudRedirect.csproj -c Release -r win-x64 --self-contained fa
 
 ### Linux
 ```sh
-cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-linux --parallel
-ctest --test-dir build-linux --output-on-failure
+# 32-bit core + CLI (required for 32-bit Steam hooking via LD_AUDIT; install g++-multilib)
+cmake -S . -B build-linux32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINUX_32BIT=ON
+cmake --build build-linux32 --target cloud_redirect cloud_redirect_cli --parallel
+
+# 64-bit native unit tests
+cmake -S . -B build-linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux-tests --target pending_ops_journal_tests r2_provider_tests v4_engine_tests --parallel
+ctest --test-dir build-linux-tests --output-on-failure
 ```
 
 ### Android

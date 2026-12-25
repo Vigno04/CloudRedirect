@@ -47,10 +47,18 @@ public partial class GameSnapshotsWindow : FluentWindow
 
     private sealed record AchievementRow(string DisplayName, bool Unlocked, long UnlockUnix)
     {
+        private static readonly Brush UnlockedBrush = CreateFrozenBrush(Color.FromRgb(0x6A, 0xCC, 0x5B));
+        private static readonly Brush LockedBrush = CreateFrozenBrush(Color.FromArgb(0x88, 0x99, 0x99, 0x99));
+
+        private static Brush CreateFrozenBrush(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
         public SymbolRegular IconSymbol => Unlocked ? SymbolRegular.CheckmarkCircle20 : SymbolRegular.Circle20;
-        public Brush IconBrush => Unlocked
-            ? new SolidColorBrush(Color.FromRgb(0x6A, 0xCC, 0x5B))
-            : new SolidColorBrush(Color.FromArgb(0x88, 0x99, 0x99, 0x99));
+        public Brush IconBrush => Unlocked ? UnlockedBrush : LockedBrush;
         public string UnlockDate => UnlockUnix > 0
             ? DateTimeOffset.FromUnixTimeSeconds(UnlockUnix).LocalDateTime.ToString("dd/MM/yy HH:mm")
             : (Unlocked ? S.Get("GameDetails_Unlocked") : S.Get("GameDetails_Locked"));
@@ -102,7 +110,11 @@ public partial class GameSnapshotsWindow : FluentWindow
                 GameArtwork.Source = img;
         }
 
-        Loaded += async (_, _) => await LoadAllAsync();
+        Loaded += async (_, _) =>
+        {
+            try { await LoadAllAsync(); }
+            catch { }
+        };
     }
 
     private static string DetectConfiguredProvider()
@@ -465,6 +477,18 @@ public partial class GameSnapshotsWindow : FluentWindow
             PinButton.Content = row.Pinned ? "Unpin" : "Pin";
     }
 
+    private static string SanitizePathSegment(string segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment)) return "unknown";
+        var sb = new System.Text.StringBuilder(segment.Length);
+        foreach (char c in segment)
+        {
+            sb.Append((char.IsLetterOrDigit(c) || c == '-' || c == '_') ? c : '_');
+        }
+        var s = sb.ToString().Trim('_');
+        return string.IsNullOrEmpty(s) ? "unknown" : s;
+    }
+
     private async void Pin_Click(object sender, RoutedEventArgs e)
     {
         if (SnapshotsList.SelectedItem is not SnapshotRow snap) return;
@@ -475,36 +499,62 @@ public partial class GameSnapshotsWindow : FluentWindow
             await V4CliService.PinSnapshotAsync(_provider, _system, _profile, _gameId, snap.Cn, !snap.Pinned);
             await LoadSnapshotsDataAsync();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
+        finally
+        {
+            bool hasSel = SnapshotsList.SelectedItem is SnapshotRow;
+            PinButton.IsEnabled = hasSel;
+            RollbackButton.IsEnabled = hasSel;
+        }
     }
 
     private async void Rollback_Click(object sender, RoutedEventArgs e)
     {
         if (SnapshotsList.SelectedItem is not SnapshotRow snap) return;
-        bool confirmed = await Dialog.ConfirmAsync(
-            "Rollback snapshot",
-            $"Create a new rollback snapshot restoring '{_gameTitle}' to CN #{snap.Cn}?\n\nYour current history is preserved non-destructively.");
-        if (!confirmed) return;
-
-        PinButton.IsEnabled = false;
-        RollbackButton.IsEnabled = false;
         try
         {
-            string tempDir = Path.Combine(V4CliService.LocalV4Root, "rollback_tmp", _gameId);
-            Directory.CreateDirectory(tempDir);
-            await V4CliService.RollbackGameAsync(_provider, _system, _profile, _gameId, snap.Cn, tempDir);
-            V4CacheService.Invalidate();
-            await LoadSnapshotsDataAsync();
+            bool confirmed = await Dialog.ConfirmAsync(
+                "Rollback snapshot",
+                $"Create a new rollback snapshot restoring '{_gameTitle}' to CN #{snap.Cn}?\n\nYour current history is preserved non-destructively.");
+            if (!confirmed) return;
+
+            PinButton.IsEnabled = false;
+            RollbackButton.IsEnabled = false;
+            string tempDir = Path.Combine(
+                V4CliService.LocalV4Root,
+                "rollback_tmp",
+                $"{SanitizePathSegment(_gameId)}_{Guid.NewGuid():N}");
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                await V4CliService.RollbackGameAsync(_provider, _system, _profile, _gameId, snap.Cn, tempDir);
+                V4CacheService.Invalidate();
+                await LoadSnapshotsDataAsync();
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
         }
         catch (Exception ex)
         {
             await Dialog.ShowErrorAsync("Rollback failed", ex.Message);
         }
+        finally
+        {
+            bool hasSel = SnapshotsList.SelectedItem is SnapshotRow;
+            PinButton.IsEnabled = hasSel;
+            RollbackButton.IsEnabled = hasSel;
+        }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        await LoadAllAsync();
+        try { await LoadAllAsync(); }
+        catch { }
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)

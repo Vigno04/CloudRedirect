@@ -164,9 +164,9 @@ namespace CloudRedirect.Services
         private Dictionary<string, Dictionary<string, RemotecacheEntry>> _remotecacheCache;
 
         // Regex to match numeric AppID directory names or filename prefixes
-        private static readonly Regex AppIdDirPattern = new(@"^(\d{3,10})[\\/]", RegexOptions.Compiled);
+        private static readonly Regex AppIdDirPattern = new(@"^(\d{3,10})[\\/]", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
         // Regex to match mangled filenames: <appid>_%Token%path~segments~file
-        private static readonly Regex MangledFilePattern = new(@"^(\d{3,10})_%[^%]+%", RegexOptions.Compiled);
+        private static readonly Regex MangledFilePattern = new(@"^(\d{3,10})_%[^%]+%", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
         // Special Steam AppIDs whose remote/ directories legitimately contain <appid>/ subdirectories
         // 760 = Steam Screenshots (remote/<sourceAppId>/screenshots/...)
@@ -838,7 +838,7 @@ namespace CloudRedirect.Services
                     bool shouldRemove = false;
                     if (trimmed.StartsWith("\"") && trimmed.EndsWith("\""))
                     {
-                        string key = trimmed.Trim('"');
+                        string key = trimmed.Trim('"').Replace('\\', '/');
                         if (toRemove.Contains(key))
                         {
                             int nextIdx = i + 1;

@@ -27,7 +27,7 @@ namespace CloudRedirect.Services
 
         private static void WriteFlushAndPublish(string path, System.Action<FileStream> writer)
         {
-            var tmp = path + ".tmp";
+            var tmp = $"{path}.{System.Guid.NewGuid():N}.tmp";
             try
             {
                 using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write,
@@ -101,5 +101,8 @@ namespace CloudRedirect.Services
             if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):F1} MB";
             return $"{bytes / (1024.0 * 1024.0 * 1024.0):F1} GB";
         }
+
+        public static string FormatSize(ulong bytes) =>
+            bytes <= (ulong)long.MaxValue ? FormatSize((long)bytes) : $"{bytes / (1024.0 * 1024.0 * 1024.0 * 1024.0):F2} TB";
     }
 }

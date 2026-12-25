@@ -11,6 +11,7 @@
 
 static constexpr const char* kLogTag = "CloudRedirect";
 static FILE* g_logFile = nullptr;
+static std::string g_logPath;
 static std::mutex g_logMutex;
 static constexpr long kMaxLogSize = 5 * 1024 * 1024;
 
@@ -35,8 +36,10 @@ static void WriteLine(int prio, const char* level, const char* fmt, va_list ap) 
     if (!g_logFile) return;
 
     long pos = ftell(g_logFile);
-    if (pos > kMaxLogSize) {
-        freopen(nullptr, "w", g_logFile);
+    if (pos > kMaxLogSize && !g_logPath.empty()) {
+        fclose(g_logFile);
+        g_logFile = fopen(g_logPath.c_str(), "w");
+        if (!g_logFile) return;
     }
 
     time_t now = time(nullptr);
@@ -59,7 +62,8 @@ void Log::Init() {
         fclose(g_logFile);
         g_logFile = nullptr;
     }
-    g_logFile = fopen(logPath.c_str(), "a");
+    g_logPath = logPath;
+    g_logFile = fopen(g_logPath.c_str(), "a");
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "=== CloudRedirect Android started ===");
 }
 
@@ -70,7 +74,8 @@ void Log::Init(const char* path) {
             fclose(g_logFile);
             g_logFile = nullptr;
         }
-        g_logFile = fopen(path, "a");
+        g_logPath = path;
+        g_logFile = fopen(g_logPath.c_str(), "a");
     } else {
         Init();
     }

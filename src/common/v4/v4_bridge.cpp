@@ -9,6 +9,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -16,6 +17,8 @@ namespace fs = std::filesystem;
 namespace CloudRedirectV4 {
 
 namespace {
+
+std::mutex g_bridgeStoreMtx;
 
 uint64_t NowUnixBridge() {
     return static_cast<uint64_t>(std::time(nullptr));
@@ -36,25 +39,7 @@ std::string JoinConfigPath(const std::string& configDir, const std::string& file
 bool WriteStringAtomic(const fs::path& dest, const std::string& content) {
     std::error_code ec;
     if (dest.has_parent_path()) fs::create_directories(dest.parent_path(), ec);
-    fs::path tmp = dest;
-    tmp += ".cr_tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!f.good()) return false;
-    }
-    fs::rename(tmp, dest, ec);
-    if (ec) {
-        fs::remove(dest, ec);
-        ec.clear();
-        fs::rename(tmp, dest, ec);
-        if (ec) {
-            fs::remove(tmp, ec);
-            return false;
-        }
-    }
-    return true;
+    return FileUtil::AtomicWriteText(FileUtil::PathToUtf8(dest), content);
 }
 
 Json::Value LoadJsonObjectFile(const fs::path& p) {
@@ -231,6 +216,11 @@ BridgePreLaunchResult DesktopBridge::PreLaunch(ICloudProvider* prov,
         res.error = "Missing required bridge parameters (app_id, system, game_id, save_dir)";
         return res;
     }
+    if (!IsSafePathSegment(sys) || !IsSafePathSegment(req.gameId) ||
+        (!req.localProfile.empty() && !IsSafePathSegment(req.localProfile))) {
+        res.error = "Invalid path segment in bridge parameters";
+        return res;
+    }
 
     if (IsAppBlocked(configDir, req.appId)) {
         res.blocked = true;
@@ -258,15 +248,18 @@ BridgePreLaunchResult DesktopBridge::PreLaunch(ICloudProvider* prov,
     res.cloudProfile = cloudProfile;
 
     // Record active session start for automatic playtime tracking on PostExit.
-    Json::Value sessions = LoadSessionsStore(configDir);
-    std::string sessionKey = sys + "/" + cloudProfile + "/" + req.gameId;
-    Json::Value sObj = Json::Object();
-    sObj.objVal["start_ts"] = Json::Number(static_cast<double>(NowUnixBridge()));
-    sObj.objVal["app_id"] = Json::String(req.appId);
-    sObj.objVal["device_id"] = Json::String(req.device.deviceId);
-    sObj.objVal["platform"] = Json::String(req.device.platform);
-    sessions.objVal[sessionKey] = std::move(sObj);
-    SaveSessionsStore(configDir, sessions);
+    {
+        std::lock_guard<std::mutex> lk(g_bridgeStoreMtx);
+        Json::Value sessions = LoadSessionsStore(configDir);
+        std::string sessionKey = sys + "/" + cloudProfile + "/" + req.gameId;
+        Json::Value sObj = Json::Object();
+        sObj.objVal["start_ts"] = Json::Number(static_cast<double>(NowUnixBridge()));
+        sObj.objVal["app_id"] = Json::String(req.appId);
+        sObj.objVal["device_id"] = Json::String(req.device.deviceId);
+        sObj.objVal["platform"] = Json::String(req.device.platform);
+        sessions.objVal[sessionKey] = std::move(sObj);
+        SaveSessionsStore(configDir, sessions);
+    }
 
     GameKey key{sys, cloudProfile, req.gameId};
     PullResult pr = SyncEngine::PullGame(prov, key, req.saveDir, localV4Root);
@@ -287,6 +280,11 @@ BridgePostExitResult DesktopBridge::PostExit(ICloudProvider* prov,
     std::string sys = NormalizeLower(req.system);
     if (req.appId.empty() || sys.empty() || req.gameId.empty() || req.saveDir.empty()) {
         res.error = "Missing required bridge parameters (app_id, system, game_id, save_dir)";
+        return res;
+    }
+    if (!IsSafePathSegment(sys) || !IsSafePathSegment(req.gameId) ||
+        (!req.localProfile.empty() && !IsSafePathSegment(req.localProfile))) {
+        res.error = "Invalid path segment in bridge parameters";
         return res;
     }
 

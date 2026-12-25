@@ -182,7 +182,7 @@ void CR_DrainPlaytimeUpdates(void) {
 }
 
 void CR_Shutdown(void) {
-    if (g_crInitDone.load(std::memory_order_acquire)) {
+    if (g_crInitDone.exchange(false, std::memory_order_acq_rel)) {
         LOG("[CR_API] Shutdown requested");
         CloudIntercept::Shutdown();
     }

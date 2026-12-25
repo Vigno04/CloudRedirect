@@ -1,3 +1,6 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include "http_server.h"
 #include "http_util.h"
 #include "file_util.h"
@@ -324,12 +327,14 @@ static void HandleClient(SOCKET client, bool isSteam) {
             std::vector<uint8_t> bodyData;
             bodyData.reserve(contentLength > 0 ? (size_t)contentLength : 4096);
 
-            // copy any body bytes already received with the headers
-            if (bodyReceived > 0)
-                bodyData.insert(bodyData.end(), buf + headerEnd, buf + headerEnd + bodyReceived);
+            // copy any body bytes already received with the headers (clamped to contentLength)
+            int64_t initialBody = (contentLength > 0 && bodyReceived > contentLength)
+                ? contentLength : bodyReceived;
+            if (initialBody > 0)
+                bodyData.insert(bodyData.end(), buf + headerEnd, buf + headerEnd + initialBody);
 
             // read remaining body
-            int64_t remaining = contentLength - bodyReceived;
+            int64_t remaining = contentLength - initialBody;
             if (remaining > 0) {
                 char chunk[65536];
                 while (remaining > 0) {
@@ -384,9 +389,10 @@ static void HandleClient(SOCKET client, bool isSteam) {
             }
 
             // Write blob to disk; stash in memory on failure.
-            DWORD writeErr = 0;
             size_t storedSize = bodyData.size();
-            if (!FileUtil::AtomicWriteBinary(blobPath, bodyData.data(), bodyData.size(), &writeErr)) {
+            SetLastError(0);
+            if (!FileUtil::AtomicWriteBinary(blobPath, bodyData.data(), bodyData.size())) {
+                DWORD writeErr = GetLastError();
                 LOG("[HTTP] PUT %s -> disk write failed (err=%lu), holding %zu bytes in memory",
                     path, (unsigned long)writeErr, storedSize);
                 std::lock_guard<std::mutex> lk(g_memBlobMtx);
@@ -451,7 +457,7 @@ static void HandleClient(SOCKET client, bool isSteam) {
 
                 size_t sent = 0;
                 while (sent < data.size()) {
-                    size_t toSend = std::min(data.size() - sent, (size_t)65536);
+                    size_t toSend = (std::min)(data.size() - sent, (size_t)65536);
                     int n = send(client, reinterpret_cast<const char*>(data.data() + sent), (int)toSend, 0);
                     if (n <= 0) break;
                     sent += n;
@@ -476,9 +482,10 @@ static void HandleClient(SOCKET client, bool isSteam) {
             send(client, resp404, (int)strlen(resp404), 0);
         }
     } else {
-        // unrecognized method: drain body, return 405
+        // unrecognized method: drain bounded body (64 KB max), return 405
         LOG("[HTTP] %s %s -> 405 method not allowed", method, path);
         int64_t remaining = contentLength > 0 ? contentLength - bodyReceived : 0;
+        if (remaining > 65536) remaining = 65536;
         if (remaining > 0) {
             char drain[4096];
             while (remaining > 0) {
@@ -502,30 +509,38 @@ static void HandleClient(SOCKET client, bool isSteam) {
 
 // PID-of-source-port check via GetExtendedTcpTable; rejects anything not from our own process.
 static bool IsConnectionFromSteam(SOCKET client) {
-    // Get the peer's (client's) port
     sockaddr_in peer{};
     int peerLen = sizeof(peer);
     if (getpeername(client, (sockaddr*)&peer, &peerLen) != 0) return false;
     uint16_t peerPort = ntohs(peer.sin_port);
+    uint16_t serverPort = g_port.load();
+    DWORD loopbackNet = htonl(INADDR_LOOPBACK);
+    if (peer.sin_addr.s_addr != loopbackNet) return false;
 
     DWORD myPid = GetCurrentProcessId();
 
-    // Get the TCP connection table with PIDs
     DWORD tableSize = 0;
-    GetExtendedTcpTable(nullptr, &tableSize, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
-    if (tableSize == 0) return false;
-
-    std::vector<uint8_t> tableBuf(tableSize);
-    if (GetExtendedTcpTable(tableBuf.data(), &tableSize, FALSE, AF_INET,
-                            TCP_TABLE_OWNER_PID_CONNECTIONS, 0) != NO_ERROR) {
-        return false;
+    std::vector<uint8_t> tableBuf;
+    DWORD rc = ERROR_INSUFFICIENT_BUFFER;
+    for (int attempt = 0; attempt < 3 && rc == ERROR_INSUFFICIENT_BUFFER; ++attempt) {
+        if (tableSize == 0) {
+            GetExtendedTcpTable(nullptr, &tableSize, FALSE, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
+            if (tableSize == 0) return false;
+        }
+        tableBuf.resize(tableSize + 4096);
+        tableSize = static_cast<DWORD>(tableBuf.size());
+        rc = GetExtendedTcpTable(tableBuf.data(), &tableSize, FALSE, AF_INET,
+                                 TCP_TABLE_OWNER_PID_CONNECTIONS, 0);
     }
+    if (rc != NO_ERROR) return false;
 
     auto* table = (MIB_TCPTABLE_OWNER_PID*)tableBuf.data();
     for (DWORD i = 0; i < table->dwNumEntries; i++) {
         auto& row = table->table[i];
-        // Match: local port (peer's source port) and established state
-        if (ntohs((uint16_t)row.dwLocalPort) == peerPort &&
+        if (row.dwLocalAddr == loopbackNet &&
+            row.dwRemoteAddr == loopbackNet &&
+            ntohs((uint16_t)row.dwLocalPort) == peerPort &&
+            ntohs((uint16_t)row.dwRemotePort) == serverPort &&
             row.dwState == MIB_TCP_STATE_ESTAB) {
             return row.dwOwningPid == myPid;
         }
@@ -565,16 +580,17 @@ static void AcceptLoop() {
 
         // handle each connection on its own thread so parallel uploads don't queue up
         {
-            std::lock_guard<std::mutex> lk(g_clientMtx);
+            std::unique_lock<std::mutex> lk(g_clientMtx);
             PruneClientThreads();
 
-            // At the cap: backpressure instead of rejecting. A closed socket surfaces
-            // as a Steam cloud error; waiting for a slot lets large bursts drain.
+            // At the cap: backpressure without holding g_clientMtx across sleep (so Stop() doesn't block).
             int waitMs = 0;
             while (g_clientSlots.size() >= kMaxClientThreads && g_running.load() &&
                    waitMs < kAcceptBackpressureMaxMs) {
+                lk.unlock();
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 waitMs += 20;
+                lk.lock();
                 PruneClientThreads();
             }
             if (g_clientSlots.size() >= kMaxClientThreads) {
@@ -622,6 +638,7 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
     g_listenSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (g_listenSock == INVALID_SOCKET) {
         LOG("[HTTP] socket() failed: %d", WSAGetLastError());
+        WSACleanup();
         return false;
     }
 
@@ -635,6 +652,7 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
         LOG("[HTTP] bind() failed: %d", WSAGetLastError());
         closesocket(g_listenSock);
         g_listenSock = INVALID_SOCKET;
+        WSACleanup();
         return false;
     }
 
@@ -648,6 +666,8 @@ bool Start(const std::string& blobRoot, uint32_t accountId) {
         LOG("[HTTP] listen() failed: %d", WSAGetLastError());
         closesocket(g_listenSock);
         g_listenSock = INVALID_SOCKET;
+        g_port.store(0);
+        WSACleanup();
         return false;
     }
 
@@ -680,8 +700,13 @@ void Stop() {
         }
         g_clientSlots.clear();
     }
+    {
+        std::lock_guard<std::mutex> lk(g_memBlobMtx);
+        g_memBlobs.clear();
+    }
 
     RemoveRuntimeInfo();
+    g_port.store(0);
     WSACleanup();
     LOG("[HTTP] Server stopped");
 }
@@ -748,7 +773,7 @@ std::vector<uint8_t> ReadBlob(uint32_t accountId, uint32_t appId, const std::str
             std::vector<uint8_t> data = it->second;  // copy out
             // Retry disk write now that the lock is likely released.
             std::string blobPath = BlobPath(accountId, appId, filename);
-            if (FileUtil::AtomicWriteBinary(blobPath, data.data(), data.size(), nullptr)) {
+            if (FileUtil::AtomicWriteBinary(blobPath, data.data(), data.size())) {
                 g_memBlobs.erase(it);
             }
             return data;

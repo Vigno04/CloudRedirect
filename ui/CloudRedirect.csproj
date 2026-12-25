@@ -8,7 +8,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationIcon>steam_logo3.ico</ApplicationIcon>
     <Version>$(ReleaseVersion)</Version>
     <!-- User-facing display version (carries the optional pre-release suffix).
@@ -25,12 +24,6 @@
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="WPF-UI" Version="4.2.0" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Remove="CloudRedirect.Tests\**" />
-    <None Remove="CloudRedirect.Tests\**" />
-    <EmbeddedResource Remove="CloudRedirect.Tests\**" />
   </ItemGroup>
 
   <!-- Copy the C++ DLL into Resources/ and add it as an embedded resource after the

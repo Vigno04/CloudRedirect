@@ -100,10 +100,10 @@ Page {
         id: folderDialog
         title: root.tr("CloudProvider_SelectSyncFolder", "Select sync folder")
         onAccepted: {
-            // Convert file:// URL to path
+            // Convert file:// URL to decoded local path
             var path = selectedFolder.toString()
             if (path.startsWith("file://")) {
-                path = path.substring(7)
+                path = decodeURIComponent(path.substring(7))
             }
             if (backend) backend.syncFolderPath = path
         }
@@ -165,7 +165,7 @@ Page {
                 gdriveOAuthDialog.close()
                 refreshAuthState()
                 if (backend && oauth) {
-                    let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
+                    let tokenPath = backend.defaultTokenPath("gdrive")
                     oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
                 }
             }
@@ -612,7 +612,7 @@ Page {
                 highlighted: !gdriveAuth
                 onClicked: {
                     if (backend && oauth) {
-                        let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
+                        let tokenPath = backend.defaultTokenPath("gdrive")
                         oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
                     }
                 }
@@ -625,7 +625,7 @@ Page {
                 highlighted: !onedriveAuth
                 onClicked: {
                     if (backend && oauth) {
-                        let tokenPath = backend.providerPath || backend.defaultTokenPath("onedrive")
+                        let tokenPath = backend.defaultTokenPath("onedrive")
                         oauth.startAuth("onedrive", tokenPath)
                     }
                 }
@@ -848,52 +848,6 @@ Page {
                         gdriveVerifyNetworkErr = false
                         gdriveVerifyStatus.text = "Verifying credentials with Google..."
                         backend.verifyAndSaveGDriveOAuth(gdriveClientIdField.text, gdriveClientSecretField.text, false)
-                    }
-                }
-            }
-        }
-    }
-
-    Dialog {
-        id: reloginPromptDialog
-        title: root.tr("CloudProvider_SignIn", "Sign In")
-        modal: true
-        standardButtons: Dialog.NoButton
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 80, 440)
-
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 10
-
-            Label {
-                text: root.tr("GDriveOAuth_ReauthNotice", "Changing your OAuth key requires signing in to Google Drive again so your token matches the new key.")
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: 4
-                Item { Layout.fillWidth: true }
-
-                Button {
-                    text: root.tr("ReleaseNotes_Later", "Later")
-                    onClicked: {
-                        statusText.text = root.tr("CloudProvider_GDriveOAuthSaved", "Google Drive OAuth keys saved. Click Sign In to authenticate with your Client ID.")
-                        reloginPromptDialog.close()
-                    }
-                }
-
-                Button {
-                    text: root.tr("CloudProvider_SignIn", "Sign In")
-                    highlighted: true
-                    onClicked: {
-                        reloginPromptDialog.close()
-                        if (backend && oauth) {
-                            let tokenPath = backend.providerPath || backend.defaultTokenPath("gdrive")
-                            oauth.startAuth("gdrive", tokenPath, backend.gdriveClientId, backend.gdriveClientSecret)
-                        }
                     }
                 }
             }

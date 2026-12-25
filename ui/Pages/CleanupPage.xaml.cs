@@ -80,24 +80,28 @@ public partial class CleanupPage : Page
         if (_bannerChecked) return;
         _bannerChecked = true;
 
-        var steamPath = await Task.Run(() => SteamDetector.FindSteamPath());
-        if (steamPath == null) return;
-        _steamPath = steamPath;
-
-        var saved = LoadCleanupState(steamPath);
-        if (saved == null) return;
-
-        // Verify the backup still exists on disk before showing the banner
-        var backups = await Task.Run(() => BackupDiscovery.ListCleanupBackups(steamPath));
-        var cutoff = saved.Value.utc.AddSeconds(-5);
-        if (!backups.Any(b => b.Timestamp >= cutoff))
+        try
         {
-            ClearCleanupState(steamPath); // stale state, clean up
-            return;
-        }
+            var steamPath = await Task.Run(() => SteamDetector.FindSteamPath());
+            if (steamPath == null) return;
+            _steamPath = steamPath;
 
-        _lastCleanupUtc = saved.Value.utc;
-        ShowUndoBanner(saved.Value.fileCount);
+            var saved = LoadCleanupState(steamPath);
+            if (saved == null) return;
+
+            // Verify the backup still exists on disk before showing the banner
+            var backups = await Task.Run(() => BackupDiscovery.ListCleanupBackups(steamPath));
+            var cutoff = saved.Value.utc.AddSeconds(-5);
+            if (!backups.Any(b => b.Timestamp >= cutoff))
+            {
+                ClearCleanupState(steamPath); // stale state, clean up
+                return;
+            }
+
+            _lastCleanupUtc = saved.Value.utc;
+            ShowUndoBanner(saved.Value.fileCount);
+        }
+        catch { }
     }
 
     private void RestoreButton_Click(object sender, RoutedEventArgs e)
@@ -109,7 +113,7 @@ public partial class CleanupPage : Page
         // Auto-load backups on first visit
         if (!_backupsLoaded)
         {
-            LoadBackups();
+            _ = LoadBackupsAsync();
         }
     }
 
@@ -282,13 +286,12 @@ public partial class CleanupPage : Page
 
     private async void RefreshBackupsButton_Click(object sender, RoutedEventArgs e)
     {
-        _backupsLoaded = false;
-        await LoadBackupsAsync();
-    }
-
-    private async void LoadBackups()
-    {
-        await LoadBackupsAsync();
+        try
+        {
+            _backupsLoaded = false;
+            await LoadBackupsAsync();
+        }
+        catch { }
     }
 
     private async Task LoadBackupsAsync()

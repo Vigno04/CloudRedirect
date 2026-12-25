@@ -13,15 +13,27 @@ Item {
         return (b / (1024 * 1024 * 1024)).toFixed(2) + " GB"
     }
 
-    property var t: backend ? backend.liveTelemetry : ({})
+    property var displayedTelemetry: ({})
+    property var t: displayedTelemetry
     property bool connected: !!(t && t.connected)
 
-    Timer {
-        id: fastPoll
-        interval: 500
-        repeat: true
-        running: activityPage.visible && !activityPage.paused
-        onTriggered: if (backend) backend.pollLiveTelemetry()
+    function syncFromBackend() {
+        if (backend) displayedTelemetry = backend.liveTelemetry
+    }
+
+    Component.onCompleted: syncFromBackend()
+
+    onPausedChanged: {
+        if (!paused) syncFromBackend()
+    }
+
+    Connections {
+        target: backend
+        function onLiveTelemetryChanged() {
+            if (!activityPage.paused) {
+                activityPage.displayedTelemetry = backend.liveTelemetry
+            }
+        }
     }
 
     ScrollView {

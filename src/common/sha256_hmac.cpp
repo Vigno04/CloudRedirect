@@ -149,7 +149,7 @@ std::array<uint8_t, 32> HmacSha256(const uint8_t* key, size_t keyLen,
     if (keyLen > 64) {
         auto kh = Sha256(key, keyLen);
         std::memcpy(k, kh.data(), 32);
-    } else {
+    } else if (keyLen > 0 && key) {
         std::memcpy(k, key, keyLen);
     }
     uint8_t ipad[64], opad[64];
@@ -161,7 +161,7 @@ std::array<uint8_t, 32> HmacSha256(const uint8_t* key, size_t keyLen,
     Sha256Ctx inner;
     Sha256Init(inner);
     Sha256Update(inner, ipad, 64);
-    Sha256Update(inner, msg, msgLen);
+    if (msgLen > 0 && msg) Sha256Update(inner, msg, msgLen);
     uint8_t innerDigest[32];
     Sha256Final(inner, innerDigest);
     // outer
@@ -171,6 +171,10 @@ std::array<uint8_t, 32> HmacSha256(const uint8_t* key, size_t keyLen,
     Sha256Update(outer, innerDigest, 32);
     std::array<uint8_t, 32> out{};
     Sha256Final(outer, out.data());
+    volatile uint8_t* vk = k;
+    volatile uint8_t* vi = ipad;
+    volatile uint8_t* vo = opad;
+    for (size_t i = 0; i < 64; ++i) { vk[i] = 0; vi[i] = 0; vo[i] = 0; }
     return out;
 }
 

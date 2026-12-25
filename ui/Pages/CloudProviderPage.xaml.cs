@@ -18,13 +18,6 @@ public partial class CloudProviderPage : Page
     private string _gdriveClientId = "";
     private string _gdriveClientSecret = "";
 
-    // Upload in-flight cap (MB). Only shown/saved for Google Drive.
-    private const int InFlightDefaultMb = 24;
-    private const int InFlightMinMb = 24;
-    private const int InFlightMaxMb = 64;
-    // Suppresses the slider ValueChanged handler during programmatic load.
-    private bool _inFlightLoading;
-
     public CloudProviderPage()
     {
         InitializeComponent();
@@ -322,7 +315,8 @@ public partial class CloudProviderPage : Page
 
     private async void SignIn_Click(object sender, RoutedEventArgs e)
     {
-        await RunSignInAsync();
+        try { await RunSignInAsync(); }
+        catch (Exception ex) { AppendLog($"ERROR: {ex.Message}"); }
     }
 
     private async Task RunSignInAsync()
@@ -489,44 +483,46 @@ public partial class CloudProviderPage : Page
     {
         try
         {
-            string dir = Services.SteamDetector.GetConfigDir();
-            Directory.CreateDirectory(dir);
             string cfgPath = Services.SteamDetector.GetConfigFilePath();
-            System.Text.Json.Nodes.JsonObject obj;
-            if (File.Exists(cfgPath))
-                obj = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(cfgPath)) as System.Text.Json.Nodes.JsonObject
-                      ?? new System.Text.Json.Nodes.JsonObject();
-            else
-                obj = new System.Text.Json.Nodes.JsonObject();
-
-            if (string.IsNullOrEmpty(_gdriveClientId)) obj.Remove("gdrive_client_id");
-            else obj["gdrive_client_id"] = _gdriveClientId;
-            if (string.IsNullOrEmpty(_gdriveClientSecret)) obj.Remove("gdrive_client_secret");
-            else obj["gdrive_client_secret"] = _gdriveClientSecret;
-
-            File.WriteAllText(cfgPath, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            Services.ConfigHelper.SaveConfig(
+                cfgPath,
+                new[] { "gdrive_client_id", "gdrive_client_secret" },
+                writer =>
+                {
+                    if (!string.IsNullOrEmpty(_gdriveClientId))
+                        writer.WriteString("gdrive_client_id", _gdriveClientId);
+                    if (!string.IsNullOrEmpty(_gdriveClientSecret))
+                        writer.WriteString("gdrive_client_secret", _gdriveClientSecret);
+                });
         }
         catch { }
     }
 
     private async void ConfigureGDriveOAuth_Click(object sender, RoutedEventArgs e)
     {
-        var popup = new Windows.GDriveOAuthWindow(_gdriveClientId, _gdriveClientSecret)
+        try
         {
-            Owner = Window.GetWindow(this)
-        };
-        popup.ShowDialog();
+            var popup = new Windows.GDriveOAuthWindow(_gdriveClientId, _gdriveClientSecret)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            popup.ShowDialog();
 
-        if (!popup.Saved) return;
+            if (!popup.Saved) return;
 
-        _gdriveClientId = popup.ClientId;
-        _gdriveClientSecret = popup.ClientSecret;
-        SaveGDriveCustomOAuthToConfig();
-        UpdateAuthStatus();
+            _gdriveClientId = popup.ClientId;
+            _gdriveClientSecret = popup.ClientSecret;
+            SaveGDriveCustomOAuthToConfig();
+            UpdateAuthStatus();
 
-        if (popup.SignInRequested)
+            if (popup.SignInRequested)
+            {
+                await RunSignInAsync();
+            }
+        }
+        catch (Exception ex)
         {
-            await RunSignInAsync();
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
         }
     }
 
@@ -800,53 +796,56 @@ public partial class CloudProviderPage : Page
 
     private async void R2SaveCreds_Click(object sender, RoutedEventArgs e)
     {
-        var accountId = R2AccountIdBox.Text?.Trim() ?? "";
-        var accessKey = R2AccessKeyBox.Text?.Trim() ?? "";
-        var secretKey = R2SecretKeyBox.Password?.Trim() ?? "";
-        var bucket = R2BucketBox.Text?.Trim() ?? "";
-        var keyPrefix = R2KeyPrefixBox.Text?.Trim() ?? "";
-        var endpoint = R2EndpointBox.Text?.Trim() ?? "";
-
-        if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(accessKey) ||
-            string.IsNullOrEmpty(secretKey) || string.IsNullOrEmpty(bucket))
+        try
         {
-            await Services.Dialog.ShowWarningAsync(S.Get("CloudProvider_R2CredTitle"),
-                S.Get("CloudProvider_R2FieldsRequired"));
-            return;
+            var accountId = R2AccountIdBox.Text?.Trim() ?? "";
+            var accessKey = R2AccessKeyBox.Text?.Trim() ?? "";
+            var secretKey = R2SecretKeyBox.Password?.Trim() ?? "";
+            var bucket = R2BucketBox.Text?.Trim() ?? "";
+            var keyPrefix = R2KeyPrefixBox.Text?.Trim() ?? "";
+            var endpoint = R2EndpointBox.Text?.Trim() ?? "";
+
+            if (string.IsNullOrEmpty(accountId) || string.IsNullOrEmpty(accessKey) ||
+                string.IsNullOrEmpty(secretKey) || string.IsNullOrEmpty(bucket))
+            {
+                await Services.Dialog.ShowWarningAsync(S.Get("CloudProvider_R2CredTitle"),
+                    S.Get("CloudProvider_R2FieldsRequired"));
+                return;
+            }
+
+            var credPath = GetR2CredentialPath();
+            var dir = Path.GetDirectoryName(credPath)!;
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+
+            var cred = new Dictionary<string, string>
+            {
+                ["account_id"] = accountId,
+                ["access_key_id"] = accessKey,
+                ["secret_access_key"] = secretKey,
+                ["bucket"] = bucket
+            };
+            if (!string.IsNullOrEmpty(keyPrefix))
+                cred["key_prefix"] = keyPrefix;
+            if (!string.IsNullOrEmpty(endpoint))
+                cred["endpoint"] = endpoint;
+
+            var json = System.Text.Json.JsonSerializer.Serialize(cred,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+            Services.TokenFile.WriteJson(credPath, json);
+
+            TokenPathBox.Text = credPath;
+            await SaveConfigSilent();
+
+            UpdateAuthStatus();
+            AuthStatus.Text = S.Get("CloudProvider_R2CredSaved");
+            AuthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24;
         }
-
-        var credPath = GetR2CredentialPath();
-        var dir = Path.GetDirectoryName(credPath)!;
-        if (!Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-
-        // Write the credentials as a simple JSON file. key_prefix and endpoint
-        // are optional and only written when non-empty (matches the Linux UI).
-        var cred = new Dictionary<string, string>
+        catch (Exception ex)
         {
-            ["account_id"] = accountId,
-            ["access_key_id"] = accessKey,
-            ["secret_access_key"] = secretKey,
-            ["bucket"] = bucket
-        };
-        if (!string.IsNullOrEmpty(keyPrefix))
-            cred["key_prefix"] = keyPrefix;
-        if (!string.IsNullOrEmpty(endpoint))
-            cred["endpoint"] = endpoint;
-
-        var json = System.Text.Json.JsonSerializer.Serialize(cred,
-            new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-
-        Services.TokenFile.WriteJson(credPath, json);
-
-        // Point the config at this credentials file.
-        TokenPathBox.Text = credPath;
-        await SaveConfigSilent();
-
-        // Update status to reflect the saved credentials.
-        UpdateAuthStatus();
-        AuthStatus.Text = S.Get("CloudProvider_R2CredSaved");
-        AuthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24;
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
     }
 
     /// <summary>
@@ -936,64 +935,65 @@ public partial class CloudProviderPage : Page
 
     private async void S3SaveCreds_Click(object sender, RoutedEventArgs e)
     {
-        var accessKey = S3AccessKeyBox.Text?.Trim() ?? "";
-        var secretKey = S3SecretKeyBox.Password?.Trim() ?? "";
-        var bucket = S3BucketBox.Text?.Trim() ?? "";
-        var endpoint = S3EndpointBox.Text?.Trim() ?? "";
-        var region = S3RegionBox.Text?.Trim() ?? "";
-        var keyPrefix = S3KeyPrefixBox.Text?.Trim() ?? "";
-        var caCertPath = S3CaCertBox.Text?.Trim() ?? "";
-
-        if (string.IsNullOrEmpty(accessKey) || string.IsNullOrEmpty(secretKey) ||
-            string.IsNullOrEmpty(bucket) || string.IsNullOrEmpty(endpoint) ||
-            string.IsNullOrEmpty(region))
+        try
         {
-            await Services.Dialog.ShowWarningAsync(S.Get("CloudProvider_S3CredTitle"),
-                S.Get("CloudProvider_S3FieldsRequired"));
-            return;
+            var accessKey = S3AccessKeyBox.Text?.Trim() ?? "";
+            var secretKey = S3SecretKeyBox.Password?.Trim() ?? "";
+            var bucket = S3BucketBox.Text?.Trim() ?? "";
+            var endpoint = S3EndpointBox.Text?.Trim() ?? "";
+            var region = S3RegionBox.Text?.Trim() ?? "";
+            var keyPrefix = S3KeyPrefixBox.Text?.Trim() ?? "";
+            var caCertPath = S3CaCertBox.Text?.Trim() ?? "";
+
+            if (string.IsNullOrEmpty(accessKey) || string.IsNullOrEmpty(secretKey) ||
+                string.IsNullOrEmpty(bucket) || string.IsNullOrEmpty(endpoint) ||
+                string.IsNullOrEmpty(region))
+            {
+                await Services.Dialog.ShowWarningAsync(S.Get("CloudProvider_S3CredTitle"),
+                    S.Get("CloudProvider_S3FieldsRequired"));
+                return;
+            }
+
+            var credPath = GetS3CredentialPath();
+            var dir = Path.GetDirectoryName(credPath)!;
+            if (!Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+
+            var cred = new System.Text.Json.Nodes.JsonObject
+            {
+                ["access_key_id"] = accessKey,
+                ["secret_access_key"] = secretKey,
+                ["bucket"] = bucket,
+                ["endpoint"] = endpoint,
+                ["region"] = region
+            };
+            if (!string.IsNullOrEmpty(keyPrefix))
+                cred["key_prefix"] = keyPrefix;
+            if (S3SignPayloadCheck.IsChecked == true)
+                cred["sign_payload"] = true;
+            if (S3InsecureHttpCheck.IsChecked == true)
+                cred["allow_insecure_http"] = true;
+            if (S3InsecureTlsCheck.IsChecked == true)
+                cred["allow_insecure_tls"] = true;
+            if (!string.IsNullOrEmpty(caCertPath))
+                cred["ca_cert_path"] = caCertPath;
+
+            var json = cred.ToJsonString(
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+            Services.TokenFile.WriteJson(credPath, json);
+
+            TokenPathBox.Text = credPath;
+            await SaveConfigSilent();
+
+            UpdateAuthStatus();
+            AuthStatus.Text = S.Get("CloudProvider_S3CredSaved");
+            AuthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24;
         }
-
-        var credPath = GetS3CredentialPath();
-        var dir = Path.GetDirectoryName(credPath)!;
-        if (!Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-
-        // Build the credentials object. String fields go in a dictionary; the
-        // boolean transport/signing flags are added via a JsonObject so their
-        // JSON type is a real bool (matching the native S3Provider parser).
-        var cred = new System.Text.Json.Nodes.JsonObject
+        catch (Exception ex)
         {
-            ["access_key_id"] = accessKey,
-            ["secret_access_key"] = secretKey,
-            ["bucket"] = bucket,
-            ["endpoint"] = endpoint,
-            ["region"] = region
-        };
-        if (!string.IsNullOrEmpty(keyPrefix))
-            cred["key_prefix"] = keyPrefix;
-        // Only emit the optional flags when set, to keep the file minimal.
-        if (S3SignPayloadCheck.IsChecked == true)
-            cred["sign_payload"] = true;
-        if (S3InsecureHttpCheck.IsChecked == true)
-            cred["allow_insecure_http"] = true;
-        if (S3InsecureTlsCheck.IsChecked == true)
-            cred["allow_insecure_tls"] = true;
-        if (!string.IsNullOrEmpty(caCertPath))
-            cred["ca_cert_path"] = caCertPath;
-
-        var json = cred.ToJsonString(
-            new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-
-        Services.TokenFile.WriteJson(credPath, json);
-
-        // Point the config at this credentials file.
-        TokenPathBox.Text = credPath;
-        await SaveConfigSilent();
-
-        // Update status to reflect the saved credentials.
-        UpdateAuthStatus();
-        AuthStatus.Text = S.Get("CloudProvider_S3CredSaved");
-        AuthIcon.Symbol = Wpf.Ui.Controls.SymbolRegular.ShieldCheckmark24;
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
     }
 
     private void AppendLog(string message)

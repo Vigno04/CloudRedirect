@@ -2,13 +2,42 @@
 #include "v4_paths.h"
 
 #include "../json.h"
-#include "../miniz.h"
+#include "miniz.h"
 #include "../sha256_hmac.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace CloudRedirectV4 {
+
+DeviceInfo GetLocalDesktopDevice() {
+    std::string host = "desktop";
+#ifdef _WIN32
+    char buf[256] = {};
+    DWORD sz = sizeof(buf);
+    if (GetComputerNameA(buf, &sz) && sz > 0) host.assign(buf, sz);
+    const std::string plat = "windows";
+    const std::string prefix = "win-";
+#else
+    char buf[256] = {};
+    if (gethostname(buf, sizeof(buf) - 1) == 0 && buf[0] != '\0') host = buf;
+    const std::string plat = "linux";
+    const std::string prefix = "linux-";
+#endif
+    std::string lower = host;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return DeviceInfo{prefix + lower, host, plat, 0};
+}
 
 namespace Paths {
 
@@ -40,7 +69,6 @@ bool HasRepeatedPrefix(const std::string& rel) {
 bool IsSafeRelativePath(const std::string& rel) {
     if (rel.empty()) return false;
     if (rel[0] == '/' || rel[0] == '\\') return false;
-    if (rel.size() >= 2 && rel[1] == ':') return false; // Windows drive prefix
     std::string cur;
     for (size_t i = 0; i <= rel.size(); ++i) {
         char c = (i < rel.size()) ? rel[i] : '/';
@@ -48,7 +76,7 @@ bool IsSafeRelativePath(const std::string& rel) {
             if (cur == ".." || cur == ".") return false;
             cur.clear();
         } else {
-            if (static_cast<unsigned char>(c) < 0x20) return false;
+            if (static_cast<unsigned char>(c) < 0x20 || c == ':') return false;
             cur.push_back(c);
         }
     }
@@ -131,7 +159,7 @@ std::string Sha256Bytes(const std::vector<uint8_t>& data) {
 
 bool TryCompressBlob(const std::vector<uint8_t>& raw, std::vector<uint8_t>& outCompressed) {
     outCompressed.clear();
-    if (raw.size() < 64) return false;
+    if (raw.size() < 64 || raw.size() > 0x7FFFFFFFu) return false;
     mz_ulong bound = mz_compressBound(static_cast<mz_ulong>(raw.size()));
     std::vector<uint8_t> buf(bound);
     mz_ulong destLen = bound;
@@ -147,15 +175,15 @@ bool DecompressBlob(const std::vector<uint8_t>& compressed,
                     uint64_t expectedRawSize,
                     std::vector<uint8_t>& outRaw) {
     outRaw.clear();
-    if (compressed.empty()) return false;
+    if (compressed.empty() || compressed.size() > 0x7FFFFFFFu) return false;
     // Cap allocation to 256 MB as a safety bound against malformed inputs.
     static constexpr uint64_t kMaxBlobSize = 256ULL * 1024ULL * 1024ULL;
     if (expectedRawSize > kMaxBlobSize) return false;
 
     size_t targetSize = expectedRawSize > 0 ? static_cast<size_t>(expectedRawSize)
                                             : std::max<size_t>(compressed.size() * 4, 4096);
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        if (targetSize > kMaxBlobSize) return false;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        if (targetSize > kMaxBlobSize) targetSize = static_cast<size_t>(kMaxBlobSize);
         outRaw.resize(targetSize);
         mz_ulong destLen = static_cast<mz_ulong>(targetSize);
         int rc = mz_uncompress(outRaw.data(), &destLen,
@@ -164,8 +192,10 @@ bool DecompressBlob(const std::vector<uint8_t>& compressed,
             outRaw.resize(static_cast<size_t>(destLen));
             return true;
         }
-        if (rc == MZ_BUF_ERROR && expectedRawSize == 0) {
-            targetSize *= 2;
+        if (rc == MZ_BUF_ERROR && expectedRawSize == 0 && targetSize < kMaxBlobSize) {
+            targetSize = (targetSize > kMaxBlobSize / 2)
+                ? static_cast<size_t>(kMaxBlobSize)
+                : targetSize * 2;
             continue;
         }
         return false;

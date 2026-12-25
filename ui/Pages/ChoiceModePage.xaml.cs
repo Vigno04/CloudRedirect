@@ -50,21 +50,28 @@ public partial class ChoiceModePage : Page
 
     private async void CloudRedirectCard_Click(object sender, MouseButtonEventArgs e)
     {
-        // One-time consent gate; skipped once accepted.
-        if (!ModeService.HasAcceptedDisclaimer())
+        try
         {
-            var disclaimer = new DisclaimerWindow { Owner = Window.GetWindow(this) };
-            if (disclaimer.ShowDialog() != true || !disclaimer.Accepted)
+            // One-time consent gate; skipped once accepted.
+            if (!ModeService.HasAcceptedDisclaimer())
+            {
+                var disclaimer = new DisclaimerWindow { Owner = Window.GetWindow(this) };
+                if (disclaimer.ShowDialog() != true || !disclaimer.Accepted)
+                    return;
+                ModeService.MarkDisclaimerAccepted();
+            }
+
+            if (!await TryPersistModeAsync("cloud_redirect", cloudRedirectEnabled: true))
                 return;
-            ModeService.MarkDisclaimerAccepted();
+
+            var mw = Window.GetWindow(this) as MainWindow;
+            mw?.ApplyMode("cloud_redirect");
+            mw?.RootNavigation.Navigate(typeof(DashboardPage));
         }
-
-        if (!await TryPersistModeAsync("cloud_redirect", cloudRedirectEnabled: true))
-            return;
-
-        var mw = Window.GetWindow(this) as MainWindow;
-        mw?.ApplyMode("cloud_redirect");
-        mw?.RootNavigation.Navigate(typeof(DashboardPage));
+        catch (Exception ex)
+        {
+            await Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
     }
 
     // Persists both settings.json (mode) and the pin config (cloud_redirect)

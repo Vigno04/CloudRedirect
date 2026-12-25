@@ -3,6 +3,9 @@ package com.cloudredirect.app.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
+import com.cloudredirect.nativecore.OkHttpCloudRedirectBridge
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -11,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -21,15 +25,16 @@ data class SteamGameMeta(
 )
 
 /**
- * Local disk + memory cache for Steam game titles and header cover images.
- * Instant offline load once cached; fetches missing entries lazily in the background.
+ * Local disk + bounded LRU memory cache for Steam game titles and header cover images.
  * Uses Steam's IStoreBrowseService/GetItems/v1 (same as Windows/Linux) so newer games
- * with hashed CDN paths (e.g. `.../apps/{id}/{hash}/header.jpg`) load reliably.
+ * with hashed CDN paths load reliably.
  */
 object SteamMetadataStore {
 
+    private val SAFE_APP_ID_RE = Regex("^[0-9]{1,12}$")
+
     private val http: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        OkHttpCloudRedirectBridge.SHARED_CLIENT.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
@@ -37,15 +42,21 @@ object SteamMetadataStore {
 
     private val titleCache = ConcurrentHashMap<String, String>()
     private val headerUrlCache = ConcurrentHashMap<String, String>()
-    private val bitmapCache = ConcurrentHashMap<String, Bitmap>()
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<SteamGameMeta>>()
+
+    // Bounded 24 MB memory cache for cover bitmaps so large libraries never OOM.
+    private val bitmapCache = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }
+
     @Volatile
     private var loadedFromDisk = false
 
     private fun metaFile(ctx: Context): File =
-        File(File(ctx.filesDir, "v4_storage").apply { mkdirs() }, "steam_metadata_cache.json")
+        File(File(ctx.applicationContext.filesDir, "v4_storage").apply { mkdirs() }, "steam_metadata_cache.json")
 
     private fun coverFile(ctx: Context, appId: String): File =
-        File(File(ctx.filesDir, "v4_storage/covers").apply { mkdirs() }, "steam_$appId.jpg")
+        File(File(ctx.applicationContext.filesDir, "v4_storage/covers").apply { mkdirs() }, "steam_$appId.jpg")
 
     @Synchronized
     private fun ensureLoaded(ctx: Context) {
@@ -69,38 +80,61 @@ object SteamMetadataStore {
         runCatching {
             val obj = JSONObject()
             for ((k, v) in titleCache) obj.put(k, v)
-            val f = metaFile(ctx)
-            val tmp = File(f.parentFile, "${f.name}.tmp")
-            tmp.writeText(obj.toString(), Charsets.UTF_8)
-            if (!tmp.renameTo(f)) {
-                tmp.copyTo(f, overwrite = true)
-                tmp.delete()
-            }
+            V4CloudClient.writeTextAtomically(metaFile(ctx), obj.toString())
         }
     }
 
     fun getCachedTitle(ctx: Context, appId: String): String? {
+        if (!SAFE_APP_ID_RE.matches(appId)) return null
         ensureLoaded(ctx)
         return titleCache[appId]
     }
 
-    fun getCachedBitmap(ctx: Context, appId: String): Bitmap? {
-        bitmapCache[appId]?.let { return it }
-        val f = coverFile(ctx, appId)
-        if (!f.isFile || f.length() < 512L) return null
-        val bmp = runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() ?: return null
-        bitmapCache[appId] = bmp
-        return bmp
+    fun getMemoryBitmap(appId: String): Bitmap? = bitmapCache.get(appId)
+
+    suspend fun getCachedBitmap(ctx: Context, appId: String): Bitmap? {
+        if (!SAFE_APP_ID_RE.matches(appId)) return null
+        bitmapCache.get(appId)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            bitmapCache.get(appId)?.let { return@withContext it }
+            val f = coverFile(ctx, appId)
+            if (!f.isFile || f.length() < 512L) return@withContext null
+            val bmp = runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() ?: return@withContext null
+            bitmapCache.put(appId, bmp)
+            bmp
+        }
     }
 
-    suspend fun fetchIfMissing(ctx: Context, appId: String): SteamGameMeta = withContext(Dispatchers.IO) {
+    suspend fun fetchIfMissing(ctx: Context, appId: String): SteamGameMeta {
+        if (!SAFE_APP_ID_RE.matches(appId)) {
+            return SteamGameMeta(appId = appId, name = "", coverFile = null)
+        }
+        val existing = inFlight[appId]
+        if (existing != null) return existing.await()
+
+        val deferred = CompletableDeferred<SteamGameMeta>()
+        val prev = inFlight.putIfAbsent(appId, deferred)
+        if (prev != null) return prev.await()
+
+        return try {
+            val meta = fetchIfMissingInternal(ctx.applicationContext, appId)
+            deferred.complete(meta)
+            meta
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            SteamGameMeta(appId = appId, name = titleCache[appId].orEmpty(), coverFile = null)
+        } finally {
+            inFlight.remove(appId, deferred)
+        }
+    }
+
+    private suspend fun fetchIfMissingInternal(ctx: Context, appId: String): SteamGameMeta = withContext(Dispatchers.IO) {
         ensureLoaded(ctx)
         var title = titleCache[appId]
         val cf = coverFile(ctx, appId)
         val needsCover = !cf.isFile || cf.length() < 512L
         var headerUrl = headerUrlCache[appId]
 
-        // Fetch from Steam Store API if title is missing OR cover is missing and we don't have the hashed header URL yet
         if (title.isNullOrBlank() || (needsCover && headerUrl.isNullOrBlank())) {
             val fetched = fetchFromStoreBrowse(appId) ?: fetchFromAppDetails(appId)
             if (fetched != null) {
@@ -120,10 +154,10 @@ object SteamMetadataStore {
         if (needsCover) {
             downloadSteamCover(appId, headerUrl, cf)
         }
-        if (cf.isFile && cf.length() >= 512L && !bitmapCache.containsKey(appId)) {
+        if (cf.isFile && cf.length() >= 512L && bitmapCache.get(appId) == null) {
             runCatching { BitmapFactory.decodeFile(cf.absolutePath) }
                 .getOrNull()
-                ?.let { bitmapCache[appId] = it }
+                ?.let { bitmapCache.put(appId, it) }
         }
         SteamGameMeta(
             appId = appId,
@@ -132,10 +166,6 @@ object SteamMetadataStore {
         )
     }
 
-    /**
-     * Queries Steam's IStoreBrowseService/GetItems/v1 (same endpoint as Windows/Linux)
-     * to get both the game name and the exact hashed header image path.
-     */
     private fun fetchFromStoreBrowse(appId: String): Pair<String, String?>? {
         val numericId = appId.toLongOrNull() ?: return null
         return runCatching {
@@ -172,7 +202,6 @@ object SteamMetadataStore {
         }.getOrNull()
     }
 
-    /** Fallback to store.steampowered.com/api/appdetails (also returns hashed `header_image`). */
     private fun fetchFromAppDetails(appId: String): Pair<String, String?>? {
         val url = "https://store.steampowered.com/api/appdetails?appids=$appId&filters=basic"
         return runCatching {
@@ -205,11 +234,15 @@ object SteamMetadataStore {
                     if (!res.isSuccessful) return@use false
                     val bytes = res.body?.bytes() ?: return@use false
                     if (bytes.size < 512) return@use false
-                    val tmp = File(dest.parentFile, "${dest.name}.tmp")
-                    tmp.writeBytes(bytes)
-                    if (!tmp.renameTo(dest)) {
-                        tmp.copyTo(dest, overwrite = true)
-                        tmp.delete()
+                    val tmp = File(dest.parentFile, "${dest.name}.${UUID.randomUUID().toString().take(8)}.tmp")
+                    try {
+                        tmp.writeBytes(bytes)
+                        if (!tmp.renameTo(dest)) {
+                            tmp.copyTo(dest, overwrite = true)
+                            tmp.delete()
+                        }
+                    } finally {
+                        if (tmp.exists()) tmp.delete()
                     }
                     true
                 }

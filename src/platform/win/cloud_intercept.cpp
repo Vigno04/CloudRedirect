@@ -22,15 +22,14 @@
 #include "json.h"
 #include "legacy_metadata_cleanup.h"
 #include "file_util.h"
-#include "miniz.h"
-#include "miniz_zip.h"
+#include "auto_updater.h"
+#include "lua_sync.h"
 
 // #define DEBUG_HEX_DUMP  // Enable to capture real Steam responses
 
 #include <shlobj.h>
 #include <psapi.h>
 #include <winhttp.h>
-#include <wincrypt.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <atomic>
@@ -66,14 +65,11 @@ static constexpr uint32_t HDR_JOBID_TARGET = 11;
 static constexpr uint32_t HDR_TARGET_JOB_NAME = 12;
 static constexpr uint32_t HDR_ERESULT = 13;
 
-// Payload.dll RVAs (still needed for SteamTools integration)
+// Payload.dll RVA (still needed for SteamTools integration)
 static constexpr uintptr_t RVA_RECV_PKT_GLOBAL     = 0x1CAB48;
-static constexpr uintptr_t RVA_CM_HANDLER_ORIG     = 0x1CAAF0;  // g_pfnOriginalCMServerHandler
-static constexpr uintptr_t RVA_CM_VTABLE_SLOT      = 0x1CAB38;  // vtable slot where payload installed CMServerHandler_Hooked
-static constexpr uintptr_t RVA_DEPOT_MANIFESTS     = 0x1C3868;  // g_pDepotManifests (heap ptr)
-static constexpr uintptr_t RVA_DEPOT_MANIFEST_CNT  = 0x1C3870;  // g_nDepotManifestCount
 
 static constexpr uint32_t EMSG_CLIENT_PICSPRODUCTINFO = 8903;
+static constexpr uint32_t EMSG_CLIENT_GET_USER_STATS  = 818;
 
 // CMsgClientGamesPlayed EMsg variants
 static constexpr uint32_t EMSG_CLIENT_GAMES_PLAYED              = 742;
@@ -89,83 +85,12 @@ static constexpr uint32_t GP_FIELD_GAME_ID         = 2;   // fixed64
 static constexpr uint32_t GP_FIELD_GAME_EXTRA_INFO = 7;   // string
 static constexpr uint32_t GP_FIELD_OWNER_ID        = 12;  // uint32
 
-// steamclient64.dll RVAs for manifest pinning inline detour
-// IDA image base: 0x138000000
-// sub_1384C4040 = CUserAppManager::BuildDepotDependency
-// Signature: __int64 __fastcall(QWORD* a1, uint a2, int64 a3, int64 a4, int64 a5, int64 a6, DWORD* a7, BYTE* a8)
-//   a1 (rcx) = CUserAppManager*
-//   a2 (edx) = appId
-//   a4 (r9)  = output depot vector (app's own depots)
-//   a5 ([rsp+28h]) = output depot vector (DLC/shared depots)
-// Depot vectors: *(QWORD*)vec = array base, *(int*)(vec+16) = count
-// Each entry is 32 bytes: {uint32 depotId, uint32 appId, uint64 manifestId, ...}
-static constexpr uintptr_t SC_RVA_BUILD_DEPOT_DEPENDENCY = 0x4B13A0;
-static constexpr size_t SC_BDD_STOLEN_BYTES = 14;  // first 14 bytes of prologue
+// Prologue stolen-byte counts for inline detours (resolved dynamically via ScResolver)
+static constexpr size_t SC_BDD_STOLEN_BYTES = 14;  // CUserAppManager::BuildDepotDependency
+static constexpr size_t SC_BAS_STOLEN_BYTES = 15;  // CProtoBufMsg::BAsyncSend
+static constexpr uint32_t CPROTOBUFMSG_OFF_EMSG = 0x20;  // uint32_t EMsg | PROTO_FLAG
+static constexpr uint32_t JOB_OFF_JOBID         = 32;    // CJobID at CJob+32
 
-// CProtoBufMsg::BAsyncSend(uint32_t connectionHandle)
-// Hooks this to inject game_extra_info into CMsgClientGamesPlayed before serialization.
-static constexpr uintptr_t SC_RVA_BASYNC_SEND = 0xCF9590;
-static constexpr size_t SC_BAS_STOLEN_BYTES = 15;   // 5+5+1+4 bytes of prologue
-// CProtoBufMsg layout offsets
-static constexpr uint32_t CPROTOBUFMSG_OFF_DESC   = 0x08;  // typed-body descriptor vtable*
-static constexpr uint32_t CPROTOBUFMSG_OFF_CONN   = 0x1C;  // uint32_t connection handle
-static constexpr uint32_t CPROTOBUFMSG_OFF_EMSG   = 0x20;  // uint32_t EMsg | PROTO_FLAG
-static constexpr uint32_t CPROTOBUFMSG_OFF_BODY   = 0x30;  // protobuf body object*
-
-// g_pJobCur (qword_1397E02C0): current CJob coroutine. CJobID at CJob+32.
-// Only valid on BMainLoop/job thread (yield primitives assert g_pJobCur != NULL).
-static constexpr uintptr_t SC_RVA_JOBCUR_GLOBAL = 0x17E9CC0;
-static constexpr uint32_t  JOB_OFF_JOBID        = 32;
-
-// CJob::BYieldIfTimeSlice (sub_138CE8130): yields if cooperative slice held >10ms.
-//   bool fn(CJob* this, void* ctx, bool* outYielded); asserts this==g_pJobCur.
-static constexpr uintptr_t SC_RVA_YIELD_IF_TIMESLICE = 0xCEF280;
-
-// Schema-fetch injection: send EMsg 818 (schema_local_version=-1) on behalf of
-// an owning SteamID; server replies with 819 -> UserGameStatsSchema_<appid>.bin.
-// RVAs from CAPIJobRequestUserStats (sub_138A45010).
-static constexpr uintptr_t SC_RVA_PBMSG_CTOR      = 0xCFC7D0;   // CProtoBufMsgBase::ctor(this, emsg, 0)
-static constexpr uintptr_t SC_RVA_PBMSG_FINALIZE  = 0xCFF370;   // allocate typed body (sub_138CFF370)
-static constexpr uintptr_t SC_RVA_PBMSG_CLEANUP   = 0xCFCA80;   // destroy msg
-static constexpr uintptr_t SC_RVA_GETUSERSTATS_DESC = 0x16F8830; // CMsgClientGetUserStats body descriptor
-// Typed vtable for CProtoBufMsg<CMsgClientGetUserStats>.
-// Must be at msg[0] after base ctor; base vftable -> serialization crash.
-static constexpr uintptr_t SC_RVA_GETUSERSTATS_VFTABLE = 0x1347988;
-static constexpr uint32_t EMSG_CLIENT_GET_USER_STATS = 818;
-
-// steamclient64.dll RVAs for CCMInterface discovery
-// IDA image base: 0x138000000
-// qword_1397D3628 = global CSteamEngine* pointer
-static constexpr uintptr_t SC_RVA_GLOBAL_ENGINE     = 0x17D3628;
-// CCMInterface vtable RVA (for validation)
-static constexpr uintptr_t SC_RVA_CCMINTERFACE_VT   = 0x1279888;
-// sub_138D022F0 = CNetPacket->CProtoBufNetPacket wrapper
-static constexpr uintptr_t SC_RVA_WRAP_PACKET       = 0xD022F0;
-// sub_138D0DBD0 = CJobMgr::BRouteMsgToJob
-static constexpr uintptr_t SC_RVA_BROUTEMSG         = 0xD0DBD0;
-// sub_1380EC300 = Release wrapped packet (CProtoBufNetPacket ref-count release)
-static constexpr uintptr_t SC_RVA_RELEASE_WRAPPED   = 0x0EC300;
-
-// CClientUnifiedServiceTransport vtable (RTTI resolves at runtime; RVA is fallback)
-static constexpr uintptr_t SC_RVA_SERVICE_TRANSPORT_VT = 0x1256DF0;
-// protobuf ParseFromArray, 3-arg (msgObj, data, int size)
-static constexpr uintptr_t SC_RVA_PARSE_FROM_ARRAY  = 0xBD03F0;
-// sub_138BD0800 = protobuf SerializeToArray (writes body to raw bytes)
-static constexpr uintptr_t SC_RVA_SERIALIZE_TO_ARRAY = 0xBD0800;
-// CUser playtime state helpers
-static constexpr uintptr_t SC_RVA_GET_APP_MINUTES_PLAYED_DATA = 0x9C37A0;
-static constexpr uintptr_t SC_RVA_FLUSH_APP_MINUTES_PLAYED = 0x9D3C40;
-static constexpr uintptr_t SC_RVA_SET_APP_LAST_PLAYED_TIME = 0x9D6A70;
-// Live playtime update: synthesized GetLastPlayedTimes response.
-// Build 1784669098 RVAs:
-static constexpr uintptr_t SC_RVA_PLAYTIME_WRITER    = 0x9CFDA0;
-static constexpr uintptr_t SC_RVA_MSG_CTOR           = 0xCFC7D0;
-static constexpr uintptr_t SC_RVA_MSG_INIT           = 0xCFF370;  // unused; same as PBMSG_FINALIZE
-static constexpr uintptr_t SC_RVA_MSG_DTOR           = 0xCFCA80;
-static constexpr uintptr_t SC_RVA_RESP_DESCRIPTOR    = 0x16D5590;
-static constexpr uintptr_t SC_RVA_RESP_WRAPPER_VT    = 0x1334340;
-// off_1396E8248: pointer to "Software\\Valve\\Steam\\LastPlayedTimesSyncTime"
-static constexpr uintptr_t SC_RVA_REGKEY_SYNCTIME    = 0x16E8248;
 // CUser member offsets used by the writer path
 static constexpr uint32_t USER_OFF_REGISTRY          = 3272;   // CUser+0xCC8: registry obj (旧版 sync-time write)
 static constexpr uint32_t USER_OFF_REGISTRY_V2       = 3216;   // CUser+0xC90: 1791+ 布局（客户端 handler 实锤）
@@ -255,22 +180,11 @@ static_assert(offsetof(JobRouteInfo, jobidTarget) == 8, "");
 static_assert(offsetof(JobRouteInfo, emsg) == 16, "");
 static_assert(offsetof(JobRouteInfo, flags) == 20, "");
 
-// RVA for the refcount helper: sub_138DE27C0
-// This function takes rcx = pointer-to-pointer, reads *rcx to get a pointer,
-// then does InterlockedIncrement64 on that second pointer.
-// RecvPkt calls this with &unk_139797BD8 before calling BRouteMsgToJob.
-static constexpr uintptr_t SC_RVA_REFCOUNT_HELPER   = 0xDC2D70;
-// Global that holds the pointer-to-counter for the refcount helper
-static constexpr uintptr_t SC_RVA_REFCOUNT_GLOBAL   = 0x17B7E38;
-// sub_138D28CD0 = CUtlSortedVector::Find (looks up a CJob by jobId)
-static constexpr uintptr_t SC_RVA_FIND_JOB          = 0xD0CDB0;
-
 // SEH exception filter for crash diagnostics
 static thread_local uintptr_t s_crashFaultAddr = 0;
 
 // Forward declarations
 void InstallServiceMethodHook();  // also declared in cloud_intercept.h (CR_InstallVtableHooks)
-static bool IsSelfUnlockingLua(const std::string& filePath, uint32_t appId);
 static bool __fastcall NotificationWrapperHook(void* thisptr, const char* methodName, void* request);
 static bool __fastcall NotificationDirectHook(void* thisptr, const char* methodName, void* bodyObj, int* flags);
 static int64_t __fastcall CMServerHandlerHook(int64_t a1, const uint8_t* data, uint64_t size);
@@ -368,7 +282,6 @@ static std::atomic<bool> g_shuttingDown{false};
 static std::atomic<bool> g_cloudSaveOnly{false};    // third-party mode (no SteamTools DLL)
 static std::atomic<bool> g_cmInterfaceFound{false}; // whether we've found the real CCMInterface
 static std::thread g_luaSyncThread;                  // deferred lua sync (waits for accountId)
-static std::thread g_startupMetadataThread;          // deferred startup playtime/stats restore
 static std::atomic<bool> g_startupMetadataScheduled{false};
 
 static std::mutex g_bgThreadsMutex;
@@ -454,26 +367,7 @@ static ParseFromArrayFn g_parseFromArray = nullptr;          // sub_138BD0210
 static SerializeToArrayFn g_serializeToArray = nullptr;      // sub_138BD07E0
 static std::atomic<bool> g_vtableHookInstalled{false};
 static std::atomic<bool> g_needsSeed{false};
-
-// Schema-fetch injection primitives (resolved at hook install from steamclient64).
-using PbMsgCtorFn     = void*(__fastcall*)(void* self, int emsg, int unk);
-using PbMsgFinalizeFn = void(__fastcall*)(void* self);
-using PbMsgCleanupFn  = void(__fastcall*)(void* self);
-static PbMsgCtorFn     g_pbMsgCtor = nullptr;
-static PbMsgFinalizeFn g_pbMsgFinalize = nullptr;
-static PbMsgCleanupFn  g_pbMsgCleanup = nullptr;
-static void*           g_getUserStatsDesc = nullptr;   // off_1396E4460 (resolved)
-static void*           g_getUserStatsVtbl = nullptr;   // typed CProtoBufMsg vftable (resolved)
-static std::atomic<uint32_t> g_liveConnHandle{0};    // generic CM conn from BAsyncSend
-static std::atomic<uint32_t> g_statsConnHandle{0};   // CM conn from Steam's own 818 (preferred)
-// Session fields copied from Steam's GetUserStats header onto injected 818s.
-// CM drops requests missing steamid + client_sessionid.
-// Header layout: +16 presence, +104 steamid, +112 sessionid, +156 realm, +208 jobid_source
-static std::atomic<uint64_t> g_hdrSteamId{0};
-static std::atomic<uint32_t> g_hdrSessionId{0};
-static std::atomic<uint32_t> g_hdrRealm{0};
-static std::atomic<bool>     g_hdrCaptured{false};
-static uintptr_t g_serviceTransportVtableEa = 0;             // resolved via RTTI at install; 0 = unresolved, fall back to RVA
+static uintptr_t g_serviceTransportVtableEa = 0;             // resolved via SigScanner RTTI at install
 
 // CClientUnifiedServiceTransport vtable slot offsets (stable interface contract).
 static constexpr size_t kSlot4Off = 0x20;
@@ -531,7 +425,6 @@ static std::vector<uint32_t> GetNamespaceApps() {
 }
 
 uint32_t GetAccountId();  // defined later
-void RequestSchemaForApp(uint32_t appId, bool forceRefresh = false);  // defined later
 
 // "Mark as private": reads PrivateApps_<accountId> from localconfig.vdf.
 // Cached 5s to avoid re-reading on every GamesPlayed broadcast.
@@ -1312,10 +1205,10 @@ static void TryFindCCMInterface() {
         uintptr_t engine = *pEngineGlobal;
         uint32_t handle = *(uint32_t*)(engine + ENGINE_OFF_GLOBAL_HANDLE);
 
-        LOG("[CCM]   CSteamEngine: %p (global at sc+0x%X)", (void*)engine, SC_RVA_GLOBAL_ENGINE);
+        LOG("[CCM]   CSteamEngine: %p (global at %p)", (void*)engine, (void*)pEngineGlobal);
         LOG("[CCM]   Global user handle: %u", handle);
-        LOG("[CCM]   Vtable: %p (RVA=0x%llX) -- MATCHES CCMInterface::vftable",
-            (void*)(*(uintptr_t*)ccm), (uint64_t)SC_RVA_CCMINTERFACE_VT);
+        LOG("[CCM]   Vtable: %p -- MATCHES CCMInterface::vftable",
+            (void*)(*(uintptr_t*)ccm));
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         LOG("[CCM] WARNING: exception reading engine globals (code=0x%lX)", GetExceptionCode());
     }
@@ -1394,50 +1287,6 @@ static void DrainPlaytimeUpdateQueueOnNetThread() {
         LOG("Drain: flushing %zu pending playtime push(es)", batch.size());
     for (auto& body : batch)
         ApplyLastPlayedUpdate(body);
-}
-
-// ── Schema-request queue ──────────────────────────────────────────────────
-// BAsyncSend requires the network thread (pipe/coroutine TLS). Background threads
-// enqueue (appId, owner) pairs; drained a few per net-thread tick.
-struct SchemaSendItem { uint32_t appId; uint64_t owner; };
-static std::queue<SchemaSendItem> g_schemaSendQueue;
-static std::mutex g_schemaSendMutex;
-static bool SendSchemaRequest(uint32_t appId, uint64_t ownerId, uint32_t connHandle); // fwd
-
-// Compile-time kill-switch: set to 0 to completely disable proactive schema
-// fetching (leaves the rest of the DLL intact). Kept as an emergency guard.
-#define SCHEMA_FETCH_ENABLED 1
-
-// Reentrancy guard: BAsyncSend re-enters the hook -> DrainSchemaQueue recursion.
-static thread_local bool t_drainingSchemaQueue = false;
-
-// Drain a small batch of queued schema requests on the calling network thread.
-// Called from the recv/send hooks (which already run on the net thread).
-static void DrainSchemaQueueOnNetThread() {
-#if !SCHEMA_FETCH_ENABLED
-    return;
-#endif
-    if (!MetadataSync::SchemaFetchEnabled()) return;
-    if (t_drainingSchemaQueue) return;          // prevent reentrancy via BAsyncSend
-    if (g_shuttingDown.load(std::memory_order_acquire)) return;
-    if (!g_hdrCaptured.load(std::memory_order_relaxed)) return;  // need session fields
-    // Prefer stats conn handle; fall back to generic live handle.
-    uint32_t conn = g_statsConnHandle.load(std::memory_order_relaxed);
-    if (conn == 0) conn = g_liveConnHandle.load(std::memory_order_relaxed);
-    if (conn == 0) return;
-    t_drainingSchemaQueue = true;
-    constexpr int kMaxPerTick = 2;   // gentle: a couple of sends per net tick
-    for (int i = 0; i < kMaxPerTick; ++i) {
-        SchemaSendItem item;
-        {
-            std::lock_guard<std::mutex> lock(g_schemaSendMutex);
-            if (g_schemaSendQueue.empty()) break;
-            item = g_schemaSendQueue.front();
-            g_schemaSendQueue.pop();
-        }
-        SendSchemaRequest(item.appId, item.owner, conn);
-    }
-    t_drainingSchemaQueue = false;
 }
 
 // Drain inject queue on network thread.
@@ -2003,6 +1852,15 @@ static void* SEH_ReadMsgField(void* msg, uint32_t off) {
     }
 }
 
+static bool SEH_ReadU32(void* msg, uint32_t off, uint32_t& out) {
+    __try {
+        out = *(uint32_t*)((uintptr_t)msg + off);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // 当前生效的 body 偏移：探测结果优先，尚未探测到时按新布局取
 static uint32_t WrapperBodyOff() {
     uint32_t off = g_cpbBodyOff.load(std::memory_order_relaxed);
@@ -2094,11 +1952,11 @@ static bool __fastcall ServiceMethodDirectHook(void* thisptr, const char* method
         return result;
     }
 
-    // Player.GetUserStats#1 (slot 4, raw bodies). Third-party uses raw schemaFetch flag.
+    // Player.GetUserStats#1 (slot 4, raw bodies).
     if (strcmp(methodName, StatsHandlers::RPC_GET_USER_STATS) == 0
         && (g_cloudSaveOnly.load(std::memory_order_relaxed)
-            ? MetadataSync::schemaFetch.load(std::memory_order_relaxed)
-            : MetadataSync::SchemaFetchEnabled())) {
+            ? MetadataSync::syncAchievements.load(std::memory_order_relaxed)
+            : MetadataSync::AchievementsEnabled())) {
         if (requestBody && responseBody && g_serializeToArray) {
             auto reqBytes = SerializeBodyToBytes(requestBody);
             auto reqFields = PB::Parse(reqBytes.data(), reqBytes.size());
@@ -2306,8 +2164,8 @@ static bool __fastcall ServiceMethodHook(void* thisptr, const char* methodName,
     // Player.GetUserStats#1: answer namespace apps from our store for the achievement page.
     if (strcmp(methodName, StatsHandlers::RPC_GET_USER_STATS) == 0
         && (g_cloudSaveOnly.load(std::memory_order_relaxed)
-            ? MetadataSync::schemaFetch.load(std::memory_order_relaxed)
-            : MetadataSync::SchemaFetchEnabled())) {
+            ? MetadataSync::syncAchievements.load(std::memory_order_relaxed)
+            : MetadataSync::AchievementsEnabled())) {
         if (request && response) {
             void* reqBody = SEH_ReadMsgField(request, bodyOff);
             if (reqBody) {
@@ -2856,110 +2714,6 @@ static bool LooksLikeFunctionPrologue(const uint8_t* p) {
     return false;
 }
 
-// MSVC-x64 RTTI walk: name(.data|.rdata) -> TD = name-0x10 -> COL in .rdata referencing TD -> vftable backref qword.
-static uintptr_t ResolveServiceTransportVtableViaRtti(uintptr_t scBase) {
-    if (!scBase) return 0;
-
-    auto base = reinterpret_cast<uint8_t*>(scBase);
-    auto dosHdr = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
-    if (dosHdr->e_magic != IMAGE_DOS_SIGNATURE) return 0;
-    auto ntHdr = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dosHdr->e_lfanew);
-    if (ntHdr->Signature != IMAGE_NT_SIGNATURE) return 0;
-
-    uint8_t* rdataStart = nullptr; size_t rdataSize = 0;
-    uint8_t* dataStart  = nullptr; size_t dataSize  = 0;
-    auto sec = IMAGE_FIRST_SECTION(ntHdr);
-    for (WORD i = 0; i < ntHdr->FileHeader.NumberOfSections; ++i, ++sec) {
-        if (memcmp(sec->Name, ".rdata", 6) == 0) {
-            rdataStart = base + sec->VirtualAddress;
-            rdataSize  = sec->Misc.VirtualSize;
-        } else if (memcmp(sec->Name, ".data\0", 6) == 0) {
-            dataStart = base + sec->VirtualAddress;
-            dataSize  = sec->Misc.VirtualSize;
-        }
-    }
-    if (!rdataStart || rdataSize == 0) {
-        LOG("[VtHook-RTTI] .rdata not found");
-        return 0;
-    }
-
-    static const char kName[] = ".?AVCClientUnifiedServiceTransport@@";
-    const size_t kNameLen = sizeof(kName);
-    auto findName = [&](uint8_t* sStart, size_t sSize) -> const uint8_t* {
-        if (!sStart || sSize < kNameLen) return nullptr;
-        const uint8_t* hit = nullptr;
-        __try {
-            const size_t scanEnd = sSize - kNameLen;
-            for (size_t i = 0; i <= scanEnd; ++i) {
-                if (sStart[i] == '.' && memcmp(sStart + i, kName, kNameLen) == 0) {
-                    hit = sStart + i;
-                    break;
-                }
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            return nullptr;
-        }
-        return hit;
-    };
-    const uint8_t* nameAddr = findName(dataStart, dataSize);
-    if (!nameAddr) nameAddr = findName(rdataStart, rdataSize);
-    if (!nameAddr) {
-        LOG("[VtHook-RTTI] type descriptor name not found in .data or .rdata");
-        return 0;
-    }
-
-    const uint8_t* tdAddr = nameAddr - 0x10;
-    const uint32_t tdRva = static_cast<uint32_t>(tdAddr - base);
-
-    const uint8_t* col = nullptr;
-    __try {
-        if (rdataSize >= 4) {
-            for (size_t i = 0; i + 4 <= rdataSize; i += 4) {
-                if (*reinterpret_cast<const uint32_t*>(rdataStart + i) != tdRva) continue;
-                if (i < 0x0C) continue;
-                const uint8_t* candidate = rdataStart + i - 0x0C;
-                const uint32_t sig    = *reinterpret_cast<const uint32_t*>(candidate + 0x00);
-                const uint32_t pSelf  = *reinterpret_cast<const uint32_t*>(candidate + 0x14);
-                if (sig == 1 && pSelf == static_cast<uint32_t>(candidate - base)) {
-                    col = candidate;
-                    break;
-                }
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-    if (!col) {
-        LOG("[VtHook-RTTI] COL referencing TD RVA 0x%X not found", tdRva);
-        return 0;
-    }
-
-    const uint64_t colAbs = reinterpret_cast<uint64_t>(col);
-    const uint8_t* vtable = nullptr;
-    __try {
-        if (rdataSize >= sizeof(uint64_t)) {
-            for (size_t i = 0; i + sizeof(uint64_t) <= rdataSize; i += sizeof(void*)) {
-                if (*reinterpret_cast<const uint64_t*>(rdataStart + i) == colAbs) {
-                    if (i + 2 * sizeof(uint64_t) > rdataSize) break;
-                    vtable = rdataStart + i + sizeof(uint64_t);
-                    break;
-                }
-            }
-        }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-    if (!vtable) {
-        LOG("[VtHook-RTTI] vftable backref to COL %p not found", col);
-        return 0;
-    }
-
-    const uintptr_t vtEa = reinterpret_cast<uintptr_t>(vtable);
-    LOG("[VtHook-RTTI] resolved CClientUnifiedServiceTransport vftable @ %p (RVA 0x%llX)",
-        (void*)vtEa, (uint64_t)(vtEa - scBase));
-    return vtEa;
-}
-
 // One-shot warning when the vtable hook can't be installed; modal dialog on detached thread.
 static std::atomic<bool> g_vtableHookFailureNotified{false};
 static void RefuseVtableHook(const char* reasonFmt, ...) {
@@ -3071,31 +2825,7 @@ static void InstallServiceMethodHookLocked() {
     LOG("[VtHook] ParseFromArray=%p SerializeToArray=%p",
         g_parseFromArray, g_serializeToArray);
 
-    // Resolve schema-fetch injection primitives (best-effort; if resolution
-    // fails we just disable schema-fetch, leaving the rest intact).
-    {
-        uintptr_t ctorAddr = SC_RESOLVE(pbMsgCtor);
-        uintptr_t finAddr  = SC_RESOLVE(pbMsgFinalize);
-        uintptr_t clnAddr  = SC_RESOLVE(pbMsgCleanup);
-        uintptr_t descAddr = SC_RESOLVE(getUserStatsDesc);
-        uintptr_t vtblAddr = SC_RESOLVE(getUserStatsVtable);
-        if (ctorAddr && finAddr && clnAddr && descAddr && vtblAddr &&
-            LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(ctorAddr)) &&
-            LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(finAddr)) &&
-            LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(clnAddr))) {
-            g_pbMsgCtor        = (PbMsgCtorFn)ctorAddr;
-            g_pbMsgFinalize    = (PbMsgFinalizeFn)finAddr;
-            g_pbMsgCleanup     = (PbMsgCleanupFn)clnAddr;
-            g_getUserStatsDesc = (void*)descAddr;
-            g_getUserStatsVtbl = (void*)vtblAddr;
-            LOG("[Schema] Fetch primitives resolved (ctor=%p desc=%p vtbl=%p)",
-                (void*)ctorAddr, (void*)descAddr, (void*)vtblAddr);
-        } else {
-            LOG("[Schema] Fetch primitives not resolved -- schema auto-fetch disabled");
-        }
-    }
-
-    // Prefer RTTI walk; fall back to RVA. Reject cached EA outside current image range.
+    // Reject cached EA outside current image range, then use ScResolver's RTTI vtable.
     uintptr_t vtableEa = g_serviceTransportVtableEa;
     if (vtableEa) {
         bool inRange = false;
@@ -3118,30 +2848,21 @@ static void InstallServiceMethodHookLocked() {
         }
     }
     if (!vtableEa) {
-        vtableEa = ResolveServiceTransportVtableViaRtti(g_steamClientBase);
-        if (vtableEa) {
-            const uintptr_t slot0 = *reinterpret_cast<uintptr_t*>(vtableEa);
-            if (!LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(slot0))) {
-                LOG("[VtHook] RTTI resolved vtable %p but slot0=%p is not a function prologue, rejecting",
-                    (void*)vtableEa, (void*)slot0);
-                vtableEa = 0;
+        const uintptr_t resolved = SC_RESOLVE(serviceTransportVtable);
+        if (resolved) {
+            uintptr_t slot0 = 0;
+            __try { slot0 = *reinterpret_cast<uintptr_t*>(resolved); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { slot0 = 0; }
+            if (slot0 && LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(slot0))) {
+                vtableEa = resolved;
+            } else {
+                LOG("[VtHook] Resolved vtable %p but slot0=%p is not a function prologue, rejecting",
+                    (void*)resolved, (void*)slot0);
             }
         }
         if (!vtableEa) {
-            const uintptr_t fallback = SC_RESOLVE(serviceTransportVtable);
-            if (fallback) {
-                uintptr_t slot0 = 0;
-                __try { slot0 = *reinterpret_cast<uintptr_t*>(fallback); }
-                __except (EXCEPTION_EXECUTE_HANDLER) { slot0 = 0; }
-                if (slot0 && LooksLikeFunctionPrologue(reinterpret_cast<const uint8_t*>(slot0))) {
-                    LOG("[VtHook] RTTI resolution failed, falling back to resolved RVA -> %p", (void*)fallback);
-                    vtableEa = fallback;
-                }
-            }
-            if (!vtableEa) {
-                RefuseVtableHook("RTTI walk + resolver both failed -- Steam update?");
-                return;
-            }
+            RefuseVtableHook("RTTI vtable resolution failed -- Steam update?");
+            return;
         }
     }
 
@@ -3378,82 +3099,6 @@ static __int64 __fastcall BuildDepotDependencyHook(__int64* a1, unsigned int a2,
     return result;
 }
 
-static bool TryHandleSchemaResponse(const uint8_t* data, uint32_t size);  // fwd decl
-
-// Inject the on-disk schema into an incoming 819 that lacks one, so Steam registers
-// the achievement page for lua-unlocked games Valve won't serve stats for.
-static void TryInjectSchemaInto819(CNetPacket* pkt) {
-    if (!MetadataSync::SchemaFetchEnabled()) return;
-    PacketView p;
-    if (!ParsePacket(pkt->pubData, pkt->cubData, p)) return;
-
-    auto bodyFields = PB::Parse(p.bodyData, p.bodyLen);
-    const PB::Field* gameIdF = PB::FindField(bodyFields, 1);
-    if (!gameIdF) return;
-    uint32_t appId = (uint32_t)(gameIdF->varintVal & 0xFFFFFF);
-    if (appId == 0 || !IsNamespaceApp(appId)) return;
-
-    // Already has a schema -- nothing to do.
-    const PB::Field* schemaF = PB::FindField(bodyFields, 4);
-    if (schemaF && schemaF->wireType == PB::LengthDelimited && schemaF->dataLen > 0)
-        return;
-
-    // Load schema from disk.
-    std::string schemaPath = g_steamPath + "appcache\\stats\\UserGameStatsSchema_"
-        + std::to_string(appId) + ".bin";
-    HANDLE hFile = CreateFileA(schemaPath.c_str(), GENERIC_READ, FILE_SHARE_READ,
-        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) return;
-    DWORD fileSize = GetFileSize(hFile, nullptr);
-    if (fileSize == 0 || fileSize == INVALID_FILE_SIZE) { CloseHandle(hFile); return; }
-    std::vector<uint8_t> schema(fileSize);
-    DWORD bytesRead = 0;
-    if (!ReadFile(hFile, schema.data(), fileSize, &bytesRead, nullptr) || bytesRead != fileSize) {
-        CloseHandle(hFile);
-        return;
-    }
-    CloseHandle(hFile);
-
-    // Rebuild body with schema injected. Preserve all original fields except
-    // eresult (force to OK) and schema (replace from disk).
-    PB::Writer newBody;
-    for (auto& f : bodyFields) {
-        if (f.fieldNum == 2) continue; // eresult -- we force OK below
-        if (f.fieldNum == 4) continue; // schema -- replaced from disk
-        if (f.wireType == PB::Varint)
-            newBody.WriteVarint(f.fieldNum, f.varintVal);
-        else if (f.wireType == PB::Fixed64)
-            newBody.WriteFixed64(f.fieldNum, f.varintVal);
-        else if (f.wireType == PB::Fixed32)
-            newBody.WriteFixed32(f.fieldNum, (uint32_t)f.varintVal);
-        else if (f.wireType == PB::LengthDelimited)
-            newBody.WriteBytes(f.fieldNum, f.data, f.dataLen);
-    }
-    newBody.WriteVarint(2, 1); // eresult = OK
-    newBody.WriteBytes(4, schema.data(), schema.size());
-
-    // Rebuild entire packet: [emsg(4)][hdrLen(4)][header][body]
-    uint32_t emsgRaw = (EMSG_CLIENT_GET_USER_STATS_RESP | PROTO_FLAG);
-    uint32_t headerLen = p.headerLen;
-    size_t newPktSize = 8 + headerLen + newBody.Size();
-    uint8_t* newBuf = (uint8_t*)VirtualAlloc(nullptr, newPktSize,
-        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!newBuf) return;
-    memcpy(newBuf, &emsgRaw, 4);
-    memcpy(newBuf + 4, &headerLen, 4);
-    memcpy(newBuf + 8, p.headerData, headerLen);
-    memcpy(newBuf + 8 + headerLen, newBody.Data().data(), newBody.Size());
-
-    // Swap the packet data. The old buffer is owned by Steam's allocator so we
-    // can't free it -- just replace the pointer. The new buffer leaks (one per
-    // 819 response for namespace apps, tiny -- ~40KB, once per app per session).
-    pkt->pubData = newBuf;
-    pkt->cubData = (uint32_t)newPktSize;
-
-    LOG("[Schema] Injected disk schema (%u bytes) into 819 for namespace app %u",
-        fileSize, appId);
-}
-
 // RecvPkt monitor hook (logging + Approach D injection drain)
 static int64_t __fastcall RecvPktMonitorHook(void* thisptr, CNetPacket* pkt) {
     HookGuard guard;
@@ -3461,7 +3106,6 @@ static int64_t __fastcall RecvPktMonitorHook(void* thisptr, CNetPacket* pkt) {
         return g_originalRecvPkt(thisptr, pkt);
     // Drain on the network-recv thread (valid Coroutine_Continue TLS).
     DrainInjectQueueOnNetThread();
-    DrainSchemaQueueOnNetThread();   // schema sends must run on the net thread
     DrainPlaytimeUpdateQueueOnNetThread(); // live playtime push (touches CUser map)
 
     if (!pkt || !pkt->pubData || pkt->cubData < 8)
@@ -3470,14 +3114,6 @@ static int64_t __fastcall RecvPktMonitorHook(void* thisptr, CNetPacket* pkt) {
     uint32_t emsgRaw;
     memcpy(&emsgRaw, pkt->pubData, 4);
     uint32_t emsg = emsgRaw & EMSG_MASK;
-
-    // Capture our injected schema-fetch responses (legacy EMsg 819).
-    if (emsg == EMSG_CLIENT_GET_USER_STATS_RESP) {
-        TryHandleSchemaResponse(pkt->pubData, pkt->cubData);
-        // Inject schema from disk for namespace apps if Valve's 819 has none.
-        TryInjectSchemaInto819(pkt);
-        return g_originalRecvPkt(thisptr, pkt);   // let Steam process it too
-    }
 
     if (emsg != EMSG_SERVICE_METHOD_RESP)
         return g_originalRecvPkt(thisptr, pkt);
@@ -3570,536 +3206,8 @@ static int64_t __fastcall RecvPktMonitorHook(void* thisptr, CNetPacket* pkt) {
     return g_originalRecvPkt(thisptr, pkt);
 }
 
-// Lua file sync: stplug-in/*.lua via account-scope LuaArchive.zip + LuaManifest.json (appId=0).
-// Union/grow-only: luas are only added or extracted, never deleted across machines.
-
-static constexpr uint32_t LUA_SYNC_APPID = 0;
-
-struct SyncState {
-    uint64_t lastSyncTime = 0;
-    std::unordered_set<std::string> files;
-};
-
-static std::string GetLuaSyncStatePath() {
-    return g_steamPath + "config\\stplug-in\\.sync_state";
-}
-
-[[maybe_unused]] static SyncState ReadSyncState() {
-    SyncState state;
-    std::ifstream f(FileUtil::Utf8ToPath(GetLuaSyncStatePath()));
-    if (!f.is_open()) return state;
-    std::string line;
-    // First line is the timestamp
-    if (std::getline(f, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
-            line.pop_back();
-        state.lastSyncTime = strtoull(line.c_str(), nullptr, 10);
-    }
-    while (std::getline(f, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
-            line.pop_back();
-        if (!line.empty()) state.files.insert(line);
-    }
-    return state;
-}
-
-static void WriteSyncState(uint64_t syncTime, const std::unordered_set<std::string>& files) {
-    std::string path = GetLuaSyncStatePath();
-    std::error_code ec;
-    std::filesystem::create_directories(FileUtil::Utf8ToPath(path).parent_path(), ec);
-    // Atomic-write to avoid a half-truncated .sync_state on crash.
-    std::string content;
-    content += std::to_string(syncTime);
-    content += '\n';
-    for (auto& s : files) {
-        content += s;
-        content += '\n';
-    }
-    if (!FileUtil::AtomicWriteText(path, content)) {
-        LOG("[LuaSync] Failed to write .sync_state");
-    }
-}
-
-struct LuaFile {
-    std::string filename;           // e.g. "1229490.lua"
-    std::vector<uint8_t> content;
-    uint64_t modTime;               // file modification time (unix seconds)
-};
-
-// Only allow plain "name.lua" filenames (no paths, no ..)
-static bool IsValidLuaFilename(const std::string& name) {
-    if (name.empty()) return false;
-    if (name.find('/') != std::string::npos) return false;
-    if (name.find('\\') != std::string::npos) return false;
-    if (name.find("..") != std::string::npos) return false;
-    if (name.find(':') != std::string::npos) return false;
-    if (name.find('\n') != std::string::npos) return false;
-    if (name.find('\r') != std::string::npos) return false;
-    if (name.size() < 5) return false; // minimum: "X.lua"
-    if (name.compare(name.size() - 4, 4, ".lua") != 0) return false;
-
-    // Block Windows reserved device names (CON.lua, NUL.lua, etc.)
-    std::string stem = name.substr(0, name.size() - 4);
-    // Strip trailing dot for things like "CON..lua" edge cases
-    while (!stem.empty() && stem.back() == '.') stem.pop_back();
-    if (!stem.empty()) {
-        static const char* reserved[] = {
-            "CON","PRN","AUX","NUL",
-            "COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9",
-            "LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"
-        };
-        for (auto r : reserved) {
-            if (_stricmp(stem.c_str(), r) == 0) return false;
-        }
-    }
-    return true;
-}
-
-// Reject binary content (NUL bytes in the first 8KB)
-static bool IsValidLuaContent(const uint8_t* data, size_t len) {
-    size_t check = (len < 8192) ? len : 8192;
-    return memchr(data, '\0', check) == nullptr;
-}
-
-static std::vector<LuaFile> ReadLocalLuaFiles() {
-    std::vector<LuaFile> files;
-    std::string dir = g_steamPath + "config\\stplug-in\\";
-    // Wide enumeration; ANSI would return 8.3 short names for non-Latin-1
-    // filenames and rotate them into different lua records every launch.
-    auto dirWide = FileUtil::Utf8ToPath(dir).wstring();
-    std::wstring pattern = dirWide + L"*.lua";
-    WIN32_FIND_DATAW fd;
-    HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
-    if (hFind == INVALID_HANDLE_VALUE) return files;
-    do {
-        std::string name = FileUtil::WideToUtf8(fd.cFileName);
-        if (name.empty()) continue;
-        std::string path = dir + name;
-        std::ifstream f(FileUtil::Utf8ToPath(path), std::ios::binary | std::ios::ate);
-        if (!f.is_open()) continue;
-        auto size = f.tellg();
-        if (size <= 0 || size > 10 * 1024 * 1024) continue; // 10 MB per-file limit
-        LuaFile lf;
-        lf.filename = name;
-        lf.content.resize(static_cast<size_t>(size));
-        f.seekg(0);
-        f.read(reinterpret_cast<char*>(lf.content.data()), size);
-
-        // Reject short reads to avoid uploading uninitialized tail bytes.
-        if (f.fail() || static_cast<std::streamsize>(f.gcount()) != size) {
-            LOG("[LuaSync] short read on %s (expected %lld, got %lld); skipping",
-                name.c_str(), (long long)size, (long long)f.gcount());
-            continue;
-        }
-
-        ULARGE_INTEGER uli;
-        uli.LowPart = fd.ftLastWriteTime.dwLowDateTime;
-        uli.HighPart = fd.ftLastWriteTime.dwHighDateTime;
-        lf.modTime = (uli.QuadPart - 116444736000000000ULL) / 10000000ULL;
-        files.push_back(std::move(lf));
-    } while (FindNextFileW(hFind, &fd));
-    FindClose(hFind);
-    return files;
-}
-
-static std::vector<uint8_t> CreateLuaZip(const std::vector<LuaFile>& files) {
-    mz_zip_archive zip{};
-    if (!mz_zip_writer_init_heap(&zip, 0, 0)) {
-        LOG("[LuaSync] Failed to init zip writer");
-        return {};
-    }
-    for (auto& lf : files) {
-        if (!mz_zip_writer_add_mem(&zip, lf.filename.c_str(),
-                lf.content.data(), lf.content.size(), MZ_DEFAULT_COMPRESSION)) {
-            LOG("[LuaSync] Failed to add %s to zip", lf.filename.c_str());
-            mz_zip_writer_end(&zip);
-            return {};
-        }
-    }
-    void* buf = nullptr;
-    size_t bufSize = 0;
-    if (!mz_zip_writer_finalize_heap_archive(&zip, &buf, &bufSize)) {
-        LOG("[LuaSync] Failed to get heap archive");
-        mz_zip_writer_end(&zip);
-        return {};
-    }
-    std::vector<uint8_t> result(static_cast<uint8_t*>(buf),
-                                 static_cast<uint8_t*>(buf) + bufSize);
-    mz_free(buf);
-    mz_zip_writer_end(&zip);
-    return result;
-}
-
-// Per-file manifest entry: mod time + optional deletion time
-struct ManifestEntry {
-    uint64_t mod = 0;
-    uint64_t del = 0;   // 0 means not deleted; del > mod means deleted
-    bool isDeleted() const { return del > mod; }
-};
-
-using CloudManifest = std::unordered_map<std::string, ManifestEntry>;
-
-// Parse manifest JSON. Handles both new format ({ "f.lua": { "mod": N, "del": N } })
-// and old format ({ "f.lua": N }) for migration.
-static CloudManifest ParseManifest(const std::vector<uint8_t>& data) {
-    CloudManifest manifest;
-    if (data.empty()) return manifest;
-    std::string mstr(reinterpret_cast<const char*>(data.data()), data.size());
-    auto parsed = Json::Parse(mstr);
-    if (parsed.type != Json::Type::Object) return manifest;
-    for (auto& [key, val] : parsed.objVal) {
-        ManifestEntry entry;
-        if (val.type == Json::Type::Number) {
-            // Old format: bare number is mod time
-            entry.mod = static_cast<uint64_t>(val.numVal);
-        } else if (val.type == Json::Type::Object) {
-            if (val.has("mod")) {
-                auto& m = val["mod"];
-                if (m.type == Json::Type::Number)
-                    entry.mod = static_cast<uint64_t>(m.numVal);
-                else if (m.type == Json::Type::String)
-                    entry.mod = strtoull(m.strVal.c_str(), nullptr, 10);
-            }
-            if (val.has("del")) {
-                auto& d = val["del"];
-                if (d.type == Json::Type::Number)
-                    entry.del = static_cast<uint64_t>(d.numVal);
-                else if (d.type == Json::Type::String)
-                    entry.del = strtoull(d.strVal.c_str(), nullptr, 10);
-            }
-        }
-        manifest[key] = entry;
-    }
-    return manifest;
-}
-
-static std::string SerializeManifest(const CloudManifest& manifest) {
-    Json::Value root = Json::Object();
-    for (auto& [filename, entry] : manifest) {
-        Json::Value obj = Json::Object();
-        obj.objVal["mod"] = Json::String(std::to_string(entry.mod));
-        if (entry.del > 0)
-            obj.objVal["del"] = Json::String(std::to_string(entry.del));
-        root.objVal[filename] = obj;
-    }
-    return Json::Stringify(root);
-}
-
-static uint64_t NowUnix() {
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count());
-}
-
-static void SyncLuaFiles() {
-    if (!CloudStorage::IsCloudActive()) {
-        LOG("[LuaSync] Cloud not active, skipping lua sync");
-        return;
-    }
-    uint32_t accountId = GetAccountId();
-    if (!accountId) {
-        LOG("[LuaSync] No account ID yet, skipping lua sync");
-        return;
-    }
-
-    std::string luaDir = g_steamPath + "config\\stplug-in\\";
-    uint64_t now = NowUnix();
-
-    auto manifestData = CloudStorage::RetrieveBlob(accountId, LUA_SYNC_APPID, "LuaManifest.json");
-    auto cloudManifest = ParseManifest(manifestData);
-
-    bool hasAlive = false;
-    for (auto& [f, e] : cloudManifest) { if (!e.isDeleted()) { hasAlive = true; break; } }
-    std::vector<uint8_t> archiveData;
-    if (hasAlive)
-        archiveData = CloudStorage::RetrieveBlob(accountId, LUA_SYNC_APPID, "LuaArchive.zip");
-
-    // Parse archive into a map
-    std::unordered_map<std::string, std::vector<uint8_t>> cloudFiles;
-    if (!archiveData.empty()) {
-        mz_zip_archive zip{};
-        if (mz_zip_reader_init_mem(&zip, archiveData.data(), archiveData.size(), 0)) {
-            mz_uint numFiles = mz_zip_reader_get_num_files(&zip);
-            constexpr mz_uint MAX_ZIP_ENTRIES = 10000;
-            if (numFiles > MAX_ZIP_ENTRIES) {
-                LOG("[LuaSync] Archive has too many entries (%u), skipping", numFiles);
-                mz_zip_reader_end(&zip);
-            } else {
-            size_t totalExtracted = 0;
-            constexpr size_t MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB aggregate
-            for (mz_uint i = 0; i < numFiles; i++) {
-                char fname[256];
-                // Probe true name size first; miniz's silent post-clamp truncation could chop "../" and slip past IsValidLuaFilename.
-                mz_uint nameLenPlusNul = mz_zip_reader_get_filename(&zip, i, nullptr, 0);
-                if (nameLenPlusNul == 0) {
-                    LOG("[LuaSync] Skipping zip entry %u: corrupt or missing CDH", i);
-                    continue;
-                }
-                if (nameLenPlusNul > sizeof(fname)) {
-                    LOG("[LuaSync] Skipping zip entry %u: overlength filename (%u bytes)",
-                        i, nameLenPlusNul);
-                    continue;
-                }
-                mz_zip_reader_get_filename(&zip, i, fname, sizeof(fname));
-                if (!IsValidLuaFilename(fname)) {
-                    LOG("[LuaSync] Skipping invalid zip entry: %s", fname);
-                    continue;
-                }
-                // Check declared size before allocating
-                mz_zip_archive_file_stat fstat;
-                if (!mz_zip_reader_file_stat(&zip, i, &fstat)) continue;
-                constexpr size_t MAX_LUA_SIZE = 10 * 1024 * 1024; // 10 MB
-                if (fstat.m_uncomp_size > MAX_LUA_SIZE) {
-                    LOG("[LuaSync] Skipping oversized zip entry: %s (%llu bytes)", fname, (unsigned long long)fstat.m_uncomp_size);
-                    continue;
-                }
-                totalExtracted += static_cast<size_t>(fstat.m_uncomp_size);
-                if (totalExtracted > MAX_TOTAL_SIZE) {
-                    LOG("[LuaSync] Total extracted size exceeds %zuMB limit, stopping", MAX_TOTAL_SIZE / (1024*1024));
-                    break;
-                }
-                size_t uncompSize = 0;
-                void* p = mz_zip_reader_extract_to_heap(&zip, i, &uncompSize, 0);
-                if (p) {
-                    if (!IsValidLuaContent(static_cast<uint8_t*>(p), uncompSize)) {
-                        LOG("[LuaSync] Skipping binary zip entry: %s", fname);
-                        mz_free(p);
-                        continue;
-                    }
-                    cloudFiles[fname] = std::vector<uint8_t>(
-                        static_cast<uint8_t*>(p), static_cast<uint8_t*>(p) + uncompSize);
-                    mz_free(p);
-                }
-            }
-            mz_zip_reader_end(&zip);
-            }
-        } else {
-            LOG("[LuaSync] Failed to open cloud archive: %s",
-                mz_zip_get_error_string(mz_zip_get_last_error(&zip)));
-        }
-    }
-
-    auto localFiles = ReadLocalLuaFiles();
-    std::unordered_map<std::string, uint64_t> localByName; // filename -> modTime
-    for (auto& lf : localFiles) localByName[lf.filename] = lf.modTime;
-
-    int extracted = 0, addedToCloud = 0;
-    bool manifestChanged = false;
-
-    // Extract cloud luas missing locally; never delete or tombstone.
-    for (auto& [filename, entry] : cloudManifest) {
-        if (!IsValidLuaFilename(filename)) {
-            LOG("[LuaSync] Skipping invalid manifest entry: %s", filename.c_str());
-            continue;
-        }
-        bool onDisk = localByName.count(filename) > 0;
-
-        if (!onDisk) {
-            auto it = cloudFiles.find(filename);
-            if (it != cloudFiles.end()) {
-                std::error_code ec;
-                // Route via Utf8ToPath: create_directories on std::string narrows via ACP internally.
-                std::filesystem::create_directories(FileUtil::Utf8ToPath(luaDir), ec);
-                std::string destPath = luaDir + filename;
-                // Atomic-write so a crash never leaves a partial lua.
-                if (FileUtil::AtomicWriteBinary(destPath, it->second.data(), it->second.size())) {
-                    localByName[filename] = entry.mod;
-                    extracted++;
-                    LOG("[LuaSync] Extracted new lua: %s (%zu bytes)", filename.c_str(), it->second.size());
-                } else {
-                    LOG("[LuaSync] Failed to extract lua %s", filename.c_str());
-                }
-            }
-        }
-    }
-
-    if (extracted > 0) {
-        localFiles = ReadLocalLuaFiles();
-        localByName.clear();
-        for (auto& lf : localFiles) localByName[lf.filename] = lf.modTime;
-
-        {
-            for (auto& lf : localFiles) {
-                auto dot = lf.filename.rfind('.');
-                if (dot != std::string::npos) {
-                    uint32_t appId = (uint32_t)strtoul(lf.filename.substr(0, dot).c_str(), nullptr, 10);
-                    if (appId) {
-                        std::string luaPath = g_steamPath + "config\\stplug-in\\" + lf.filename;
-                        if (IsSelfUnlockingLua(luaPath, appId))
-                            AddNamespaceApp(appId);
-                    }
-                }
-            }
-
-            // If vtable hook wasn't installed during init (no namespace apps at the time),
-            // install it now that we have namespace apps from cloud sync.
-            if (!g_vtableHookInstalled.load(std::memory_order_acquire) &&
-                g_cmInterfaceFound.load(std::memory_order_acquire) &&
-                HasNamespaceApps()) {
-                InstallServiceMethodHook();
-            }
-        }
-    }
-
-    // Propagate local additions up; never remove or tombstone entries.
-    for (auto& [filename, modTime] : localByName) {
-        auto it = cloudManifest.find(filename);
-        if (it == cloudManifest.end()) {
-            cloudManifest[filename] = { modTime, 0 };
-            addedToCloud++;
-            manifestChanged = true;
-        }
-    }
-
-    bool needUpload = manifestChanged || extracted > 0;
-    if (!needUpload && cloudManifest.empty() && !localFiles.empty()) {
-        needUpload = true;
-        LOG("[LuaSync] Cloud empty, seeding %zu lua files", localFiles.size());
-        for (auto& lf : localFiles)
-            cloudManifest[lf.filename] = { lf.modTime, 0 };
-    }
-
-    if (needUpload) {
-        // Archive = union of cloud archive and local luas; local bytes win on collision.
-        std::unordered_map<std::string, std::vector<uint8_t>> unionFiles = cloudFiles;
-        for (auto& lf : localFiles)
-            unionFiles[lf.filename] = lf.content;
-
-        std::vector<LuaFile> archiveFiles;
-        archiveFiles.reserve(unionFiles.size());
-        for (auto& [filename, content] : unionFiles) {
-            if (cloudManifest.count(filename) == 0) continue;
-            LuaFile lf;
-            lf.filename = filename;
-            lf.content = content;
-            lf.modTime = cloudManifest[filename].mod;
-            archiveFiles.push_back(std::move(lf));
-        }
-
-        if (!archiveFiles.empty()) {
-            auto zipData = CreateLuaZip(archiveFiles);
-            if (!zipData.empty()) {
-                CloudStorage::StoreBlob(accountId, LUA_SYNC_APPID,
-                    "LuaArchive.zip", zipData.data(), zipData.size());
-                LOG("[LuaSync] Uploaded archive (union): %zu files, %zu bytes zip",
-                    archiveFiles.size(), zipData.size());
-            }
-        }
-
-        std::string manifestStr = SerializeManifest(cloudManifest);
-        CloudStorage::StoreBlob(accountId, LUA_SYNC_APPID, "LuaManifest.json",
-            reinterpret_cast<const uint8_t*>(manifestStr.data()), manifestStr.size());
-    }
-
-    std::unordered_set<std::string> newFiles;
-    for (auto& [filename, entry] : cloudManifest) {
-        if (!entry.isDeleted()) newFiles.insert(filename);
-    }
-    WriteSyncState(now, newFiles);
-
-    LOG("[LuaSync] Sync complete: %d extracted, %d added to cloud (union, grow-only)",
-        extracted, addedToCloud);
-}
-
-// Shutdown upload: propagate local lua additions only; never tombstone (grow-only).
-static void UploadLuaOnShutdown() {
-    if (!CloudStorage::IsCloudActive()) return;
-    uint32_t accountId = GetAccountId();
-    if (!accountId) return;
-
-    uint64_t now = NowUnix();
-
-    auto manifestData = CloudStorage::RetrieveBlob(accountId, LUA_SYNC_APPID, "LuaManifest.json");
-    auto cloudManifest = ParseManifest(manifestData);
-
-    bool hasCloudAlive = false;
-    for (auto& [f, e] : cloudManifest) { if (!e.isDeleted()) { hasCloudAlive = true; break; } }
-    std::unordered_map<std::string, std::vector<uint8_t>> cloudFiles;
-    if (hasCloudAlive) {
-        auto archiveData = CloudStorage::RetrieveBlob(accountId, LUA_SYNC_APPID, "LuaArchive.zip");
-        if (!archiveData.empty()) {
-            mz_zip_archive zip{};
-            if (mz_zip_reader_init_mem(&zip, archiveData.data(), archiveData.size(), 0)) {
-                mz_uint numFiles = mz_zip_reader_get_num_files(&zip);
-                for (mz_uint i = 0; i < numFiles && numFiles <= 10000; i++) {
-                    mz_uint nameLenPlusNul = mz_zip_reader_get_filename(&zip, i, nullptr, 0);
-                    if (nameLenPlusNul == 0 || nameLenPlusNul > 256) continue;
-                    char fname[256];
-                    mz_zip_reader_get_filename(&zip, i, fname, sizeof(fname));
-                    if (!IsValidLuaFilename(fname)) continue;
-                    size_t uncompSize = 0;
-                    void* p = mz_zip_reader_extract_to_heap(&zip, i, &uncompSize, 0);
-                    if (p) {
-                        if (IsValidLuaContent(static_cast<uint8_t*>(p), uncompSize))
-                            cloudFiles[fname] = std::vector<uint8_t>(
-                                static_cast<uint8_t*>(p), static_cast<uint8_t*>(p) + uncompSize);
-                        mz_free(p);
-                    }
-                }
-                mz_zip_reader_end(&zip);
-            }
-        }
-    }
-
-    auto localFiles = ReadLocalLuaFiles();
-    std::unordered_map<std::string, uint64_t> localByName;
-    for (auto& lf : localFiles) localByName[lf.filename] = lf.modTime;
-
-    bool changed = false;
-
-    // Add new local files to the manifest; never tombstone.
-    for (auto& [filename, modTime] : localByName) {
-        auto it = cloudManifest.find(filename);
-        if (it == cloudManifest.end()) {
-            cloudManifest[filename] = { modTime, 0 };
-            changed = true;
-        }
-    }
-
-    if (!changed && !cloudManifest.empty()) {
-        LOG("[LuaSync] Shutdown: no changes to upload");
-        std::unordered_set<std::string> newFiles;
-        for (auto& [f, e] : cloudManifest) { if (!e.isDeleted()) newFiles.insert(f); }
-        WriteSyncState(now, newFiles);
-        return;
-    }
-
-    // Archive = union of cloud archive and local luas.
-    std::unordered_map<std::string, std::vector<uint8_t>> unionFiles = cloudFiles;
-    for (auto& lf : localFiles)
-        unionFiles[lf.filename] = lf.content;
-
-    std::vector<LuaFile> archiveFiles;
-    archiveFiles.reserve(unionFiles.size());
-    for (auto& [filename, content] : unionFiles) {
-        auto it = cloudManifest.find(filename);
-        if (it == cloudManifest.end() || it->second.isDeleted()) continue;
-        LuaFile lf;
-        lf.filename = filename;
-        lf.content = content;
-        lf.modTime = it->second.mod;
-        archiveFiles.push_back(std::move(lf));
-    }
-
-    if (!archiveFiles.empty()) {
-        auto zipData = CreateLuaZip(archiveFiles);
-        if (!zipData.empty()) {
-            CloudStorage::StoreBlob(accountId, LUA_SYNC_APPID,
-                "LuaArchive.zip", zipData.data(), zipData.size());
-        }
-    }
-
-    std::string manifestStr = SerializeManifest(cloudManifest);
-    CloudStorage::StoreBlob(accountId, LUA_SYNC_APPID, "LuaManifest.json",
-        reinterpret_cast<const uint8_t*>(manifestStr.data()), manifestStr.size());
-
-    std::unordered_set<std::string> newFiles;
-    for (auto& [f, e] : cloudManifest) { if (!e.isDeleted()) newFiles.insert(f); }
-    WriteSyncState(now, newFiles);
-
-    LOG("[LuaSync] Shutdown upload (union): %zu archived, %zu total manifest entries",
-        archiveFiles.size(), cloudManifest.size());
-}
-
+// Lua file sync (SyncLuaFiles, UploadLuaOnShutdown, IsSelfUnlockingLua) lives in lua_sync.cpp.
+// DLL auto-update (TryAutoUpdateDll) lives in auto_updater.cpp.
 
 static uint64_t ReadSteamVersion(const std::string& steamDir) {
     std::string manifest = steamDir + "package\\steam_client_win64.manifest";
@@ -4126,429 +3234,6 @@ static uint64_t ReadSteamVersion(const std::string& steamDir) {
         return v;
     }
     return 0;
-}
-
-// Self-unlocking lua: contains addappid(<own appId>), i.e. base game is lua-unlocked. DLC-only luas don't and are excluded.
-static bool IsSelfUnlockingLua(const std::string& filePath, uint32_t appId) {
-    std::ifstream ifs(FileUtil::Utf8ToPath(filePath));
-    if (!ifs.is_open()) return false;
-
-    // Build the two markers: "addappid(12345)" and "addappid(12345,"
-    std::string markerExact = "addappid(" + std::to_string(appId) + ")";
-    std::string markerArgs  = "addappid(" + std::to_string(appId) + ",";
-
-    std::string line;
-    while (std::getline(ifs, line)) {
-        // Skip leading whitespace
-        size_t start = 0;
-        while (start < line.size() && (line[start] == ' ' || line[start] == '\t'))
-            ++start;
-
-        // Skip commented-out lines
-        if (start + 1 < line.size() && line[start] == '-' && line[start + 1] == '-')
-            continue;
-
-        std::string_view sv(line.data() + start, line.size() - start);
-        if (sv.starts_with(markerExact) || sv.starts_with(markerArgs))
-            return true;
-    }
-
-    return false;
-}
-
-
-// DLL auto-update: check GitHub for a newer cloud_redirect.dll, replace on disk.
-
-static bool ParseVersion(const std::string& s, int out[3]) {
-    // "2.0.3" or "v2.0.3" ΓåÆ {2, 0, 3}
-    const char* p = s.c_str();
-    if (*p == 'v' || *p == 'V') ++p;
-    return sscanf(p, "%d.%d.%d", &out[0], &out[1], &out[2]) == 3;
-}
-
-static bool IsNewerVersion(const int remote[3], const int local[3]) {
-    for (int i = 0; i < 3; i++) {
-        if (remote[i] > local[i]) return true;
-        if (remote[i] < local[i]) return false;
-    }
-    return false;
-}
-
-static bool IsPrereleaseTag(const std::string& tag) {
-    static const char* suffixes[] = { "-test", "-pre", "-rc", "-beta", "-alpha" };
-    for (auto suf : suffixes) {
-        if (tag.find(suf) != std::string::npos)
-            return true;
-    }
-    return false;
-}
-
-static std::string GetDllPath() {
-    wchar_t wpath[MAX_PATH];
-    HMODULE hMod = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&GetDllPath), &hMod);
-    DWORD n = GetModuleFileNameW(hMod, wpath, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return {};
-    return FileUtil::WideToUtf8(wpath, n);
-}
-
-// SHA-256 of a file on disk, lowercase hex.
-static std::string ComputeFileSHA256(const std::string& path) {
-    HANDLE hFile = CreateFileW(FileUtil::Utf8ToPath(path).c_str(),
-        GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (hFile == INVALID_HANDLE_VALUE) return {};
-
-    HCRYPTPROV hProv = 0;
-    HCRYPTHASH hHash = 0;
-    std::string result;
-
-    if (CryptAcquireContextW(&hProv, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
-        if (CryptCreateHash(hProv, CALG_SHA_256, 0, 0, &hHash)) {
-            BYTE buf[8192];
-            DWORD bytesRead;
-            bool ok = true;
-            while (ReadFile(hFile, buf, sizeof(buf), &bytesRead, nullptr) && bytesRead > 0) {
-                if (!CryptHashData(hHash, buf, bytesRead, 0)) { ok = false; break; }
-            }
-            if (ok) {
-                BYTE hash[32];
-                DWORD hashLen = 32;
-                if (CryptGetHashParam(hHash, HP_HASHVAL, hash, &hashLen, 0)) {
-                    static const char hex[] = "0123456789abcdef";
-                    result.reserve(64);
-                    for (DWORD i = 0; i < hashLen; i++) {
-                        result += hex[hash[i] >> 4];
-                        result += hex[hash[i] & 0xF];
-                    }
-                }
-            }
-            CryptDestroyHash(hHash);
-        }
-        CryptReleaseContext(hProv, 0);
-    }
-    CloseHandle(hFile);
-    return result;
-}
-
-static void TryAutoUpdateDll() {
-    LOG("[AutoUpdate] Checking for DLL update (local version: %s)...", CR_RELEASE_VERSION);
-
-    // Fetch releases from GitHub
-    HINTERNET hSession = WinHttpOpen(L"CloudRedirect-AutoUpdate/1.0",
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) {
-        LOG("[AutoUpdate] WinHttpOpen failed: %u", GetLastError());
-        return;
-    }
-    WinHttpSetTimeouts(hSession, 5000, 5000, 10000, 10000);
-
-    HINTERNET hConn = WinHttpConnect(hSession, L"api.github.com",
-        INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConn) {
-        LOG("[AutoUpdate] WinHttpConnect failed: %u", GetLastError());
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET",
-        L"/repos/Vigno04/CloudRedirect/releases",
-        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE);
-    if (!hReq) {
-        LOG("[AutoUpdate] WinHttpOpenRequest failed: %u", GetLastError());
-        WinHttpCloseHandle(hConn);
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    WinHttpAddRequestHeaders(hReq, L"Accept: application/vnd.github+json", (DWORD)-1,
-        WINHTTP_ADDREQ_FLAG_ADD);
-
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
-    if (!ok) {
-        LOG("[AutoUpdate] GitHub API request failed: %u", GetLastError());
-        WinHttpCloseHandle(hReq);
-        WinHttpCloseHandle(hConn);
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    DWORD statusCode = 0, codeLen = sizeof(statusCode);
-    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &codeLen, WINHTTP_NO_HEADER_INDEX);
-
-    if (statusCode != 200) {
-        LOG("[AutoUpdate] GitHub API returned HTTP %u", statusCode);
-        WinHttpCloseHandle(hReq);
-        WinHttpCloseHandle(hConn);
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    std::string body;
-    DWORD avail, got;
-    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (body.size() + avail > 2 * 1024 * 1024) break; // 2MB cap
-        size_t off = body.size();
-        body.resize(off + avail);
-        got = 0;
-        WinHttpReadData(hReq, &body[off], avail, &got);
-        body.resize(off + got);
-    }
-    WinHttpCloseHandle(hReq);
-    WinHttpCloseHandle(hConn);
-
-    // Parse releases
-    auto releases = Json::Parse(body);
-    if (releases.type != Json::Type::Array || releases.size() == 0) {
-        LOG("[AutoUpdate] No releases found or parse error");
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    // Find first non-prerelease, non-draft release with DLL asset
-    std::string bestTag;
-    std::string dllDownloadUrl;
-    std::string sha256DownloadUrl;
-
-    for (size_t i = 0; i < releases.size(); i++) {
-        auto& rel = releases[i];
-        if (rel["prerelease"].type == Json::Type::Bool && rel["prerelease"].boolean())
-            continue;
-        if (rel["draft"].type == Json::Type::Bool && rel["draft"].boolean())
-            continue;
-        std::string tag = rel["tag_name"].str();
-        if (tag.empty()) continue;
-        if (IsPrereleaseTag(tag)) continue;
-
-        int ver[3] = {};
-        if (!ParseVersion(tag, ver)) continue;
-
-        auto& assets = rel["assets"];
-        if (assets.type != Json::Type::Array) continue;
-
-        std::string dllUrl, hashUrl;
-        for (size_t j = 0; j < assets.size(); j++) {
-            std::string name = assets[j]["name"].str();
-            if (name == "cloud_redirect.dll")
-                dllUrl = assets[j]["browser_download_url"].str();
-            else if (name == "cloud_redirect.dll.sha256")
-                hashUrl = assets[j]["browser_download_url"].str();
-        }
-        if (dllUrl.empty()) continue;
-
-        bestTag = tag;
-        dllDownloadUrl = dllUrl;
-        sha256DownloadUrl = hashUrl;
-        break;
-    }
-
-    if (bestTag.empty()) {
-        LOG("[AutoUpdate] No suitable release found with cloud_redirect.dll asset");
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    LOG("[AutoUpdate] Latest release: %s", bestTag.c_str());
-
-    // Only update to a newer version.
-    int localVer[3] = {}, remoteVer[3] = {};
-    if (ParseVersion(CR_RELEASE_VERSION, localVer) && ParseVersion(bestTag, remoteVer)) {
-        if (!IsNewerVersion(remoteVer, localVer)) {
-            LOG("[AutoUpdate] DLL is up to date (version match: %s)", CR_RELEASE_VERSION);
-            WinHttpCloseHandle(hSession);
-            return;
-        }
-    }
-
-    // Compare local DLL hash against published hash; skip download if unchanged.
-    std::string dllPath = GetDllPath();
-    if (!sha256DownloadUrl.empty() && !dllPath.empty()) {
-        std::string localHash = ComputeFileSHA256(dllPath);
-        if (!localHash.empty()) {
-            LOG("[AutoUpdate] Local DLL SHA-256: %s", localHash.c_str());
-
-            // Fetch published hash file
-            auto fetchSmallFile = [&](const std::string& fullUrl) -> std::string {
-                size_t schemeEnd = fullUrl.find("://");
-                if (schemeEnd == std::string::npos) return {};
-                size_t hostStart = schemeEnd + 3;
-                size_t pathStart = fullUrl.find('/', hostStart);
-                std::string host = (pathStart != std::string::npos)
-                    ? fullUrl.substr(hostStart, pathStart - hostStart) : fullUrl.substr(hostStart);
-                std::string path = (pathStart != std::string::npos) ? fullUrl.substr(pathStart) : "/";
-
-                auto wHost = HttpUtil::Widen(host);
-                auto wPath = HttpUtil::Widen(path);
-                HINTERNET hC = WinHttpConnect(hSession, wHost.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-                if (!hC) return {};
-                HINTERNET hR = WinHttpOpenRequest(hC, L"GET", wPath.c_str(),
-                    nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
-                if (!hR) { WinHttpCloseHandle(hC); return {}; }
-                DWORD pol = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-                WinHttpSetOption(hR, WINHTTP_OPTION_REDIRECT_POLICY, &pol, sizeof(pol));
-
-                BOOL s = WinHttpSendRequest(hR, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-                if (s) s = WinHttpReceiveResponse(hR, nullptr);
-                std::string result;
-                if (s) {
-                    DWORD code = 0, cl = sizeof(code);
-                    WinHttpQueryHeaders(hR, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &code, &cl, WINHTTP_NO_HEADER_INDEX);
-                    if (code == 200) {
-                        DWORD a, g;
-                        while (WinHttpQueryDataAvailable(hR, &a) && a > 0) {
-                            if (result.size() + a > 4096) break;
-                            size_t o = result.size();
-                            result.resize(o + a);
-                            g = 0;
-                            WinHttpReadData(hR, &result[o], a, &g);
-                            result.resize(o + g);
-                        }
-                    }
-                }
-                WinHttpCloseHandle(hR);
-                WinHttpCloseHandle(hC);
-                return result;
-            };
-
-            std::string remoteHash = fetchSmallFile(sha256DownloadUrl);
-            // Trim
-            while (!remoteHash.empty() && (remoteHash.back() == '\n' || remoteHash.back() == '\r' || remoteHash.back() == ' '))
-                remoteHash.pop_back();
-
-            if (remoteHash.size() == 64) {
-                LOG("[AutoUpdate] Remote DLL SHA-256: %s", remoteHash.c_str());
-                if (localHash == remoteHash) {
-                    LOG("[AutoUpdate] DLL is up to date (hash match)");
-                    WinHttpCloseHandle(hSession);
-                    return;
-                }
-                LOG("[AutoUpdate] Hash mismatch, update needed");
-            } else {
-                LOG("[AutoUpdate] Could not fetch remote hash (%zu bytes), falling back to download",
-                    remoteHash.size());
-            }
-        }
-    }
-
-    // Download the DLL (follows redirects).
-
-    auto downloadDll = [&](const std::string& fullUrl) -> std::string {
-        size_t schemeEnd = fullUrl.find("://");
-        if (schemeEnd == std::string::npos) return {};
-        size_t hostStart = schemeEnd + 3;
-        size_t pathStart = fullUrl.find('/', hostStart);
-        std::string host = (pathStart != std::string::npos)
-            ? fullUrl.substr(hostStart, pathStart - hostStart) : fullUrl.substr(hostStart);
-        std::string path = (pathStart != std::string::npos) ? fullUrl.substr(pathStart) : "/";
-
-        auto wHost = HttpUtil::Widen(host);
-        auto wPath = HttpUtil::Widen(path);
-
-        HINTERNET hDlConn = WinHttpConnect(hSession, wHost.c_str(),
-            INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (!hDlConn) return {};
-
-        HINTERNET hDlReq = WinHttpOpenRequest(hDlConn, L"GET", wPath.c_str(),
-            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-            WINHTTP_FLAG_SECURE);
-        if (!hDlReq) { WinHttpCloseHandle(hDlConn); return {}; }
-
-        DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-        WinHttpSetOption(hDlReq, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-        WinHttpSetTimeouts(hDlReq, 5000, 5000, 60000, 60000);
-
-        ok = WinHttpSendRequest(hDlReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-        if (ok) ok = WinHttpReceiveResponse(hDlReq, nullptr);
-
-        std::string dlBody;
-        if (ok) {
-            DWORD dlStatus = 0, dlCodeLen = sizeof(dlStatus);
-            WinHttpQueryHeaders(hDlReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                WINHTTP_HEADER_NAME_BY_INDEX, &dlStatus, &dlCodeLen, WINHTTP_NO_HEADER_INDEX);
-            if (dlStatus == 200) {
-                DWORD a2, g2;
-                while (WinHttpQueryDataAvailable(hDlReq, &a2) && a2 > 0) {
-                    if (dlBody.size() + a2 > 10 * 1024 * 1024) { dlBody.clear(); break; } // 10MB cap
-                    size_t o2 = dlBody.size();
-                    dlBody.resize(o2 + a2);
-                    g2 = 0;
-                    WinHttpReadData(hDlReq, &dlBody[o2], a2, &g2);
-                    dlBody.resize(o2 + g2);
-                }
-            } else {
-                LOG("[AutoUpdate] Download returned HTTP %u", dlStatus);
-            }
-        }
-
-        WinHttpCloseHandle(hDlReq);
-        WinHttpCloseHandle(hDlConn);
-        return dlBody;
-    };
-
-    std::string dllBytes = downloadDll(dllDownloadUrl);
-    if (dllBytes.size() < 1024) {
-        LOG("[AutoUpdate] Downloaded DLL too small (%zu bytes), aborting", dllBytes.size());
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    if (dllBytes[0] != 'M' || dllBytes[1] != 'Z') {
-        LOG("[AutoUpdate] Downloaded file is not a valid PE, aborting");
-        WinHttpCloseHandle(hSession);
-        return;
-    }
-
-    LOG("[AutoUpdate] Downloaded %zu bytes", dllBytes.size());
-    WinHttpCloseHandle(hSession);
-
-    // Replace DLL on disk
-    if (dllPath.empty()) {
-        dllPath = GetDllPath();
-        if (dllPath.empty()) {
-            LOG("[AutoUpdate] Cannot determine DLL path, aborting");
-            return;
-        }
-    }
-
-    std::string newPath = dllPath + ".new";
-    std::string oldPath = dllPath + ".old";
-
-    if (!FileUtil::AtomicWriteBinary(newPath, dllBytes.data(), dllBytes.size())) {
-        LOG("[AutoUpdate] Failed to write %s", newPath.c_str());
-        return;
-    }
-
-    // Swap: current -> .old, .new -> current
-    auto wDllPath = FileUtil::Utf8ToPath(dllPath);
-    auto wNewPath = FileUtil::Utf8ToPath(newPath);
-    auto wOldPath = FileUtil::Utf8ToPath(oldPath);
-
-    DeleteFileW(wOldPath.c_str());
-
-    if (!MoveFileW(wDllPath.c_str(), wOldPath.c_str())) {
-        LOG("[AutoUpdate] Failed to rename DLL to .old: %u", GetLastError());
-        DeleteFileW(wNewPath.c_str());
-        return;
-    }
-
-    if (!MoveFileW(wNewPath.c_str(), wDllPath.c_str())) {
-        LOG("[AutoUpdate] Failed to rename .new to DLL: %u, rolling back", GetLastError());
-        MoveFileW(wOldPath.c_str(), wDllPath.c_str()); // rollback
-        return;
-    }
-
-    LOG("[AutoUpdate] DLL updated: %s -> %s (takes effect on next Steam launch)",
-        CR_RELEASE_VERSION, bestTag.c_str());
-
-    std::string msg = "CloudRedirect DLL updated to " + bestTag +
-        ".\n\nRestart Steam to use the new version.";
-    NotifyUser(CR_NOTIFY_INFO, "CloudRedirect -- DLL Updated", msg.c_str());
 }
 
 void Init(const std::string& steamPath, bool cloudSaveOnly, CR_NotifyFn notifyCallback) {
@@ -5030,7 +3715,7 @@ void Init(const std::string& steamPath, bool cloudSaveOnly, CR_NotifyFn notifyCa
             ? cfg["auto_update_dll"].boolean()
             : !MetadataSync::steamToolsPresent.load(std::memory_order_relaxed);
         if (autoUpdate) {
-            std::thread t(TryAutoUpdateDll);
+            std::thread t([] { TryAutoUpdateDll(NotifyUser); });
             std::lock_guard<std::mutex> lock(g_bgThreadsMutex);
             g_bgThreads.push_back(std::move(t));
             LOG("[NS] DLL auto-update enabled, checking in background");
@@ -5149,11 +3834,6 @@ void Init(const std::string& steamPath, bool cloudSaveOnly, CR_NotifyFn notifyCa
     // UserGameStats blobs (appcache\stats\UserGameStats_<accountId>_<appId>.bin).
     StatsStore::SetAccountIdProvider([]() -> uint32_t { return GetAccountId(); });
     StatsStore::SetNamespacePredicate([](uint32_t appId) { return IsNamespaceApp(appId); });
-    // On import, refresh schema from Steam (forceRefresh detects new achievements;
-    // deduped per app per session by g_schemaFetchAttempted).
-    StatsStore::SetSchemaMissingCallback([](uint32_t appId) {
-        std::thread([appId] { RequestSchemaForApp(appId, true); }).detach();
-    });
     StatsStore::Init(cloudRoot, g_steamPath);
     StatsHandlers::Init();
     // Seed on bg thread only if a stats feature is enabled (blocks on cloud reads).
@@ -5261,8 +3941,18 @@ void Init(const std::string& steamPath, bool cloudSaveOnly, CR_NotifyFn notifyCa
                 if (GetAccountId() != 0) break;
                 Sleep(1000);
             }
-            if (g_shuttingDown.load() || GetAccountId() == 0) return;
-            SyncLuaFiles();
+            uint32_t accountId = GetAccountId();
+            if (g_shuttingDown.load() || accountId == 0) return;
+            LuaSyncCallbacks cbs;
+            cbs.addNamespaceApp = [](uint32_t appId) { AddNamespaceApp(appId); };
+            cbs.onNewNamespaceApps = []() {
+                if (!g_vtableHookInstalled.load(std::memory_order_acquire) &&
+                    g_cmInterfaceFound.load(std::memory_order_acquire) &&
+                    HasNamespaceApps()) {
+                    InstallServiceMethodHook();
+                }
+            };
+            SyncLuaFiles(g_steamPath, accountId, cbs);
         });
     }
 
@@ -5882,70 +4572,25 @@ static void RewriteGamesPlayedBody(void* bodyObj) {
     ParseBytesToBody(bodyObj, newBody.data(), newBody.size());
 }
 
-static void SweepNamespaceSchemas();  // fwd decl
-
-// Schedule schema sweep once after startup settles (injecting during startup hangs client).
-static std::atomic<bool> g_schemaSweepScheduled{false};
-static void MaybeScheduleSchemaSweep() {
-    // Experimental opt-in: only fetch schemas when the user enabled it.
-    if (!MetadataSync::SchemaFetchEnabled()) return;
-    if (g_schemaSweepScheduled.exchange(true)) return;   // once per session
-    std::thread t([] {
-        constexpr int kStartupSettleMs = 15000;          // wait for startup to settle
-        for (int waited = 0; waited < kStartupSettleMs; waited += 500) {
-            if (g_shuttingDown.load(std::memory_order_acquire)) return;
-            Sleep(500);
-        }
-        if (g_shuttingDown.load(std::memory_order_acquire)) return;
-        SweepNamespaceSchemas();
-    });
-    std::lock_guard<std::mutex> lock(g_bgThreadsMutex);
-    if (g_shuttingDown.load(std::memory_order_acquire))
-        t.detach();
-    else
-        g_bgThreads.push_back(std::move(t));
-}
-
 static uint8_t __fastcall BAsyncSendHook(void* pMsg, uint32_t connHandle) {
-    // Capture CM connection handle for schema-fetch injection.
-    if (connHandle && pMsg) {
-        // Prefer the conn from Steam's own GetUserStats (818 -> 819 reply path).
-        uint32_t hookEmsg = *(uint32_t*)((uintptr_t)pMsg + CPROTOBUFMSG_OFF_EMSG) & EMSG_MASK;
-        if (hookEmsg == EMSG_CLIENT_GET_USER_STATS) {
-            if (g_statsConnHandle.exchange(connHandle, std::memory_order_relaxed) != connHandle)
-                LOG("[Schema] captured CM conn=%u from Steam's own GetUserStats", connHandle);
-        }
-        // Capture session fields from any outgoing message for injected 818s.
-        if (!g_hdrCaptured.load(std::memory_order_relaxed)) {
-            void* ownHdr = *(void**)((uintptr_t)pMsg + 0x28);
-            if (ownHdr) {
-                uint8_t* hb = (uint8_t*)ownHdr;
-                uint64_t sid = *(uint64_t*)(hb + 104);
-                uint32_t ses = *(uint32_t*)(hb + 112);
-                uint32_t rlm = *(uint32_t*)(hb + 156);
-                if (sid != 0 && ses != 0) {
-                    g_hdrSteamId.store(sid, std::memory_order_relaxed);
-                    g_hdrSessionId.store(ses, std::memory_order_relaxed);
-                    g_hdrRealm.store(rlm, std::memory_order_relaxed);
-                    g_hdrCaptured.store(true, std::memory_order_relaxed);
-                    LOG("[Schema] captured header session: steamid=0x%llX sessionid=%u realm=%u (from emsg=%u)",
-                        (unsigned long long)sid, ses, rlm, hookEmsg);
-                }
-            }
-        }
-        // Still keep a generic fallback handle if we never see an 818.
-        g_liveConnHandle.store(connHandle, std::memory_order_relaxed);
-        MaybeScheduleSchemaSweep();
-    }
+    if (g_shuttingDown.load(std::memory_order_acquire))
+        return g_basOriginal(pMsg, connHandle);
+    HookGuard guard;
+    if (g_shuttingDown.load(std::memory_order_acquire))
+        return g_basOriginal(pMsg, connHandle);
+
+    const size_t bodyOff = WrapperBodyOff();
     if (HasNamespaceApps() && pMsg && g_serializeToArray && g_parseFromArray) {
-        uint32_t emsgRaw = *(uint32_t*)((uintptr_t)pMsg + CPROTOBUFMSG_OFF_EMSG);
+        uint32_t emsgRaw = 0;
+        if (!SEH_ReadU32(pMsg, CPROTOBUFMSG_OFF_EMSG, emsgRaw))
+            return g_basOriginal(pMsg, connHandle);
         uint32_t emsg = emsgRaw & EMSG_MASK;
 
         if (emsg == EMSG_CLIENT_GAMES_PLAYED ||
             emsg == EMSG_CLIENT_GAMES_PLAYED_NO_DATABLOB ||
             emsg == EMSG_CLIENT_GAMES_PLAYED_WITH_DATABLOB) {
 
-            void* bodyObj = *(void**)((uintptr_t)pMsg + CPROTOBUFMSG_OFF_BODY);
+            void* bodyObj = SEH_ReadMsgField(pMsg, bodyOff);
             if (bodyObj) {
                 // Observe games-played for playtime session tracking (gated by sync_playtime).
                 if (MetadataSync::PlaytimeEnabled()) {
@@ -5968,7 +4613,7 @@ static uint8_t __fastcall BAsyncSendHook(void* pMsg, uint32_t connHandle) {
         else if (emsg == EMSG_CLIENT_STORE_USER_STATS2 &&
                  MetadataSync::AchievementsEnabled()) {
             // Client sends on achievement/stat unlock. Re-read native blob to sync new unlocks.
-            void* bodyObj = *(void**)((uintptr_t)pMsg + CPROTOBUFMSG_OFF_BODY);
+            void* bodyObj = SEH_ReadMsgField(pMsg, bodyOff);
             if (bodyObj) {
                 auto observeBytes = SerializeBodyToBytes(bodyObj);
                 if (!observeBytes.empty()) {
@@ -5981,7 +4626,7 @@ static uint8_t __fastcall BAsyncSendHook(void* pMsg, uint32_t connHandle) {
         else if (emsg == EMSG_CLIENT_GET_USER_STATS &&
                  MetadataSync::AchievementsEnabled()) {
             // Namespace apps: inject our 819 and suppress 818 to prevent CM clobbering.
-            void* bodyObj = *(void**)((uintptr_t)pMsg + CPROTOBUFMSG_OFF_BODY);
+            void* bodyObj = SEH_ReadMsgField(pMsg, bodyOff);
             if (bodyObj) {
                 auto reqBytes = SerializeBodyToBytes(bodyObj);
                 if (!reqBytes.empty()) {
@@ -6008,629 +4653,6 @@ static uint8_t __fastcall BAsyncSendHook(void* pMsg, uint32_t connHandle) {
     }
 
     return g_basOriginal(pMsg, connHandle);
-}
-
-// ── Achievement-schema auto-fetch ──────────────────────────────────────
-// Send 818 (schema_local_version=-1) on behalf of game owners (CM requires ownership).
-// Discovery: category 22 check -> recent reviewers -> fallback accounts.
-
-// Fallback SteamID64s, used only if review-owner discovery yields no candidates.
-static const uint64_t kFallbackOwnerIds[] = {
-    76561197978902089ull, 76561198028121353ull, 76561198017975643ull,
-    76561198001678750ull, 76561198355953202ull, 76561197993544755ull,
-};
-
-// Per-app schema fetch state. Tracks which owners we've tried and manages the
-// review-owner discovery + retry pipeline.
-struct SchemaFetchState {
-    std::vector<uint64_t> owners;       // owners queued to try (review + fallback)
-    size_t nextOwnerIdx = 0;            // next owner in `owners` to enqueue
-    uint32_t responsesReceived = 0;     // 819 responses received (with or without schema)
-    uint32_t requestsSent = 0;          // requests dispatched so far
-    bool reviewFetched = false;         // true once we've tried the review API
-    bool resolved = false;              // true once schema written to disk
-};
-
-static std::mutex g_schemaFetchMutex;
-static std::unordered_set<uint32_t> g_schemaFetchAttempted;
-static std::unordered_map<uint32_t, SchemaFetchState> g_schemaFetchStates;
-
-// Cache of apps checked for achievement support. true = supports, false = does not.
-static std::unordered_map<uint32_t, bool> g_achievementSupportCache;
-
-// Persistent skip-list (cr_schema_skip.txt). Re-probed after kSchemaSkipRetrySecs.
-static std::mutex g_schemaSkipMutex;
-static std::unordered_map<uint32_t, uint64_t> g_schemaSkip;   // appId -> unix epoch when skip-listed
-static std::atomic<bool> g_schemaSkipLoaded{false};
-
-// Re-probe after 14 days (games may add achievements later).
-static constexpr uint64_t kSchemaSkipRetrySecs = 14ull * 24 * 60 * 60;
-
-static uint64_t NowEpochSecs() {
-    using namespace std::chrono;
-    return (uint64_t)duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
-}
-
-static std::string SchemaSkipPath() {
-    return g_steamPath + "cloud_redirect\\cr_schema_skip.txt";
-}
-
-// Rewrite skip file from in-memory map. Caller must hold g_schemaSkipMutex.
-static void RewriteSchemaSkipFileLocked() {
-    std::string out;
-    out.reserve(g_schemaSkip.size() * 20);
-    for (const auto& kv : g_schemaSkip)
-        out += std::to_string(kv.first) + "," + std::to_string(kv.second) + "\r\n";
-    HANDLE h = CreateFileA(SchemaSkipPath().c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                           nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return;
-    DWORD w = 0;
-    WriteFile(h, out.data(), (DWORD)out.size(), &w, nullptr);
-    CloseHandle(h);
-}
-
-static void LoadSchemaSkipList() {
-    if (g_schemaSkipLoaded.exchange(true)) return;
-    HANDLE h = CreateFileA(SchemaSkipPath().c_str(), GENERIC_READ, FILE_SHARE_READ,
-                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return;
-    std::string buf;
-    char chunk[4096];
-    DWORD got = 0;
-    // Cap read at 4MB to prevent corruption from ballooning RAM.
-    constexpr size_t kMaxSkipFileBytes = 4 * 1024 * 1024;
-    while (ReadFile(h, chunk, sizeof(chunk), &got, nullptr) && got > 0) {
-        buf.append(chunk, got);
-        if (buf.size() >= kMaxSkipFileBytes) break;
-    }
-    CloseHandle(h);
-    std::lock_guard<std::mutex> lock(g_schemaSkipMutex);
-    size_t pos = 0;
-    bool sawDuplicate = false;
-    while (pos < buf.size()) {
-        size_t nl = buf.find('\n', pos);
-        std::string line = buf.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
-        // Lines are "appId,epoch"; tolerate a bare "appId" (epoch=0 -> retry soon).
-        size_t comma = line.find(',');
-        try {
-            uint32_t id = (uint32_t)std::stoul(line.substr(0, comma));
-            uint64_t ts = (comma == std::string::npos) ? 0 : std::stoull(line.substr(comma + 1));
-            if (id) {
-                if (!g_schemaSkip.emplace(id, ts).second) { g_schemaSkip[id] = ts; sawDuplicate = true; }
-            }
-        } catch (...) {}
-        if (nl == std::string::npos) break;
-        pos = nl + 1;
-    }
-    // Compact away accumulated append-duplicates so the file can't grow forever.
-    if (sawDuplicate) RewriteSchemaSkipFileLocked();
-}
-
-static bool IsSchemaSkipped(uint32_t appId) {
-    std::lock_guard<std::mutex> lock(g_schemaSkipMutex);
-    return g_schemaSkip.count(appId) != 0;
-}
-
-// True if a skip-listed app is due for a re-probe (skip-listed long enough ago).
-static bool SchemaSkipDueForRetry(uint32_t appId) {
-    std::lock_guard<std::mutex> lock(g_schemaSkipMutex);
-    auto it = g_schemaSkip.find(appId);
-    if (it == g_schemaSkip.end()) return true;
-    return NowEpochSecs() >= it->second + kSchemaSkipRetrySecs;
-}
-
-// Skip-list an app. Compacted on next load (last line wins).
-static void AddSchemaSkip(uint32_t appId) {
-    uint64_t now = NowEpochSecs();
-    {
-        std::lock_guard<std::mutex> lock(g_schemaSkipMutex);
-        g_schemaSkip[appId] = now;
-    }
-    HANDLE h = CreateFileA(SchemaSkipPath().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
-                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return;
-    SetFilePointer(h, 0, nullptr, FILE_END);
-    std::string line = std::to_string(appId) + "," + std::to_string(now) + "\r\n";
-    DWORD w = 0;
-    WriteFile(h, line.data(), (DWORD)line.size(), &w, nullptr);
-    CloseHandle(h);
-}
-
-// True if Store API confirms achievements (category 22). Fail-open on HTTP errors.
-static bool AppSupportsAchievements(uint32_t appId) {
-    {
-        std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-        auto it = g_achievementSupportCache.find(appId);
-        if (it != g_achievementSupportCache.end()) return it->second;
-    }
-
-    wchar_t path[256];
-    swprintf_s(path, L"/api/appdetails?appids=%u&filters=categories", appId);
-
-    HINTERNET hSession = WinHttpOpen(L"CloudRedirect/2.2",
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return true;  // fail-open
-    WinHttpSetTimeouts(hSession, 2000, 2000, 3000, 3000);
-
-    HINTERNET hConn = WinHttpConnect(hSession, L"store.steampowered.com",
-        INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConn) { WinHttpCloseHandle(hSession); return true; }
-
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path,
-        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE);
-    if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return true; }
-
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
-    if (!ok) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-        return true;  // fail-open
-    }
-
-    DWORD statusCode = 0, codeLen = sizeof(statusCode);
-    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &codeLen, WINHTTP_NO_HEADER_INDEX);
-    if (statusCode != 200) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-        return true;  // fail-open
-    }
-
-    std::string body;
-    DWORD avail, got;
-    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (body.size() + avail > 64 * 1024) break;
-        size_t off = body.size();
-        body.resize(off + avail);
-        got = 0;
-        WinHttpReadData(hReq, &body[off], avail, &got);
-        body.resize(off + got);
-    }
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-
-    // Look for "success":false (unlisted/removed apps)
-    if (body.find("\"success\":false") != std::string::npos) {
-        // Can't determine -- fail-open (might be region-locked but still have achievements)
-        return true;
-    }
-
-    // Category 22 = "Steam Achievements". Search for "id":22 in the categories array.
-    bool supports = (body.find("\"id\":22") != std::string::npos);
-    {
-        std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-        g_achievementSupportCache[appId] = supports;
-    }
-    if (!supports) {
-        LOG("[Schema] app %u: no achievement support (category 22 absent), skipping", appId);
-    }
-    return supports;
-}
-
-// Fetch review-owner SteamIDs from appreviews API. Must NOT run on the network thread.
-static std::vector<uint64_t> FetchReviewOwnerIds(uint32_t appId) {
-    std::vector<uint64_t> ids;
-    wchar_t path[256];
-    swprintf_s(path, L"/appreviews/%u?json=1&filter=recent&language=all"
-               L"&purchase_type=all&num_per_page=20", appId);
-
-    HINTERNET hSession = WinHttpOpen(L"CloudRedirect/2.2",
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return ids;
-    WinHttpSetTimeouts(hSession, 3000, 3000, 5000, 5000);
-
-    HINTERNET hConn = WinHttpConnect(hSession, L"store.steampowered.com",
-        INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConn) { WinHttpCloseHandle(hSession); return ids; }
-
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path,
-        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE);
-    if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return ids; }
-
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
-    if (!ok) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-        return ids;
-    }
-
-    DWORD statusCode = 0, codeLen = sizeof(statusCode);
-    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &codeLen, WINHTTP_NO_HEADER_INDEX);
-    if (statusCode != 200) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-        return ids;
-    }
-
-    std::string body;
-    DWORD avail, got;
-    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (body.size() + avail > 256 * 1024) break;
-        size_t off = body.size();
-        body.resize(off + avail);
-        got = 0;
-        WinHttpReadData(hReq, &body[off], avail, &got);
-        body.resize(off + got);
-    }
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-
-    // Parse "steamid":"<digits>" from the JSON response
-    constexpr uint64_t kSteamId64Base = 76561197960265728ull;
-    size_t pos = 0;
-    while ((pos = body.find("\"steamid\"", pos)) != std::string::npos) {
-        pos = body.find(':', pos);
-        if (pos == std::string::npos) break;
-        ++pos;
-        while (pos < body.size() && (body[pos] == ' ' || body[pos] == '"')) ++pos;
-        size_t start = pos;
-        while (pos < body.size() && body[pos] >= '0' && body[pos] <= '9') ++pos;
-        if (start == pos) continue;
-        uint64_t sid = strtoull(body.c_str() + start, nullptr, 10);
-        if (sid >= kSteamId64Base) {
-            bool dup = false;
-            for (uint64_t existing : ids) if (existing == sid) { dup = true; break; }
-            if (!dup) ids.push_back(sid);
-        }
-    }
-    return ids;
-}
-
-// Check if a SteamID has public stats for an app (community XML endpoint).
-static bool HasPublicStats(uint32_t appId, uint64_t steamId) {
-    wchar_t path[256];
-    swprintf_s(path, L"/profiles/%llu/stats/%u/?xml=1",
-               (unsigned long long)steamId, appId);
-
-    HINTERNET hSession = WinHttpOpen(L"CloudRedirect/2.2",
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return false;
-    WinHttpSetTimeouts(hSession, 2000, 2000, 3000, 3000);
-
-    HINTERNET hConn = WinHttpConnect(hSession, L"steamcommunity.com",
-        INTERNET_DEFAULT_HTTPS_PORT, 0);
-    if (!hConn) { WinHttpCloseHandle(hSession); return false; }
-
-    HINTERNET hReq = WinHttpOpenRequest(hConn, L"GET", path,
-        nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-        WINHTTP_FLAG_SECURE);
-    if (!hReq) { WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession); return false; }
-
-    BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0);
-    if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
-    if (!ok) {
-        WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-        return false;
-    }
-
-    // Read just enough to check for public stats markers
-    std::string body;
-    DWORD avail, got;
-    while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-        if (body.size() + avail > 32 * 1024) break;
-        size_t off = body.size();
-        body.resize(off + avail);
-        got = 0;
-        WinHttpReadData(hReq, &body[off], avail, &got);
-        body.resize(off + got);
-    }
-    WinHttpCloseHandle(hReq); WinHttpCloseHandle(hConn); WinHttpCloseHandle(hSession);
-
-    return body.find("<playerstats>") != std::string::npos &&
-           body.find("<privacyState>public</privacyState>") != std::string::npos;
-}
-
-
-
-// Build and send one CMsgClientGetUserStats for (appId, ownerId). Returns false
-// if injection primitives aren't ready or send failed to dispatch.
-static bool SendSchemaRequest(uint32_t appId, uint64_t ownerId, uint32_t connHandle) {
-    if (!g_pbMsgCtor || !g_pbMsgFinalize || !g_pbMsgCleanup ||
-        !g_getUserStatsDesc || !g_getUserStatsVtbl || !g_parseFromArray)
-        return false;
-
-    // Replicate CProtoBufMsg<CMsgClientGetUserStats> construction (sub_138A44F70).
-    // Typed vftable mandatory: base vftable -> malformed wire -> crash.
-    alignas(16) uint8_t msg[128] = {0};
-    g_pbMsgCtor(msg, (int)EMSG_CLIENT_GET_USER_STATS, 0);     // base ctor: emsg=818
-    *(void**)(msg + 0) = g_getUserStatsVtbl;                  // install typed vftable
-    *(void**)(msg + CPROTOBUFMSG_OFF_DESC) = g_getUserStatsDesc; // typed-body descriptor
-    g_pbMsgFinalize(msg);                                      // allocate body at +0x30
-
-    void* body = *(void**)(msg + CPROTOBUFMSG_OFF_BODY);
-    if (!body) { g_pbMsgCleanup(msg); return false; }
-
-    // Header requirements:
-    //  1. +192 = -1 (expiry sentinel): 0 asserts at msgprotobuf.cpp:980 -> crash.
-    //  2. Session fields (steamid, sessionid, realm, jobid_source): CM drops without.
-    // Offsets: +104 steamid, +112 sessionid, +156 realm, +208 jobid_source
-    static std::atomic<uint64_t> s_jobIdCounter{0x5C00000000000001ull};
-    if (void* hdr = *(void**)(msg + 0x28)) {
-        uint8_t* h = (uint8_t*)hdr;
-        *(int32_t*)(h + 192) = -1;                         // expiry = -1 (no deadline)
-        *(uint32_t*)(h + 16) &= ~0x4000000u;               // clear "no reply expected"
-        if (g_hdrCaptured.load(std::memory_order_relaxed)) {
-            uint64_t jobId = s_jobIdCounter.fetch_add(1, std::memory_order_relaxed);
-            *(uint64_t*)(h + 104) = g_hdrSteamId.load(std::memory_order_relaxed);  // steamid
-            *(uint32_t*)(h + 112) = g_hdrSessionId.load(std::memory_order_relaxed);// client_sessionid
-            *(uint32_t*)(h + 156) = g_hdrRealm.load(std::memory_order_relaxed);    // realm
-            *(uint64_t*)(h + 208) = jobId;                 // jobid_source (unique)
-            *(uint32_t*)(h + 16) |= (0x40u | 0x80u | 0x8000000u | 0x80000000u);    // presence bits
-        }
-    }
-
-    // Build CMsgClientGetUserStats body:
-    //   game_id#1 fixed64, crc_stats#2 varint, schema_local_version#3 int32(-1), steam_id_for_user#4 fixed64
-    PB::Writer w;
-    w.WriteFixed64(1, (uint64_t)appId);          // game_id (low 24 bits = appid)
-    w.WriteVarint(2, 0);                          // crc_stats = 0
-    // schema_local_version = -1: must be sign-extended 64-bit varint (not 0xFFFFFFFF).
-    w.WriteVarint(3, (uint64_t)(int64_t)(-1));    // schema_local_version = -1 (send latest)
-    w.WriteFixed64(4, ownerId);                   // steam_id_for_user = owner
-
-    bool ok = ParseBytesToBody(body, w.Data().data(), w.Size());
-    if (!ok) { g_pbMsgCleanup(msg); return false; }
-
-    *(uint32_t*)(msg + CPROTOBUFMSG_OFF_CONN) = connHandle;
-
-    // The 819 response is correlated by game_id (appid); see TryHandleSchemaResponse.
-    auto basend = reinterpret_cast<BAsyncSendFn>(g_basOriginal);
-    uint8_t sent = basend ? basend(msg, connHandle) : 0;
-
-    g_pbMsgCleanup(msg);
-    return sent != 0;
-}
-
-// Handle incoming 819 for our schema requests. Correlated by game_id (appid).
-// Writes UserGameStatsSchema_<appId>.bin + per-user stats template if schema present.
-static bool TryHandleSchemaResponse(const uint8_t* data, uint32_t size) {
-    PacketView p;
-    if (!ParsePacket(data, size, p)) return false;
-
-    // Match the response to an app we asked about via game_id (field 1, fixed64).
-    auto bodyFields = PB::Parse(p.bodyData, p.bodyLen);
-    const PB::Field* gameIdF = PB::FindField(bodyFields, 1);
-    if (!gameIdF) return false;
-    uint32_t appId = (uint32_t)(gameIdF->varintVal & 0xFFFFFF);
-    if (appId == 0) return false;
-
-    {
-        std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-        if (g_schemaFetchAttempted.find(appId) == g_schemaFetchAttempted.end())
-            return false;   // not an app we asked about
-    }
-
-    // Body = CMsgClientGetUserStatsResponse: eresult#2 int32, schema#4 bytes.
-    int32_t eresult = 2;
-    if (auto* er = PB::FindField(bodyFields, 2)) eresult = (int32_t)er->varintVal;
-    const PB::Field* schemaF = PB::FindField(bodyFields, 4);
-
-    bool hasSchema = (eresult == 1 && schemaF &&
-                      schemaF->wireType == PB::LengthDelimited && schemaF->dataLen > 0);
-    if (!hasSchema) {
-        // All queued owners exhausted without schema -> skip-list the app.
-        bool exhausted = false;
-        {
-            std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-            auto it = g_schemaFetchStates.find(appId);
-            if (it != g_schemaFetchStates.end() && !it->second.resolved) {
-                if (it->second.responsesReceived < it->second.requestsSent)
-                    it->second.responsesReceived++;
-                // Mark resolved to prevent late-duplicate 819 re-skip-listing.
-                exhausted = it->second.requestsSent > 0 &&
-                            it->second.responsesReceived >= it->second.requestsSent;
-                if (exhausted) it->second.resolved = true;
-            }
-        }
-        if (exhausted) AddSchemaSkip(appId);
-        return true;
-    }
-
-    std::string schemaPath = g_steamPath + "appcache\\stats\\UserGameStatsSchema_"
-        + std::to_string(appId) + ".bin";
-    // Skip if same size on disk; overwrite if size changed.
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    if (GetFileAttributesExA(schemaPath.c_str(), GetFileExInfoStandard, &fad)) {
-        if (fad.nFileSizeLow == schemaF->dataLen && fad.nFileSizeHigh == 0) return true;
-        LOG("[Schema] app %u: schema changed (%u -> %u bytes), updating",
-            appId, fad.nFileSizeLow, schemaF->dataLen);
-    }
-
-    HANDLE h = CreateFileA(schemaPath.c_str(), GENERIC_WRITE, 0, nullptr,
-                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        DWORD written = 0;
-        WriteFile(h, schemaF->data, schemaF->dataLen, &written, nullptr);
-        CloseHandle(h);
-        LOG("[Schema] app %u: wrote schema (%u bytes) from server response",
-            appId, schemaF->dataLen);
-        // Mark resolved so the exhaustion path can't skip-list this app.
-        {
-            std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-            auto it = g_schemaFetchStates.find(appId);
-            if (it != g_schemaFetchStates.end()) it->second.resolved = true;
-        }
-        // Evict stale skip entry now that schema is present.
-        {
-            std::lock_guard<std::mutex> lock(g_schemaSkipMutex);
-            if (g_schemaSkip.erase(appId)) RewriteSchemaSkipFileLocked();
-        }
-
-
-        // Per-user stats file needed for Steam to load stats (create if absent).
-        uint32_t acctId = GetAccountId();
-        if (acctId != 0) {
-            static const uint8_t kUserStatsTemplate[38] = {
-                0x00,0x63,0x61,0x63,0x68,0x65,0x00,0x02,0x63,0x72,0x63,0x00,0x00,0x00,
-                0x00,0x00,0x02,0x50,0x65,0x6e,0x64,0x69,0x6e,0x67,0x43,0x68,0x61,0x6e,
-                0x67,0x65,0x73,0x00,0x00,0x00,0x00,0x00,0x08,0x08
-            };
-            std::string statsPath = g_steamPath + "appcache\\stats\\UserGameStats_"
-                + std::to_string(acctId) + "_" + std::to_string(appId) + ".bin";
-            if (GetFileAttributesA(statsPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-                HANDLE hs = CreateFileA(statsPath.c_str(), GENERIC_WRITE, 0, nullptr,
-                                        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-                if (hs != INVALID_HANDLE_VALUE) {
-                    DWORD w2 = 0;
-                    WriteFile(hs, kUserStatsTemplate, sizeof(kUserStatsTemplate), &w2, nullptr);
-                    CloseHandle(hs);
-                    LOG("[Schema] app %u: wrote per-user stats template (acct %u)", appId, acctId);
-                }
-            }
-        }
-    } else {
-        LOG("[Schema] app %u: failed to open %s for write (err=%u)",
-            appId, schemaPath.c_str(), GetLastError());
-    }
-    return true;
-}
-
-// Fetch one app's schema. Background thread only (HTTP). Sends queued for net thread.
-void RequestSchemaForApp(uint32_t appId, bool forceRefresh) {
-#if !SCHEMA_FETCH_ENABLED
-    (void)appId; (void)forceRefresh; return;
-#endif
-    if (!MetadataSync::SchemaFetchEnabled()) return;
-    if (appId == 0) return;
-    if (g_shuttingDown.load(std::memory_order_acquire)) return;
-    if (g_liveConnHandle.load(std::memory_order_relaxed) == 0) return;
-
-    {
-        std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-        if (!g_schemaFetchAttempted.insert(appId).second) return;  // once per session per app
-    }
-
-    std::string schemaPath = g_steamPath + "appcache\\stats\\UserGameStatsSchema_"
-        + std::to_string(appId) + ".bin";
-    if (!forceRefresh) {
-        WIN32_FILE_ATTRIBUTE_DATA fad{};
-        bool gotAttr = GetFileAttributesExA(schemaPath.c_str(), GetFileExInfoStandard, &fad);
-        uint64_t fsize = gotAttr ? ((uint64_t)fad.nFileSizeHigh << 32 | fad.nFileSizeLow) : 0;
-        if (gotAttr && fsize > 0) {
-            LOG("[Schema] RequestSchemaForApp %u: already on disk (%llu bytes), skipping",
-                appId, (unsigned long long)fsize);
-            return;
-        }
-        LOG("[Schema] RequestSchemaForApp %u: needs fetch (exists=%d size=%llu)",
-            appId, (int)gotAttr, (unsigned long long)fsize);
-    }
-
-    // NOTE: the Store API category-22 check was removed because newly released
-    // games can have achievements before Steam updates the store metadata.
-
-    // Phase 1: discover owners from recent reviews + verify public stats
-    std::vector<uint64_t> owners = FetchReviewOwnerIds(appId);
-    std::vector<uint64_t> verified;
-    for (uint64_t sid : owners) {
-        if (g_shuttingDown.load(std::memory_order_acquire)) return;
-        if (HasPublicStats(appId, sid)) {
-            verified.push_back(sid);
-            if (verified.size() >= 3) break;  // 3 verified owners is plenty
-        }
-    }
-
-    // Phase 2: if review discovery found nothing, append fallback owners
-    bool usingFallback = verified.empty();
-    if (usingFallback) {
-        for (uint64_t id : kFallbackOwnerIds)
-            verified.push_back(id);
-    }
-
-    if (verified.empty()) return;
-
-    // Store fetch state for response tracking
-    {
-        std::lock_guard<std::mutex> lock(g_schemaFetchMutex);
-        auto& state = g_schemaFetchStates[appId];
-        state.owners = verified;
-        state.nextOwnerIdx = 0;
-        state.requestsSent = (uint32_t)verified.size();
-        state.responsesReceived = 0;
-    }
-
-    // Cap queue at 256 to avoid saturating the shared CM conn.
-    constexpr size_t kSchemaSendQueueMax = 256;
-    {
-        std::lock_guard<std::mutex> lock(g_schemaSendMutex);
-        for (uint64_t owner : verified) {
-            if (g_schemaSendQueue.size() >= kSchemaSendQueueMax) break;
-            g_schemaSendQueue.push({appId, owner});
-        }
-    }
-    LOG("[Schema] app %u: queued %zu request(s) via %s",
-        appId, verified.size(), usingFallback ? "fallback" : "review-owner discovery");
-}
-
-// One-time proactive sweep: request schemas for namespace apps missing on disk.
-// Fired once a live CM connection handle is captured.
-static std::atomic<bool> g_schemaSweepDone{false};
-static void SweepNamespaceSchemas() {
-#if !SCHEMA_FETCH_ENABLED
-    return;                                             // kill-switch: see SCHEMA_FETCH_ENABLED
-#endif
-    if (g_schemaSweepDone.exchange(true)) return;       // once per session
-    if (g_liveConnHandle.load(std::memory_order_relaxed) == 0) {
-        g_schemaSweepDone.store(false);                 // retry on a later call
-        return;
-    }
-
-    std::vector<uint32_t> apps;
-    {
-        std::lock_guard<std::mutex> lock(g_namespaceAppsMutex);
-        apps.assign(g_namespaceApps.begin(), g_namespaceApps.end());
-    }
-    if (apps.empty()) return;
-
-    LOG("[Schema] Proactive sweep: checking %zu namespace app(s) for missing schemas", apps.size());
-
-    // Runs on caller's thread so shutdown can join.
-    LoadSchemaSkipList();
-    std::vector<uint32_t> needed;
-    for (uint32_t appId : apps) {
-        std::string schemaPath = g_steamPath + "appcache\\stats\\UserGameStatsSchema_"
-            + std::to_string(appId) + ".bin";
-        WIN32_FILE_ATTRIBUTE_DATA fad{};
-        bool gotAttr = GetFileAttributesExA(schemaPath.c_str(), GetFileExInfoStandard, &fad);
-        uint64_t fsize = gotAttr ? ((uint64_t)fad.nFileSizeHigh << 32 | fad.nFileSizeLow) : 0;
-        if (gotAttr && fsize > 0) {
-            LOG("[Schema] Sweep: app %u schema present (%llu bytes), skipping",
-                appId, (unsigned long long)fsize);
-            continue;
-        }
-        // Skip known schema-less apps; re-probe on cooldown expiry.
-        if (IsSchemaSkipped(appId) && !SchemaSkipDueForRetry(appId)) continue;
-        LOG("[Schema] Sweep: app %u schema missing/empty (exists=%d size=%llu)",
-            appId, (int)gotAttr, (unsigned long long)fsize);
-        needed.push_back(appId);
-    }
-    if (needed.empty()) {
-        LOG("[Schema] Proactive sweep: all schemas present on disk");
-        return;
-    }
-    LOG("[Schema] Proactive sweep: %zu app(s) need schemas, fetching with %d workers",
-        needed.size(), 4);
-
-    // Fan out across worker threads (I/O-bound HTTP per app).
-    constexpr int kWorkers = 4;
-    std::atomic<size_t> idx{0};
-    std::atomic<int> totalRequested{0};
-    std::vector<std::thread> workers;
-    for (int w = 0; w < kWorkers; ++w) {
-        workers.emplace_back([&needed, &idx, &totalRequested] {
-            while (true) {
-                if (g_shuttingDown.load(std::memory_order_acquire)) break;
-                size_t i = idx.fetch_add(1, std::memory_order_relaxed);
-                if (i >= needed.size()) break;
-                RequestSchemaForApp(needed[i]);
-                totalRequested.fetch_add(1, std::memory_order_relaxed);
-            }
-        });
-    }
-    for (auto& t : workers) t.join();
-    LOG("[Schema] Proactive sweep complete: enqueued schemas for %d app(s)",
-        totalRequested.load(std::memory_order_relaxed));
 }
 
 void InstallGamesPlayedHook() {
@@ -6667,8 +4689,12 @@ void InstallGamesPlayedHook() {
     }
 
     // Build trampoline: stolen bytes + jmp back to original+15
-    DWORD oldTrampolineProt;
-    VirtualProtect(g_basTrampoline, sizeof(g_basTrampoline), PAGE_EXECUTE_READWRITE, &oldTrampolineProt);
+    DWORD oldTrampolineProt = 0;
+    if (!VirtualProtect(g_basTrampoline, sizeof(g_basTrampoline), PAGE_EXECUTE_READWRITE, &oldTrampolineProt)) {
+        LOG("[GamesPlayed] VirtualProtect trampoline failed (%u)", GetLastError());
+        g_basOrigAddr = nullptr;
+        return;
+    }
 
     memcpy(g_basTrampoline, g_basOrigAddr, SC_BAS_STOLEN_BYTES);
     uint8_t* jumpBack = g_basTrampoline + SC_BAS_STOLEN_BYTES;
@@ -6681,6 +4707,8 @@ void InstallGamesPlayedHook() {
     jumpBack[5] = 0x00;
     uintptr_t returnAddr = reinterpret_cast<uintptr_t>(g_basOrigAddr) + SC_BAS_STOLEN_BYTES;
     memcpy(jumpBack + 6, &returnAddr, 8);
+    VirtualProtect(g_basTrampoline, sizeof(g_basTrampoline), PAGE_EXECUTE_READ, &oldTrampolineProt);
+    FlushInstructionCache(GetCurrentProcess(), g_basTrampoline, sizeof(g_basTrampoline));
 
     g_basOriginal = reinterpret_cast<BAsyncSendFn>(reinterpret_cast<uintptr_t>(g_basTrampoline));
 
@@ -6837,7 +4865,6 @@ bool OnSendPkt(void* thisptr, const uint8_t* data, uint32_t size) {
 
     // Drain queues on outbound too: inbound alone can't keep up during idle stalls.
     DrainInjectQueueOnNetThread();
-    DrainSchemaQueueOnNetThread();   // schema sends must run on the net thread
     DrainPlaytimeUpdateQueueOnNetThread(); // live playtime push (touches CUser map)
 
     // Discover CCMInterface + install vtable hook if not yet found.
@@ -7035,7 +5062,6 @@ static bool JoinThreadWithTimeout(std::thread& t, DWORD timeoutMs, const char* n
 // cooperative Shutdown then chains the original.
 using ExitProcessFn = VOID(WINAPI*)(UINT);
 static ExitProcessFn g_originalExitProcess = nullptr;
-static std::vector<void**> g_patchedExitProcessIatSlots;
 
 static VOID WINAPI ExitProcessHook(UINT uExitCode) {
     // Re-entry guard: Shutdown() invoking ExitProcess on this thread would
@@ -7080,7 +5106,6 @@ static bool PatchModuleExitProcessIat(HMODULE hMod, void* originalAddr, void* ho
             if (!VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &oldProt)) continue;
             *slot = hookAddr;
             VirtualProtect(slot, sizeof(void*), oldProt, &oldProt);
-            g_patchedExitProcessIatSlots.push_back(slot);
             patchedAny = true;
         }
     }
@@ -7236,12 +5261,14 @@ static void ShutdownImpl() {
 
     // Restore RecvPkt inline detour (write back original prologue bytes).
     if (g_recvPktDetourSite) {
-        DWORD oldProt;
-        if (VirtualProtect(g_recvPktDetourSite, TRAMPOLINE_COPY, PAGE_EXECUTE_READWRITE, &oldProt)) {
-            memcpy(g_recvPktDetourSite, g_recvPktOrigBytes, TRAMPOLINE_COPY);
-            FlushInstructionCache(GetCurrentProcess(), g_recvPktDetourSite, TRAMPOLINE_COPY);
-            VirtualProtect(g_recvPktDetourSite, TRAMPOLINE_COPY, oldProt, &oldProt);
-            LOG("Shutdown: restored RecvPkt detour at %p", g_recvPktDetourSite);
+        if (GetModuleHandleA("steamclient64.dll")) {
+            DWORD oldProt;
+            if (VirtualProtect(g_recvPktDetourSite, TRAMPOLINE_COPY, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                memcpy(g_recvPktDetourSite, g_recvPktOrigBytes, TRAMPOLINE_COPY);
+                FlushInstructionCache(GetCurrentProcess(), g_recvPktDetourSite, TRAMPOLINE_COPY);
+                VirtualProtect(g_recvPktDetourSite, TRAMPOLINE_COPY, oldProt, &oldProt);
+                LOG("Shutdown: restored RecvPkt detour at %p", g_recvPktDetourSite);
+            }
         }
         g_recvPktDetourSite = nullptr;
         // Trampoline page deliberately leaked (another thread may be mid-trampoline).
@@ -7324,10 +5351,7 @@ static void ShutdownImpl() {
         g_releaseStateAddr = nullptr;
     }
 
-    // Both threads poll g_shuttingDown; 5s is generous. Stuck network I/O
-    // detaches and is reaped by the OS.
     JoinThreadWithTimeout(g_luaSyncThread, 5000, "g_luaSyncThread");
-    JoinThreadWithTimeout(g_startupMetadataThread, 5000, "g_startupMetadataThread");
 
     // Background threads (exit-sync uploads, MessageBox) don't poll
     // g_shuttingDown mid-flight; bounded-join to keep shutdown responsive.
@@ -7357,7 +5381,7 @@ static void ShutdownImpl() {
     }
 
     // Upload current lua state before cloud provider shuts down
-    if (g_syncLuas) UploadLuaOnShutdown();
+    if (g_syncLuas) UploadLuaOnShutdown(g_steamPath, GetAccountId());
 
     ShutdownRpcHandlers();
 

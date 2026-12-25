@@ -674,8 +674,6 @@
   "Android_PermBatteryDesc": "电池优化豁免（避免网络/OAuth 被拦截）",
   "Android_EnableNotifications": "启用通知",
   "Android_DisableBatteryOpt": "关闭省电限制",
-  "Android_PermMustGrantHint": "必须授予通知和电池豁免权限才能使用后台同步。",
-  "Android_Verify": "验证",
   "Android_ResumeV4Title": "继续升级到 v4",
   "Android_V3DetectedTitle": "检测到 v3 存档格式",
   "Android_ResumeV4Desc": "发现中断的 v3 → v4 迁移（可能是由于 Google Drive 速率限制）。是否从上次中断处继续？",
@@ -808,7 +806,6 @@
   "Android_ProfilesAndEmulators": "配置文件与模拟器",
   "Android_LimboHeader": "待处理：{0} • {1}…",
   "Android_LimboGames": "游戏：{0}",
-  "Android_MainProfile": "主配置",
   "Android_Linking": "正在关联…",
   "Android_LinkToMain": "关联到主配置",
   "Android_NewProfileDots": "新建配置文件…",
@@ -989,5 +986,6 @@
   "Activity_ActiveOps": "活动操作",
   "Activity_Provider": "提供商：{0}",
   "Activity_Idle": "空闲 — 当前没有云端传输。",
-  "Activity_RecentEvents": "最近事件（调试）"
+  "Activity_RecentEvents": "最近事件（调试）",
+  "Dashboard_TamperText": "CloudRedirect installed version {0}, but the DLL on disk now looks like version {1}. A program seems to be rewriting it. Disable its auto-update and detach it from CloudRedirect (for tools like LuaTools, click Disable on its CloudRedirect add-on or turn off its auto-updates), then click Update now to reinstall."
 }

@@ -12,6 +12,16 @@ static constexpr int kCurrentFormatVersion = 4;
 static constexpr size_t kDefaultRetentionCount = 15;
 static constexpr size_t kRecentSnapshotsInHead = 20;
 
+// Validates a single path segment (no empty, '.', '..', slashes, ':', or control chars).
+inline bool IsSafePathSegment(const std::string& seg) {
+    if (seg.empty() || seg == "." || seg == "..") return false;
+    for (char c : seg) {
+        unsigned char uc = static_cast<unsigned char>(c);
+        if (uc < 0x20 || c == '/' || c == '\\' || c == ':') return false;
+    }
+    return true;
+}
+
 // Identifies a game inside the unified v4 layout:
 // systems/<system>/<profile>/<gameId>/
 struct GameKey {
@@ -20,7 +30,9 @@ struct GameKey {
     std::string gameId;   // e.g. "2893570" (steam) or "0100F2C0115B6000" (switch)
 
     bool valid() const {
-        return !system.empty() && !profile.empty() && !gameId.empty();
+        return IsSafePathSegment(system) &&
+               IsSafePathSegment(profile) &&
+               IsSafePathSegment(gameId);
     }
 };
 
@@ -105,6 +117,9 @@ struct DeviceInfo {
     std::string platform; // "windows", "linux", "android", "mac"
     uint64_t lastSeen = 0;
 };
+
+// Canonical desktop device identity shared across Steam hook DLL and CLI/UI.
+DeviceInfo GetLocalDesktopDevice();
 
 struct ProfileInfo {
     std::string system;

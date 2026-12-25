@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master, main]
+  pull_request:
+    branches: [develop, master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate i18n parity & generated targets
+        run: python3 scripts/sync_i18n.py --check
+
+      - name: Validate Flatpak AppStream metadata
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq appstream
+          appstreamcli validate --no-net flatpak/org.cloudredirect.CloudRedirect.metainfo.xml
+
+  linux-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build g++-multilib gcc-multilib
+
+      - name: Build & run 64-bit native tests
+        run: |
+          cmake -S . -B build-linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux-tests --target pending_ops_journal_tests r2_provider_tests v4_engine_tests core_utils_tests --parallel
+          ctest --test-dir build-linux-tests --output-on-failure --parallel
+
+      - name: Build 32-bit cloud_redirect.so and cloud_redirect_cli
+        run: |
+          cmake -S . -B build-linux32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINUX_32BIT=ON
+          cmake --build build-linux32 --target cloud_redirect cloud_redirect_cli --parallel
+          file build-linux32/cloud_redirect.so | grep -q "ELF 32-bit"
+          file build-linux32/cloud_redirect_cli | grep -q "ELF 32-bit"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Configure & Build Native + WPF UI
+        run: |
+          cmake -S . -B build -G "Ninja Multi-Config"
+          cmake --build build --config Release --parallel
+
+      - name: Run Native Tests
+        run: ctest --test-dir build -C Release --output-on-failure --parallel
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Android Native (arm64-v8a)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build
+          NDK_TOOLCHAIN="${ANDROID_NDK_LATEST_HOME}/build/cmake/android.toolchain.cmake"
+          cmake -S . -B build-android-arm64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${NDK_TOOLCHAIN}" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android-arm64 --target cloud_redirect_android --parallel
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp build-android-arm64/libcloud_redirect_android.so android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Debug APK & Run Unit Tests
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug testDebugUnitTest --no-daemon

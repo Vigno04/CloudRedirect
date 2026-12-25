@@ -241,72 +241,14 @@ public partial class SettingsPage : Page
         Application.Current.Shutdown();
     }
 
-    private static string GetSettingsPath()
-    {
-        return Path.Combine(Services.SteamDetector.GetConfigDir(), "settings.json");
-    }
-
     private static string ReadLanguageSetting()
     {
-        try
-        {
-            var path = GetSettingsPath();
-            if (!File.Exists(path)) return "system";
-
-            var json = File.ReadAllText(path);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("language", out var prop))
-                return prop.GetString() ?? "system";
-        }
-        catch { }
-        return "system";
+        return AppSettingsStore.GetString("language") ?? "system";
     }
 
-    /// <summary>
-    /// Writes the language preference to settings.json. Throws on real
-    /// I/O failure so the caller can revert the combo and surface the
-    /// error; the inner old-file parse catch is intentional (corrupt
-    /// settings → write fresh, preserving language only).
-    /// </summary>
     private static void SaveLanguageSetting(string code)
     {
-        var path = GetSettingsPath();
-        var dir = Path.GetDirectoryName(path)!;
-        if (!Directory.Exists(dir))
-            Directory.CreateDirectory(dir);
-
-        JsonElement existing = default;
-        if (File.Exists(path))
-        {
-            try
-            {
-                var oldJson = File.ReadAllText(path);
-                using var oldDoc = JsonDocument.Parse(oldJson);
-                existing = oldDoc.RootElement.Clone();
-            }
-            catch { }
-        }
-
-        using var ms = new System.IO.MemoryStream();
-        using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
-        {
-            writer.WriteStartObject();
-            writer.WriteString("language", code);
-
-            if (existing.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var prop in existing.EnumerateObject())
-                {
-                    if (prop.Name == "language") continue;
-                    prop.WriteTo(writer);
-                }
-            }
-
-            writer.WriteEndObject();
-        }
-
-        var newJson = System.Text.Encoding.UTF8.GetString(ms.ToArray());
-        Services.FileUtils.AtomicWriteAllText(path, newJson);
+        AppSettingsStore.SetString("language", code);
     }
 
     private static string GetConfigPath()
@@ -366,29 +308,34 @@ public partial class SettingsPage : Page
 
     private async void ResetData_Click(object sender, RoutedEventArgs e)
     {
-        var confirmed = await Services.Dialog.ConfirmDangerAsync(S.Get("Settings_ConfirmResetTitle"),
-            S.Get("Settings_ConfirmResetMessage"));
-
-        if (!confirmed) return;
-
-        var steamPath = Services.SteamDetector.FindSteamPath();
-        if (steamPath == null) return;
-
         try
         {
-            var dataRoot = Path.Combine(steamPath, "cloud_redirect");
-            var storagePath = Path.Combine(dataRoot, "storage");
+            if (!await SteamDetector.EnsureSteamClosedAsync()) return;
 
-            // Legacy/unused folders from older versions
-            var blobsPath = Path.Combine(dataRoot, "blobs");
-            var savesPath = Path.Combine(dataRoot, "saves");
+            var confirmed = await Services.Dialog.ConfirmDangerAsync(S.Get("Settings_ConfirmResetTitle"),
+                S.Get("Settings_ConfirmResetMessage"));
 
-            if (Directory.Exists(storagePath))
-                Directory.Delete(storagePath, true);
-            if (Directory.Exists(blobsPath))
-                Directory.Delete(blobsPath, true);
-            if (Directory.Exists(savesPath))
-                Directory.Delete(savesPath, true);
+            if (!confirmed) return;
+
+            var steamPath = Services.SteamDetector.FindSteamPath();
+            if (steamPath == null) return;
+
+            await Task.Run(() =>
+            {
+                var dataRoot = Path.Combine(steamPath, "cloud_redirect");
+                var storagePath = Path.Combine(dataRoot, "storage");
+
+                // Legacy/unused folders from older versions
+                var blobsPath = Path.Combine(dataRoot, "blobs");
+                var savesPath = Path.Combine(dataRoot, "saves");
+
+                if (Directory.Exists(storagePath))
+                    Directory.Delete(storagePath, true);
+                if (Directory.Exists(blobsPath))
+                    Directory.Delete(blobsPath, true);
+                if (Directory.Exists(savesPath))
+                    Directory.Delete(savesPath, true);
+            });
 
             await Services.Dialog.ShowInfoAsync(S.Get("Settings_Done"), S.Get("Settings_ResetDoneMessage"));
         }
@@ -450,28 +397,35 @@ public partial class SettingsPage : Page
 
     private async void BrowseSteamDir_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new Microsoft.Win32.OpenFolderDialog
+        try
         {
-            Title = S.Get("Setup_BrowseSteamFolderTitle")
-        };
+            var dlg = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = S.Get("Setup_BrowseSteamFolderTitle")
+            };
 
-        if (_steamPath != null && Directory.Exists(_steamPath))
-            dlg.InitialDirectory = _steamPath;
+            if (_steamPath != null && Directory.Exists(_steamPath))
+                dlg.InitialDirectory = _steamPath;
 
-        if (dlg.ShowDialog() != true) return;
+            if (dlg.ShowDialog() != true) return;
 
-        var selected = dlg.FolderName;
-        if (!File.Exists(Path.Combine(selected, "steam.exe")))
-        {
-            await Services.Dialog.ShowWarningAsync(
-                S.Get("Setup_InvalidSteamFolder"),
-                S.Get("Setup_InvalidSteamFolderMessage"));
-            return;
+            var selected = dlg.FolderName;
+            if (!File.Exists(Path.Combine(selected, "steam.exe")))
+            {
+                await Services.Dialog.ShowWarningAsync(
+                    S.Get("Setup_InvalidSteamFolder"),
+                    S.Get("Setup_InvalidSteamFolderMessage"));
+                return;
+            }
+
+            SteamDetector.SetSteamPath(selected);
+            _steamPath = selected;
+            await RefreshDllStatusAsync();
         }
-
-        SteamDetector.SetSteamPath(selected);
-        _steamPath = selected;
-        await RefreshDllStatusAsync();
+        catch (Exception ex)
+        {
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
     }
 
     private async void InstallReinstallDll_Click(object sender, RoutedEventArgs e)
@@ -503,11 +457,15 @@ public partial class SettingsPage : Page
                 await Services.Dialog.ShowInfoAsync(S.Get("Dashboard_CloudRedirectDll"), res.Message);
             }
         }
+        catch (Exception ex)
+        {
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
+        }
         finally
         {
             _dllBusy = false;
             UninstallDllButton.IsEnabled = true;
-            await RefreshDllStatusAsync();
+            try { await RefreshDllStatusAsync(); } catch { }
         }
     }
 
@@ -515,37 +473,44 @@ public partial class SettingsPage : Page
     {
         if (_dllBusy || _steamPath == null) return;
 
-        var confirm = await Services.Dialog.ConfirmDangerAsync(
-            S.Get("Setup_UninstallDllTitle"),
-            S.Get("Setup_ConfirmUninstall"));
-        if (!confirm) return;
-
-        _dllBusy = true;
-        InstallReinstallDllButton.IsEnabled = false;
-        UninstallDllButton.IsEnabled = false;
-        DllStatusText.Text = S.Get("Settings_RemovingDll");
-
         try
         {
-            var res = await DllInstallerService.UninstallAsync(_steamPath);
-            if (!res.Success)
+            var confirm = await Services.Dialog.ConfirmDangerAsync(
+                S.Get("Setup_UninstallDllTitle"),
+                S.Get("Setup_ConfirmUninstall"));
+            if (!confirm) return;
+
+            _dllBusy = true;
+            InstallReinstallDllButton.IsEnabled = false;
+            UninstallDllButton.IsEnabled = false;
+            DllStatusText.Text = S.Get("Settings_RemovingDll");
+
+            try
             {
-                await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), res.Message);
+                var res = await DllInstallerService.UninstallAsync(_steamPath);
+                if (!res.Success)
+                {
+                    await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), res.Message);
+                }
+                else if (res.SteamWasRunning)
+                {
+                    var restart = await Services.Dialog.ConfirmAsync(
+                        S.Get("Settings_DllRemovedTitle"),
+                        S.Get("Settings_DllRemovedRestartPrompt"));
+                    if (restart)
+                        DllInstallerService.LaunchSteam(_steamPath);
+                }
             }
-            else if (res.SteamWasRunning)
+            finally
             {
-                var restart = await Services.Dialog.ConfirmAsync(
-                    S.Get("Settings_DllRemovedTitle"),
-                    S.Get("Settings_DllRemovedRestartPrompt"));
-                if (restart)
-                    DllInstallerService.LaunchSteam(_steamPath);
+                _dllBusy = false;
+                UninstallDllButton.IsEnabled = true;
+                try { await RefreshDllStatusAsync(); } catch { }
             }
         }
-        finally
+        catch (Exception ex)
         {
-            _dllBusy = false;
-            UninstallDllButton.IsEnabled = true;
-            await RefreshDllStatusAsync();
+            await Services.Dialog.ShowErrorAsync(S.Get("Common_Error"), ex.Message);
         }
     }
 
@@ -553,18 +518,22 @@ public partial class SettingsPage : Page
     {
         if (_protectDllLoading) return;
 
-        bool enabled = ProtectDllCheckBox.IsChecked == true;
-        var steamPath = _steamPath;
-        await Task.Run(() =>
+        try
         {
-            DllProtectionService.SetEnabled(enabled);
-            if (!string.IsNullOrEmpty(steamPath))
+            bool enabled = ProtectDllCheckBox.IsChecked == true;
+            var steamPath = _steamPath;
+            await Task.Run(() =>
             {
-                var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
-                if (File.Exists(dllPath))
-                    DllProtectionService.SyncProtection(dllPath);
-            }
-        });
+                DllProtectionService.SetEnabled(enabled);
+                if (!string.IsNullOrEmpty(steamPath))
+                {
+                    var dllPath = Path.Combine(steamPath, "cloud_redirect.dll");
+                    if (File.Exists(dllPath))
+                        DllProtectionService.SyncProtection(dllPath);
+                }
+            });
+        }
+        catch { }
     }
 
     private void OpenCleanup_Click(object sender, RoutedEventArgs e)

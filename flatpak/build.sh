@@ -25,24 +25,23 @@ else
 fi
 
 # Check for required runtime
-if ! flatpak list --runtime | grep -q "org.kde.Platform.*6.7"; then
-    echo "Installing KDE Platform 6.7 runtime..."
-    flatpak install --user -y flathub org.kde.Platform//6.7 org.kde.Sdk//6.7
+if ! flatpak list --runtime | grep -q "org.kde.Platform.*6.10"; then
+    echo "Installing KDE Platform 6.10 runtime..."
+    flatpak install --user -y flathub org.kde.Platform//6.10 org.kde.Sdk//6.10
 fi
 
-# Check if .so exists
-if [ ! -f "$SCRIPT_DIR/cloud_redirect.so" ]; then
+# Check if 32-bit .so and CLI exist
+if [ ! -f "$SCRIPT_DIR/cloud_redirect.so" ] || [ ! -f "$SCRIPT_DIR/cloud_redirect_cli" ]; then
     echo ""
-    echo "Error: cloud_redirect.so not found in $SCRIPT_DIR"
+    echo "Error: cloud_redirect.so or cloud_redirect_cli not found in $SCRIPT_DIR"
     echo ""
-    echo "You need to build the 32-bit .so separately. On a system with 32-bit support:"
+    echo "You need to build the 32-bit binaries separately. On a system with 32-bit support:"
     echo "  cd $PROJECT_ROOT"
-    echo "  mkdir -p build-linux32 && cd build-linux32"
-    echo "  cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-m32 -DCMAKE_CXX_FLAGS=-m32"
-    echo "  make cloud_redirect"
-    echo "  cp cloud_redirect.so $SCRIPT_DIR/"
+    echo "  cmake -S . -B build-linux32 -G Ninja -DCMAKE_BUILD_TYPE=Release -DLINUX_32BIT=ON"
+    echo "  cmake --build build-linux32 --target cloud_redirect cloud_redirect_cli --parallel"
+    echo "  cp build-linux32/cloud_redirect.so build-linux32/cloud_redirect_cli $SCRIPT_DIR/"
     echo ""
-    echo "Or copy a pre-built .so to: $SCRIPT_DIR/cloud_redirect.so"
+    echo "Or copy pre-built 32-bit binaries into: $SCRIPT_DIR/"
     exit 1
 fi
 

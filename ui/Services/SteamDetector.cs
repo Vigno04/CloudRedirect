@@ -15,20 +15,6 @@ public static class SteamDetector
     private static string? _cachedPath;
 
     /// <summary>
-    /// Supported Steam client versions our patches and RVAs target. Index 0 is the newest.
-    /// </summary>
-    public static readonly long[] SupportedSteamVersions = { 1782866176, 1782533657, 1782437068, 1782428855, 1782344391, 1782257239, 1781041600, 1780352834, 1779918128, 1779486452, 1778281814, 1778003620 };
-
-    public static long ExpectedSteamVersion => SupportedSteamVersions[0];
-
-    public static bool IsSupportedSteamVersion(long version)
-    {
-        foreach (var v in SupportedSteamVersions)
-            if (v == version) return true;
-        return false;
-    }
-
-    /// <summary>
     /// Returns the Steam installation directory, or null if not found.
     /// Results are cached after the first successful lookup.
     /// </summary>
@@ -68,49 +54,6 @@ public static class SteamDetector
             return false;
         lock (_cacheLock) { _cachedPath = root; }
         return true;
-    }
-
-    /// <summary>
-    /// Reads the installed Steam client version from the manifest file.
-    /// Returns null if the manifest is missing or unparseable.
-    /// </summary>
-    public static long? GetSteamVersion()
-    {
-        var steamPath = FindSteamPath();
-        if (steamPath == null) return null;
-        return GetSteamVersion(steamPath);
-    }
-
-    /// <summary>
-    /// Reads the installed Steam client version from the manifest file at a given path.
-    /// </summary>
-    public static long? GetSteamVersion(string steamPath)
-    {
-        try
-        {
-            var manifest = Path.Combine(steamPath, "package", "steam_client_win64.manifest");
-            if (!File.Exists(manifest)) return null;
-            foreach (var line in File.ReadLines(manifest))
-            {
-                var trimmed = line.Trim();
-                if (!trimmed.StartsWith("\"version\""))
-                    continue;
-                // format: "version"		"1777411435"
-                var last = trimmed.LastIndexOf('"');
-                var secondLast = trimmed.LastIndexOf('"', last - 1);
-                if (last > secondLast && secondLast >= 0)
-                {
-                    var val = trimmed[(secondLast + 1)..last];
-                    if (long.TryParse(val, out var ver))
-                        return ver;
-                }
-            }
-        }
-        catch
-        {
-            // Version parse can fail if manifest is malformed — not critical
-        }
-        return null;
     }
 
     /// <summary>Walks up from <paramref name="path"/> to find the directory containing steam.exe, or null.</summary>
@@ -266,18 +209,7 @@ public static class SteamDetector
     /// </summary>
     public static string? ReadModeSetting()
     {
-        try
-        {
-            var path = Path.Combine(GetConfigDir(), "settings.json");
-            if (!File.Exists(path)) return null;
-
-            var json = File.ReadAllText(path);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("mode", out var prop))
-                return prop.GetString();
-        }
-        catch { }
-        return null;
+        return AppSettingsStore.GetString("mode");
     }
 
     /// <summary>

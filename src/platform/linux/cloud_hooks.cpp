@@ -96,37 +96,54 @@ using ParseFromArray_t   = int(*)(void* msg, const void* data, int len);
 static SerializeToArray_t g_serializeToArray = nullptr;
 static ParseFromArray_t   g_parseFromArray   = nullptr;
 
-static sigjmp_buf g_protoJmpBuf;
-static volatile sig_atomic_t g_inProtoCall = 0;
+static thread_local sigjmp_buf g_protoJmpBuf;
+static thread_local volatile sig_atomic_t g_inProtoCall = 0;
+static struct sigaction g_prevProtoSegv = {};
+static struct sigaction g_prevProtoBus = {};
+static std::once_flag g_protoHandlerOnce;
 
-static void ProtoCrashHandler(int sig) {
+static void ProtoCrashHandler(int sig, siginfo_t* info, void* uctx) {
     if (g_inProtoCall) {
+        g_inProtoCall = 0;
         siglongjmp(g_protoJmpBuf, sig);
     }
+    const struct sigaction& prev = (sig == SIGBUS) ? g_prevProtoBus : g_prevProtoSegv;
+    if ((prev.sa_flags & SA_SIGINFO) && prev.sa_sigaction) {
+        prev.sa_sigaction(sig, info, uctx);
+        return;
+    }
+    if (prev.sa_handler && prev.sa_handler != SIG_DFL && prev.sa_handler != SIG_IGN) {
+        prev.sa_handler(sig);
+        return;
+    }
+    struct sigaction dfl = {};
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, nullptr);
     raise(sig);
+}
+
+static void EnsureProtoCrashHandlerInstalled() {
+    std::call_once(g_protoHandlerOnce, []() {
+        struct sigaction sa = {};
+        sa.sa_sigaction = ProtoCrashHandler;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_SIGINFO;
+        sigaction(SIGSEGV, &sa, &g_prevProtoSegv);
+        sigaction(SIGBUS, &sa, &g_prevProtoBus);
+    });
 }
 
 class ProtoCrashGuard {
 public:
     ProtoCrashGuard() {
-        struct sigaction sa = {};
-        sa.sa_handler = ProtoCrashHandler;
-        sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_RESETHAND;
-        sigaction(SIGSEGV, &sa, &m_oldSegv);
-        sigaction(SIGBUS, &sa, &m_oldBus);
+        EnsureProtoCrashHandlerInstalled();
         g_inProtoCall = 1;
     }
 
     ~ProtoCrashGuard() {
         g_inProtoCall = 0;
-        sigaction(SIGSEGV, &m_oldSegv, nullptr);
-        sigaction(SIGBUS, &m_oldBus, nullptr);
     }
-
-private:
-    struct sigaction m_oldSegv = {};
-    struct sigaction m_oldBus = {};
 };
 
 // Signature patterns for runtime resolution

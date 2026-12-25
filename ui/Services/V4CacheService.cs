@@ -14,6 +14,7 @@ public sealed class V4CachedGame
     public ulong Cn { get; set; }
     public int FileCount { get; set; }
     public string DeviceName { get; set; } = "";
+    public long LastSyncedAt { get; set; }
 }
 
 public sealed class V4OverviewCache
@@ -27,6 +28,7 @@ public sealed class V4OverviewCache
     public bool HasStats { get; set; }
     public DateTime UpdatedUtc { get; set; }
     public List<V4CachedGame> Games { get; set; } = new();
+    public Dictionary<string, int> ActivityDayCounts { get; set; } = new();
 }
 
 /// <summary>

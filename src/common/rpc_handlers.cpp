@@ -1,4 +1,5 @@
 #include "rpc_handlers.h"
+#include "cloud_quota_policy.h"
 #include "metadata_sync.h"
 #include "autocloud_scan.h"
 #include "autocloud_util.h"
@@ -8,17 +9,13 @@
 #include "manifest_store.h"
 #include "http_server.h"
 #include "http_util.h"
-#include "cloud_staging.h"
 #include "app_state.h"
 #include "cloud_storage.h"
 #include "coop_yield.h"
 #include "pending_ops_journal.h"
 #include "file_util.h"
-#include "remotecache_repair.h"
 #include "steam_kv_injector.h"
-#include "vdf.h"
 #include "log.h"
-#include "json.h"
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
@@ -61,22 +58,6 @@ void RecordConflictResolution(uint32_t appId, bool choseLocal) {
 bool ConsumeConflictLocalChoice(uint32_t appId) {
     std::lock_guard<std::mutex> lock(g_conflictMutex);
     return g_conflictKeepLocal.erase(appId) > 0;
-}
-
-// Per-(account,app) cleanNames with confirmed-present remotecache.vdf rows.
-// Pre-seeded persiststate=0 closes Steam's reconcile false-delete window.
-static std::mutex g_remotecacheRepairMutex;
-static std::unordered_map<uint64_t, std::unordered_set<std::string>> g_remotecachePlantedRows;
-
-// Per-(account,app) IO lock for read+atomic-write of remotecache.vdf.
-static std::mutex g_remotecacheRepairIoMapMutex;
-static std::unordered_map<uint64_t, std::shared_ptr<std::mutex>> g_remotecacheRepairIoMutexes;
-
-static std::shared_ptr<std::mutex> AcquireRemotecacheRepairIoMutex(uint64_t appKey) {
-    std::lock_guard<std::mutex> lock(g_remotecacheRepairIoMapMutex);
-    auto& slot = g_remotecacheRepairIoMutexes[appKey];
-    if (!slot) slot = std::make_shared<std::mutex>();
-    return slot;
 }
 
 static bool RequireAccountId(const char* op, uint32_t appId, uint32_t& accountId) {
@@ -129,11 +110,6 @@ static void SetRpcCrashContext(const char* phase, const char* method, uint32_t a
 #endif
 }
 
-// Shutdown
-
-void ShutdownRpcHandlers() {
-}
-
 // Track (account, app) pairs that received a full manifest this session.
 static std::unordered_set<uint64_t> g_fullManifestSentApps;
 static std::mutex g_fullManifestSentMutex;
@@ -173,156 +149,42 @@ static std::mutex g_batchCanonicalTokensMutex;
 // Serializes token load-merge-save cycles.
 static std::mutex g_tokenCaptureMutex;
 
-static bool EnsureVdfSectionPath(std::string& vdfContent,
-                                  const char* const* sections,
-                                  size_t sectionCount);
+// Shutdown
+
+void ShutdownRpcHandlers() {
+    {
+        std::lock_guard<std::mutex> lk(g_fullManifestSentMutex);
+        g_fullManifestSentApps.clear();
+        g_cachedCloudCN.clear();
+        g_cachedAppBuildIdHwm.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_rootTokenMutex);
+        g_appRootTokens.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_fileTokensMutex);
+        g_fileTokens.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_fileTokensDirtyMutex);
+        g_fileTokensDirtyApps.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_batchCanonicalTokensMutex);
+        g_batchCanonicalTokens.clear();
+        g_batchTokensPrepared.clear();
+    }
+    ResetSaveFilesInjectedCache();
+}
 
 // Cloud sync-icon state (last_sync_state) was never wired up: SetCloudSyncState
 // had no callers, so the icon writer is dead code. Retained as a no-op to keep
 // the OnUnload contract; the value is only read by Steam's UI, never by us.
 void FlushPendingSyncStates() {}
 
-// Namespace apps may lack PICS data (ufs.quota/maxnumfiles default to 0,
-// causing over-quota eviction). Inject cached PICS values or fallback.
-static constexpr uint64_t kFallbackQuotaBytes = 1073741824ULL; // 1 GB
-static constexpr uint32_t kFallbackMaxFiles   = 10000;
-
-// Number of savefiles rules declared for this app. 2+ rules resolving to the same
-// dir trigger native's multi-root collision (see ApplyNativeOverQuotaEviction).
-static uint32_t CountSaveFilesRules(uint32_t accountId, uint32_t appId) {
-    std::string steamPath = CloudIntercept::GetSteamPath();
-    if (steamPath.empty()) return 0;
-    try {
-        auto rules = AutoCloudScan::GetRules(steamPath, appId, accountId);
-        return static_cast<uint32_t>(rules.size());
-    } catch (...) {
-        return 0;
-    }
-}
-
-// Fixed, idempotent per-root budget: generous enough that any real save game stays
-// under it, and not derived from the live value (deriving from the current cap
-// compounds: 20->80->320...).
-static constexpr uint32_t kCollisionFilesPerRoot = 256;
-static constexpr uint64_t kCollisionBytesPerRoot = 64ull * 1024 * 1024; // 64 MB
-
-// Effective quota after multi-root collision floor (2+ rules -> same dir).
-// Used by both quota injection and eviction prediction.
-static void EffectiveQuotaForCollision(uint32_t accountId, uint32_t appId,
-                                       uint32_t picsFiles, uint64_t picsBytes,
-                                       uint32_t& outFiles, uint64_t& outBytes) {
-    outFiles = picsFiles;
-    outBytes = picsBytes;
-    uint32_t ruleCount = CountSaveFilesRules(accountId, appId);
-    if (ruleCount < 2) return;
-    uint32_t floorFiles = ruleCount * kCollisionFilesPerRoot;
-    uint64_t floorBytes = (uint64_t)ruleCount * kCollisionBytesPerRoot;
-    if (floorFiles > outFiles) outFiles = floorFiles;
-    if (floorBytes > outBytes) outBytes = floorBytes;
-}
-
-static bool EnsureAppQuotaInjected(uint32_t accountId, uint32_t appId,
-                                   CloudStorage::CloudAppState* cloudState) {
-    if (!SteamKvInjector::IsReady()) {
-        LOG("[NS] EnsureAppQuotaInjected app=%u: KV injector not ready", appId);
-        return false;
-    }
-
-    // Multi-root collision (2+ rules -> same dir): raise maxnumfiles floor below
-    // to prevent native's double-count eviction. See ApplyNativeOverQuotaEviction.
-
-    uint64_t existingQuota = 0;
-    uint32_t existingFiles = 0;
-    bool readOk = SteamKvInjector::ReadAppQuota(appId, existingQuota, existingFiles);
-
-        if (readOk && existingQuota > 0 && existingFiles > 0) {
-        if (cloudState &&
-            (cloudState->quota.quotaBytes != existingQuota ||
-             cloudState->quota.maxNumFiles != existingFiles)) {
-            cloudState->quota.quotaBytes = existingQuota;
-            cloudState->quota.maxNumFiles = existingFiles;
-            cloudState->quota.fetchedAtUnix = static_cast<uint64_t>(time(nullptr));
-            cloudState->quota.lastSeenBuildId = cloudState->appBuildId;
-            LOG("[NS] EnsureAppQuotaInjected app=%u: caching PICS quota=%llu files=%u (publish deferred to next batch)",
-                appId, (unsigned long long)existingQuota, existingFiles);
-            // Quota persisted on next CompleteBatch; async publish risks overwriting newer state.
-        }
-        LOG("[NS] EnsureAppQuotaInjected app=%u: Steam has quota=%llu files=%u",
-            appId, (unsigned long long)existingQuota, existingFiles);
-
-        // Multi-root collision floor: raise live maxnumfiles to match eviction logic.
-        {
-            uint32_t effFiles; uint64_t effBytes;
-            EffectiveQuotaForCollision(accountId, appId, existingFiles, existingQuota,
-                                       effFiles, effBytes);
-            if (effFiles > existingFiles) {
-                LOG("[NS] EnsureAppQuotaInjected app=%u: multi-root collision -- "
-                    "raising maxnumfiles %u -> %u, quota -> %llu",
-                    appId, existingFiles, effFiles, (unsigned long long)effBytes);
-                SteamKvInjector::EnsureMaxNumFilesFloor(appId, effFiles, effBytes);
-                // Do NOT write the inflated floor into cloudState->quota: that value
-                // propagates cross-machine and must stay the real developer PICS
-                // value (already cached above).
-            }
-        }
-        return true;
-    }
-
-    uint64_t injectQuota = kFallbackQuotaBytes;
-    uint32_t injectFiles = kFallbackMaxFiles;
-    const char* source = "fallback";
-
-    if (cloudState && CloudStorage::QuotaConfigIsUsable(cloudState->quota)) {
-        injectQuota = cloudState->quota.quotaBytes;
-        injectFiles = cloudState->quota.maxNumFiles;
-        source = "cached";
-    }
-
-    LOG("[NS] EnsureAppQuotaInjected app=%u: no PICS quota (readOk=%d existing=%llu/%u) "
-        "-- injecting %s %lluB / %u files",
-        appId, readOk ? 1 : 0,
-        (unsigned long long)existingQuota, existingFiles,
-        source, (unsigned long long)injectQuota, injectFiles);
-
-    return SteamKvInjector::InjectAppQuota(appId, injectQuota, injectFiles);
-}
-
-// Inject savefiles rules so AC exit-sync builds a valid file-root tree.
-// Without this, namespace apps get all files deleted ("no longer matches patterns").
-static std::unordered_set<uint32_t> g_saveFilesInjected;
-static std::mutex g_saveFilesInjectedMutex;
-
-static void EnsureSaveFilesInjected(uint32_t appId) {
-    {
-        std::lock_guard<std::mutex> lock(g_saveFilesInjectedMutex);
-        if (g_saveFilesInjected.count(appId)) return;
-    }
-
-    if (!SteamKvInjector::IsReady()) return;
-
-    std::string steamPath = CloudIntercept::GetSteamPath();
-    if (steamPath.empty()) return;
-
-    auto rules = AutoCloudScan::GetRules(steamPath, appId);
-    if (rules.empty()) return;
-
-    std::vector<SteamKvInjector::SaveFileRule> kvRules;
-    kvRules.reserve(rules.size());
-    for (const auto& r : rules) {
-        SteamKvInjector::SaveFileRule sr;
-        sr.root = r.root;
-        sr.path = r.path;
-        sr.pattern = r.pattern;
-        sr.recursive = r.recursive;
-        sr.platforms = r.platforms;
-        kvRules.push_back(std::move(sr));
-    }
-
-    if (SteamKvInjector::InjectSaveFiles(appId, kvRules)) {
-        std::lock_guard<std::mutex> lock(g_saveFilesInjectedMutex);
-        g_saveFilesInjected.insert(appId);
-    }
-}
+// Quota injection, multi-root collision floor, savefiles injection, and native
+// over-quota eviction live in cloud_quota_policy.cpp.
 
 // g_lastVerifiedCN removed -- session lock in unified state file prevents concurrent writes.
 
@@ -965,9 +827,6 @@ RpcResult HandleGetChangelist(uint32_t appId, const std::vector<PB::Field>& reqB
     };
     std::vector<PreparedFile> prepared;
 
-    std::vector<RemotecacheCandidate> remotecacheCandidates;
-    remotecacheCandidates.reserve(files.size());
-
     // Multi-root serving: emit one wire entry per matching rule root (mirrors native).
     // One blob stored, but listed under each root for lossless over-quota eviction.
     struct RuleRoot {
@@ -1098,16 +957,6 @@ RpcResult HandleGetChangelist(uint32_t appId, const std::vector<PB::Field>& reqB
             fileRoots.push_back(fileToken);
         }
 
-        // The recorded/primary token is used for the remotecache candidate (one
-        // physical entry per file). Prefer it if present, else first root.
-        std::string primaryToken = fileRoots.front();
-        {
-            auto ftIt = fileTokenSnapshot.find(fe.filename);
-            if (ftIt != fileTokenSnapshot.end() &&
-                std::find(fileRoots.begin(), fileRoots.end(), ftIt->second) != fileRoots.end())
-                primaryToken = ftIt->second;
-        }
-
         // Emit one wire entry per matching root (native mirrors this exactly).
         for (const auto& fileToken : fileRoots) {
             std::string fullPrefix = fileToken + dirPrefix;
@@ -1125,10 +974,6 @@ RpcResult HandleGetChangelist(uint32_t appId, const std::vector<PB::Field>& reqB
                 fe.filename.c_str(), prefixIdx, fullPrefix.c_str(), fe.rawSize, fe.timestamp,
                 fileRoots.size() > 1 ? " [multi-root]" : "");
         }
-
-        // One physical blob per file -> one remotecache candidate (primary root).
-        remotecacheCandidates.push_back(
-            { fe.filename, primaryToken, fe.sha, fe.timestamp, fe.rawSize });
     }
 
     // Don't pre-seed remotecache.vdf; let Steam manage it via GetChangelist diffs.
@@ -1511,7 +1356,6 @@ RpcResult HandleBeginFileUpload(uint32_t appId, const std::vector<PB::Field>& re
     uint64_t fileSize = 0, rawFileSize = 0;
     std::string filename;
     std::vector<uint8_t> fileSha;
-    uint64_t timestamp = 0;
     uint32_t platformsToSync = 0xFFFFFFFFu;
 
     for (auto& f : reqBody) {
@@ -1519,7 +1363,6 @@ RpcResult HandleBeginFileUpload(uint32_t appId, const std::vector<PB::Field>& re
         if (f.fieldNum == 3 && f.wireType == PB::Varint) rawFileSize = f.varintVal;
         if (f.fieldNum == 4 && f.wireType == PB::LengthDelimited)
             fileSha.assign(f.data, f.data + f.dataLen);
-        if (f.fieldNum == 5 && f.wireType == PB::Varint) timestamp = f.varintVal;
         if (f.fieldNum == 6 && f.wireType == PB::LengthDelimited)
             filename.assign(reinterpret_cast<const char*>(f.data), f.dataLen);
         if (f.fieldNum == 7 && f.wireType == PB::Varint) platformsToSync = (uint32_t)f.varintVal;
@@ -1528,7 +1371,7 @@ RpcResult HandleBeginFileUpload(uint32_t appId, const std::vector<PB::Field>& re
     uint16_t port = HttpServer::GetPort();
     uint32_t accountId = 0;
     if (!RequireAccountId("ClientBeginFileUpload", appId, accountId)) {
-        return PB::Writer();
+        return RpcResult(PB::Writer(), kEResultFail);
     }
     if (BatchTracker_ActiveId(accountId, appId) == 0) {
         LOG("[NS-UP] BeginFileUpload app=%u REJECTED: no active batch (BeginBatch failed or missing)", appId);
@@ -1539,7 +1382,7 @@ RpcResult HandleBeginFileUpload(uint32_t appId, const std::vector<PB::Field>& re
     std::string cleanName = StripRootToken(filename);
     if (cleanName.empty()) {
         LOG("[NS-UP] BeginFileUpload app=%u REJECTED: empty filename after token strip", appId);
-        return PB::Writer();
+        return RpcResult(PB::Writer(), kEResultFail);
     }
     PrepareBatchCanonicalTokens(accountId, appId);
     rootToken = CanonicalizeUploadRootToken(accountId, appId, cleanName, rootToken);
@@ -1720,142 +1563,6 @@ RpcResult HandleCommitFileUpload(uint32_t appId, const std::vector<PB::Field>& r
     return body;
 }
 
-// Native over-quota eviction (mirrors YldOnAppExit). Mutates `files`; returns evicted.
-// Sorted by root index then path; 0 maxNumFiles = no eviction.
-static std::vector<std::string> ApplyNativeOverQuotaEviction(
-        uint32_t accountId, uint32_t appId,
-        std::unordered_map<std::string, CloudStorage::FileEntry>& files,
-        uint64_t quotaBytes, uint32_t maxNumFiles) {
-    std::vector<std::string> evicted;
-    if (files.empty()) return evicted;
-
-    // No authoritative developer file cap -> don't evict (matches native when the
-    // dev set no ufs limit; also the only safe choice when CR can't read PICS,
-    // e.g. Linux KvInjector cache-null and no quota propagated via cloud state).
-    if (maxNumFiles == 0) {
-        LOG("[NS] over-quota eviction app=%u: no authoritative maxnumfiles, skipping", appId);
-        return evicted;
-    }
-    // native also subtracts apireservefiles/apireservebytes; these are 0 for the
-    // namespace apps we handle (not present in PICS ufs), so treat as 0. If a
-    // future app sets them, add a SteamKvInjector::ReadAppReserves and subtract.
-    const uint64_t apiReserveBytes = 0; const uint32_t apiReserveFiles = 0;
-
-    // Determine each file's root set (instances) using the SAME rule matching the
-    // changelist uses, so serving and eviction agree.
-    std::string steamPath = CloudIntercept::GetSteamPath();
-    std::vector<AutoCloudUtil::AutoCloudRuleNative> rules;
-    if (!steamPath.empty()) {
-        try { rules = AutoCloudScan::GetRules(steamPath, appId, accountId); }
-        catch (...) {}
-    }
-    // Build the ordered, lowercased distinct root list (root index = native's
-    // sort key field). Order is the rule order, which is how native indexes roots.
-    std::vector<std::string> rootOrder;
-    auto rootIndexOf = [&](const std::string& tok) -> int {
-        for (size_t i = 0; i < rootOrder.size(); ++i)
-            if (rootOrder[i] == tok) return (int)i;
-        rootOrder.push_back(tok);
-        return (int)rootOrder.size() - 1;
-    };
-
-    struct RuleRoot { std::string token, cloudPath, pattern; bool recursive; };
-    std::vector<RuleRoot> ruleRoots;
-    for (const auto& r : rules) {
-        const std::string& raw = !r.cloudRoot.empty() ? r.cloudRoot : r.root;
-        if (raw.empty()) continue;
-        RuleRoot rr;
-        rr.token = "%" + raw + "%";
-        std::string p = r.path; for (auto& c : p) if (c == '\\') c = '/';
-        while (!p.empty() && p.front() == '/') p.erase(0, 1);
-        while (!p.empty() && p.back() == '/') p.pop_back();
-        rr.cloudPath = p;
-        rr.pattern = r.pattern.empty() ? "*" : r.pattern;
-        rr.recursive = r.recursive;
-        ruleRoots.push_back(std::move(rr));
-        rootIndexOf(AutoCloudUtil::ToLowerAscii(raw));
-    }
-
-    auto rootsForFile = [&](const std::string& filename) -> std::vector<std::string> {
-        std::vector<std::string> out;
-        for (const auto& rr : ruleRoots) {
-            std::string rel;
-            if (rr.cloudPath.empty()) rel = filename;
-            else {
-                std::string pfx = rr.cloudPath + "/";
-                if (filename.size() <= pfx.size() ||
-                    AutoCloudUtil::ToLowerAscii(filename.substr(0, pfx.size())) !=
-                        AutoCloudUtil::ToLowerAscii(pfx)) continue;
-                rel = filename.substr(pfx.size());
-            }
-            if (!rr.recursive && rel.find('/') != std::string::npos) continue;
-            std::string leaf = rel; size_t s = leaf.rfind('/');
-            if (s != std::string::npos) leaf = leaf.substr(s + 1);
-            const std::string& target =
-                rr.pattern.find('/') == std::string::npos ? leaf : rel;
-            if (!AutoCloudUtil::WildcardMatchInsensitive(rr.pattern, target)) continue;
-            if (std::find(out.begin(), out.end(), rr.token) == out.end())
-                out.push_back(rr.token);
-        }
-        return out;
-    };
-
-    // Per-file descriptor sorted like native. `instances` = matching rule count;
-    // a file matched by 2 rules costs 2 against the budget.
-    struct FileInst {
-        std::string name;
-        int firstRootIdx;     // smallest matching root index (native's sort key)
-        uint32_t instances;   // = number of matching rule roots
-        uint64_t size;
-    };
-    std::vector<FileInst> ordered;
-    ordered.reserve(files.size());
-    for (const auto& [name, fe] : files) {
-        std::vector<std::string> roots = rootsForFile(name);
-        uint32_t inst = roots.empty() ? 1u : (uint32_t)roots.size();
-        int firstIdx = INT_MAX;
-        for (const auto& tok : roots) {
-            std::string lower = AutoCloudUtil::ToLowerAscii(
-                tok.substr(1, tok.size() >= 2 ? tok.size() - 2 : 0)); // strip %%
-            for (size_t i = 0; i < rootOrder.size(); ++i)
-                if (rootOrder[i] == lower) { firstIdx = (std::min)(firstIdx, (int)i); break; }
-        }
-        if (firstIdx == INT_MAX) firstIdx = 0;
-        ordered.push_back({name, firstIdx, inst, fe.size});
-    }
-    std::sort(ordered.begin(), ordered.end(), [](const FileInst& a, const FileInst& b) {
-        if (a.firstRootIdx != b.firstRootIdx) return a.firstRootIdx < b.firstRootIdx;
-        return AutoCloudUtil::ToLowerAscii(a.name) < AutoCloudUtil::ToLowerAscii(b.name);
-    });
-
-    // Budget walk: native decrements the file budget by `instances` and the byte
-    // budget by size*instances per file; the first file to push either below zero,
-    // and all after it, are evicted.
-    int64_t fileBudget = (int64_t)maxNumFiles - (int64_t)apiReserveFiles;
-    // Clamp to INT64_MAX so a pathological (e.g. cloud-propagated) quota can't
-    // wrap the signed cast into a negative budget and evict everything.
-    uint64_t rawByteBudget = (quotaBytes > apiReserveBytes)
-        ? (quotaBytes - apiReserveBytes) : 0;
-    int64_t byteBudget = (rawByteBudget > (uint64_t)INT64_MAX)
-        ? INT64_MAX : (int64_t)rawByteBudget;
-    bool evicting = false;
-    for (const auto& fi : ordered) {
-        if (!evicting) {
-            byteBudget -= (int64_t)(fi.size * (uint64_t)fi.instances);
-            fileBudget -= (int64_t)fi.instances;
-            if (byteBudget < 0 || fileBudget < 0) evicting = true;
-        }
-        if (evicting) {
-            LOG("[NS] over-quota eviction app=%u: removing '%s' from cloud (instances=%u, size=%llu, maxnumfiles=%u)",
-                appId, fi.name.c_str(), fi.instances,
-                (unsigned long long)fi.size, maxNumFiles);
-            files.erase(fi.name);
-            evicted.push_back(fi.name);
-        }
-    }
-    return evicted;
-}
-
 // CompleteAppUploadBatchBlocking
 RpcResult HandleCompleteBatch(uint32_t appId, const std::vector<PB::Field>& reqBody) {
     auto completeInfo = CloudRpcUtils::ParseCompleteBatchRequest(reqBody);
@@ -1966,8 +1673,16 @@ RpcResult HandleCompleteBatch(uint32_t appId, const std::vector<PB::Field>& reqB
     std::thread promoteThread(
         [accountId, appId, workerBatchId, uploads, deletes,
          promoteOk, promoteDone]() {
-            *promoteOk = CloudStorage::PromoteStagedBatchForCommit(
-                accountId, appId, workerBatchId, *uploads, *deletes);
+            try {
+                *promoteOk = CloudStorage::PromoteStagedBatchForCommit(
+                    accountId, appId, workerBatchId, *uploads, *deletes);
+            } catch (const std::exception& ex) {
+                LOG("[NS] CompleteBatch app=%u: promote exception: %s", appId, ex.what());
+                *promoteOk = false;
+            } catch (...) {
+                LOG("[NS] CompleteBatch app=%u: promote unknown exception", appId);
+                *promoteOk = false;
+            }
             promoteDone->store(true, std::memory_order_release);
         });
     // Cooperative wait: pumps BMainLoop via the guarded job-coroutine yield until the
@@ -2021,7 +1736,26 @@ RpcResult HandleCompleteBatch(uint32_t appId, const std::vector<PB::Field>& reqB
             appId, (unsigned long long)publishCN);
     }
 
-    // Deferred to background thread: cloud state publish.
+    {
+        std::lock_guard<std::mutex> lk(g_fullManifestSentMutex);
+        uint64_t k = MakeAppAccountKey(accountId, appId);
+        g_fullManifestSentApps.erase(k);
+        g_cachedCloudCN.erase(k);
+    }
+
+    // In v4 mode, PromoteStagedBatchForCommit already published snapshot + state.json.
+    // Skip the v3 deferred publish thread (which would re-hash files and could evict local saves).
+    if (CloudStorage::IsV4Cloud()) {
+        PendingOpsJournal::RecordUploadBatchEnd(accountId, appId);
+        BatchTracker_Clear(accountId, appId, batch.batchId);
+        LOG("[NS] CompleteBatch v4 app=%u CN=%llu returned to Steam in %lldms",
+            appId, (unsigned long long)newCN, elapsedMs());
+        ClearBatchCanonicalTokens(accountId, appId);
+        PB::Writer body;
+        return body;
+    }
+
+    // Deferred to background thread: cloud state publish (v3 clouds only).
     // Captures batch metadata by value; the background thread owns it.
     auto uploadMetaCopy = std::make_shared<
         std::unordered_map<std::string, CloudIntercept::UploadFileMeta>>(uploadMeta);
@@ -2214,14 +1948,14 @@ RpcResult HandleFileDownload(uint32_t appId, const std::vector<PB::Field>& reqBo
 
     uint32_t accountId = 0;
     if (!RequireAccountId("ClientFileDownload", appId, accountId)) {
-        return PB::Writer();
+        return RpcResult(PB::Writer(), kEResultFail);
     }
     uint16_t port = HttpServer::GetPort();
     std::string urlHost = "127.0.0.1:" + std::to_string(port);
     std::string cleanName = StripRootToken(filename);
     if (cleanName.empty()) {
         LOG("[NS-DL] FileDownload app=%u REJECTED: empty filename after token strip", appId);
-        return PB::Writer();
+        return RpcResult(PB::Writer(), kEResultFail);
     }
     std::string urlPath = "/download/" + std::to_string(accountId) + "/" + std::to_string(appId)
         + "/" + HttpUtil::UrlEncode(cleanName, true);

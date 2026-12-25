@@ -2,6 +2,8 @@
 #include "sigv4.h"
 #include "sha256_hmac.h"
 #include "http_util.h"
+#include "json.h"
+#include "xml_util.h"
 
 #include <ctime>
 #include <cstdio>
@@ -10,33 +12,23 @@
 #include <random>
 #include <thread>
 
-static std::string ExtractJsonString(const std::string& json, const char* key) {
-    std::string needle = std::string("\"") + key + "\"";
-    size_t k = json.find(needle);
-    if (k == std::string::npos) return {};
-    size_t colon = json.find(':', k + needle.size());
-    if (colon == std::string::npos) return {};
-    size_t q1 = json.find('"', colon + 1);
-    if (q1 == std::string::npos) return {};
-    std::string out;
-    for (size_t i = q1 + 1; i < json.size(); ++i) {
-        char c = json[i];
-        if (c == '\\' && i + 1 < json.size()) { out.push_back(json[++i]); continue; }
-        if (c == '"') break;
-        out.push_back(c);
-    }
-    return out;
+static std::string JsonStr(const Json::Value& root, const char* key) {
+    const auto& v = root[key];
+    return (v.type == Json::Type::String) ? v.str() : std::string();
 }
 
-static bool ExtractJsonBool(const std::string& json, const char* key, bool dflt) {
-    std::string needle = std::string("\"") + key + "\"";
-    size_t k = json.find(needle);
-    if (k == std::string::npos) return dflt;
-    size_t colon = json.find(':', k + needle.size());
-    if (colon == std::string::npos) return dflt;
-    size_t v = colon + 1;
-    while (v < json.size() && (json[v] == ' ' || json[v] == '\t')) ++v;
-    return json.compare(v, 4, "true") == 0;
+static bool JsonBool(const Json::Value& root, const char* key, bool dflt) {
+    const auto& v = root[key];
+    if (v.type == Json::Type::Bool) return v.boolean();
+    return dflt;
+}
+
+static uint64_t JsonU64(const Json::Value& root, const char* key, uint64_t dflt) {
+    const auto& v = root[key];
+    if (v.type == Json::Type::Number && v.numVal >= 0) return static_cast<uint64_t>(v.integer());
+    if (v.type == Json::Type::String && !v.str().empty())
+        return static_cast<uint64_t>(strtoull(v.str().c_str(), nullptr, 10));
+    return dflt;
 }
 
 static bool ExtractXmlTag(const std::string& xml, const char* tag,
@@ -53,32 +45,19 @@ static bool ExtractXmlTag(const std::string& xml, const char* tag,
     return true;
 }
 
-static std::string XmlUnescape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '&') {
-            if (s.compare(i, 5, "&amp;") == 0) { out.push_back('&'); i += 4; continue; }
-            if (s.compare(i, 4, "&lt;") == 0)  { out.push_back('<'); i += 3; continue; }
-            if (s.compare(i, 4, "&gt;") == 0)  { out.push_back('>'); i += 3; continue; }
-            if (s.compare(i, 6, "&quot;") == 0){ out.push_back('"'); i += 5; continue; }
-            if (s.compare(i, 6, "&apos;") == 0){ out.push_back('\''); i += 5; continue; }
-        }
-        out.push_back(s[i]);
-    }
-    return out;
-}
-
 bool S3Provider::Init(const std::string& configPath) {
     auto store = CreateTokenStore();
     if (!store) return false;
     std::string json = store->Read(configPath);
     if (json.empty()) return false;
 
-    m_accessKey = ExtractJsonString(json, "access_key_id");
-    m_secretKey = ExtractJsonString(json, "secret_access_key");
-    m_bucket    = ExtractJsonString(json, "bucket");
-    m_keyPrefix = ExtractJsonString(json, "key_prefix");
+    Json::Value root = Json::Parse(json);
+    if (root.type != Json::Type::Object) return false;
+
+    m_accessKey = JsonStr(root, "access_key_id");
+    m_secretKey = JsonStr(root, "secret_access_key");
+    m_bucket    = JsonStr(root, "bucket");
+    m_keyPrefix = JsonStr(root, "key_prefix");
 
     if (!ParseExtraCredentials(json)) return false;
 
@@ -86,7 +65,7 @@ bool S3Provider::Init(const std::string& configPath) {
         return false;
 
     m_scheme = "https";
-    std::string endpoint = ExtractJsonString(json, "endpoint");
+    std::string endpoint = JsonStr(root, "endpoint");
     if (!endpoint.empty()) {
         size_t s = endpoint.find("://");
         if (s != std::string::npos) {
@@ -102,20 +81,20 @@ bool S3Provider::Init(const std::string& configPath) {
     }
     if (m_host.empty()) return false;
 
-    m_region = ExtractJsonString(json, "region");
+    m_region = JsonStr(root, "region");
     if (m_region.empty()) m_region = DefaultRegion();
 
-    m_signPayload = !ForceUnsignedPayload() && ExtractJsonBool(json, "sign_payload", false);
+    m_signPayload = !ForceUnsignedPayload() && JsonBool(root, "sign_payload", false);
 
     {
-        std::string thr = ExtractJsonString(json, "multipart_threshold");
-        std::string ps  = ExtractJsonString(json, "part_size");
-        if (!thr.empty()) m_multipartThreshold = (size_t)strtoull(thr.c_str(), nullptr, 10);
-        if (!ps.empty())  m_partSize = (size_t)strtoull(ps.c_str(), nullptr, 10);
+        uint64_t thr = JsonU64(root, "multipart_threshold", 0);
+        uint64_t ps  = JsonU64(root, "part_size", 0);
+        if (thr > 0) m_multipartThreshold = static_cast<size_t>(thr);
+        if (ps > 0)  m_partSize = static_cast<size_t>(ps);
         if (m_partSize < 5ull * 1024 * 1024) m_partSize = 5ull * 1024 * 1024;
     }
 
-    m_sendChecksum = ExtractJsonBool(json, "checksum_integrity", true);
+    m_sendChecksum = JsonBool(root, "checksum_integrity", true);
 
     if (!m_keyPrefix.empty()) {
         while (!m_keyPrefix.empty() && m_keyPrefix.front() == '/')
@@ -124,32 +103,39 @@ bool S3Provider::Init(const std::string& configPath) {
             m_keyPrefix.push_back('/');
     }
 
-    m_transport = CreateHttpTransport(LogTag());
-    if (!m_transport || !m_transport->Init()) return false;
+    std::shared_ptr<IHttpTransport> transport(CreateHttpTransport(LogTag()).release());
+    if (!transport || !transport->Init()) return false;
 
     TransportOptions opts;
     opts.allowInsecureHttp = (m_scheme == "http") ||
-                             ExtractJsonBool(json, "allow_insecure_http", false);
-    opts.allowInsecureTls = ExtractJsonBool(json, "allow_insecure_tls", false);
-    opts.caCertPath = ExtractJsonString(json, "ca_cert_path");
-    m_transport->SetOptions(opts);
+                             JsonBool(root, "allow_insecure_http", false);
+    opts.allowInsecureTls = JsonBool(root, "allow_insecure_tls", false);
+    opts.caCertPath = JsonStr(root, "ca_cert_path");
+    transport->SetOptions(opts);
 
-    m_ready = true;
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        m_transport = std::move(transport);
+    }
 
-    if (ProbeVersioningAtInit())
-        m_versioningEnabled = GetBucketVersioning();
-
+    m_ready.store(true, std::memory_order_release);
     return true;
 }
 
 void S3Provider::Shutdown() {
-    if (m_transport) m_transport->Shutdown();
-    m_transport.reset();
-    m_ready = false;
+    m_ready.store(false, std::memory_order_release);
+    std::shared_ptr<IHttpTransport> transport;
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        transport = std::move(m_transport);
+    }
+    if (transport) transport->Shutdown();
+    std::fill(m_secretKey.begin(), m_secretKey.end(), '\0');
+    m_secretKey.clear();
 }
 
 bool S3Provider::IsAuthenticated() const {
-    return m_ready;
+    return m_ready.load(std::memory_order_acquire);
 }
 
 std::string S3Provider::ToObjectKey(const std::string& relPath) const {
@@ -168,7 +154,12 @@ HttpUtil::HttpResp S3Provider::SignedRequest(
         const std::string& canonicalQuery, const std::string& body,
         const std::vector<std::pair<std::string, std::string>>& extraHeaders) {
     HttpUtil::HttpResp resp;
-    if (!m_ready || !m_transport) return resp;
+    std::shared_ptr<IHttpTransport> transport;
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        transport = m_transport;
+    }
+    if (!m_ready.load(std::memory_order_acquire) || !transport) return resp;
 
     const std::string canonicalUri = CanonicalUri(objectKey);
 
@@ -223,7 +214,7 @@ HttpUtil::HttpResp S3Provider::SignedRequest(
         for (const auto& h : extraHeaders)
             headers.push_back(h.first + ": " + h.second);
 
-        resp = m_transport->RequestUrl(method, url, body, headers);
+        resp = transport->RequestUrl(method, url, body, headers);
 
         // TLS/cert failures fail identically every attempt; don't retry.
         if (resp.tlsFailure) return resp;
@@ -255,13 +246,7 @@ bool S3Provider::Upload(const std::string& path, const uint8_t* data, size_t len
     std::string body(reinterpret_cast<const char*>(data), len);
     HttpUtil::HttpResp r = SignedRequest("PUT", objectKey, "", body,
                                          ChecksumHeader(data, len));
-    if (r.status != 200) {
-        m_lastUploadVersionId.clear();
-        return false;
-    }
-    auto it = r.headers.find("x-amz-version-id");
-    m_lastUploadVersionId = (it != r.headers.end()) ? it->second : std::string();
-    return true;
+    return r.status == 200;
 }
 
 bool S3Provider::Download(const std::string& path, std::vector<uint8_t>& outData) {
@@ -313,7 +298,7 @@ bool S3Provider::ListPage(const std::string& prefix, const std::string& continua
         size_t p2 = 0;
         std::string next;
         if (ExtractXmlTag(xml, "NextContinuationToken", p2, next))
-            outNextToken = next;
+            outNextToken = XmlUtil::Unescape(next);
     }
 
     size_t pos = 0;
@@ -328,7 +313,7 @@ bool S3Provider::ListPage(const std::string& prefix, const std::string& continua
         cp = 0; ExtractXmlTag(contents, "LastModified", cp, lastMod);
         if (key.empty()) continue;
 
-        std::string relKey = XmlUnescape(key);
+        std::string relKey = XmlUtil::Unescape(key);
         if (!m_keyPrefix.empty() && relKey.compare(0, m_keyPrefix.size(), m_keyPrefix) == 0)
             relKey = relKey.substr(m_keyPrefix.size());
 
@@ -367,134 +352,13 @@ std::vector<ICloudProvider::FileInfo> S3Provider::List(const std::string& prefix
     return files;
 }
 
-bool S3Provider::GetBucketVersioning() {
-    HttpUtil::HttpResp r = SignedRequest("GET", "", "versioning=", "");
-    if (r.status != 200) return false;
-    size_t p = 0;
-    std::string status;
-    if (!ExtractXmlTag(r.body, "Status", p, status)) return false;
-    return status == "Enabled";
-}
-
-bool S3Provider::ListVersionsPage(const std::string& objectKey,
-                                  const std::string& keyMarker,
-                                  const std::string& versionIdMarker,
-                                  std::vector<FileInfo>& outVersions, bool& outTruncated,
-                                  std::string& outNextKeyMarker,
-                                  std::string& outNextVersionIdMarker) {
-    outTruncated = false;
-    outNextKeyMarker.clear();
-    outNextVersionIdMarker.clear();
-
-    std::string query;
-    auto append = [&](const std::string& k, const std::string& v) {
-        if (!query.empty()) query += "&";
-        query += HttpUtil::UrlEncode(k, false) + "=" + HttpUtil::UrlEncode(v, false);
-    };
-    if (!keyMarker.empty())       append("key-marker", keyMarker);
-    if (!objectKey.empty())       append("prefix", objectKey);
-    if (!versionIdMarker.empty()) append("version-id-marker", versionIdMarker);
-    if (!query.empty()) query += "&";
-    query += "versions=";
-
-    HttpUtil::HttpResp r = SignedRequest("GET", "", query, "");
-    if (r.status != 200) return false;
-
-    const std::string& xml = r.body;
-
-    {
-        size_t p = 0; std::string trunc;
-        if (ExtractXmlTag(xml, "IsTruncated", p, trunc))
-            outTruncated = (trunc == "true");
-        size_t p2 = 0; ExtractXmlTag(xml, "NextKeyMarker", p2, outNextKeyMarker);
-        size_t p3 = 0; ExtractXmlTag(xml, "NextVersionIdMarker", p3, outNextVersionIdMarker);
-    }
-
-    size_t pos = 0;
-    while (pos < xml.size()) {
-        size_t v = xml.find("<Version>", pos);
-        size_t d = xml.find("<DeleteMarker>", pos);
-        if (v == std::string::npos && d == std::string::npos) break;
-
-        bool isDelete = (d != std::string::npos && (v == std::string::npos || d < v));
-        const char* tag = isDelete ? "DeleteMarker" : "Version";
-
-        std::string entry;
-        if (!ExtractXmlTag(xml, tag, pos, entry)) break;
-
-        size_t cp = 0; std::string key, verId, isLatest, lastMod, size;
-        ExtractXmlTag(entry, "Key", cp, key);
-        cp = 0; ExtractXmlTag(entry, "VersionId", cp, verId);
-        cp = 0; ExtractXmlTag(entry, "IsLatest", cp, isLatest);
-        cp = 0; ExtractXmlTag(entry, "LastModified", cp, lastMod);
-        if (!isDelete) { cp = 0; ExtractXmlTag(entry, "Size", cp, size); }
-        if (key.empty()) continue;
-
-        std::string relKey = XmlUnescape(key);
-        if (!m_keyPrefix.empty() && relKey.compare(0, m_keyPrefix.size(), m_keyPrefix) == 0)
-            relKey = relKey.substr(m_keyPrefix.size());
-
-        FileInfo fi;
-        fi.path = relKey;
-        fi.size = size.empty() ? 0 : (uint64_t)strtoull(size.c_str(), nullptr, 10);
-        fi.modifiedTime = lastMod.empty() ? 0 : (uint64_t)HttpUtil::Iso8601ToUnix(lastMod);
-        fi.versionId = XmlUnescape(verId);
-        fi.isLatest = (isLatest == "true");
-        fi.isDeleteMarker = isDelete;
-        outVersions.push_back(std::move(fi));
-    }
-    return true;
-}
-
-bool S3Provider::ListVersions(const std::string& path,
-                              std::vector<FileInfo>& outVersions) {
-    outVersions.clear();
-    if (!m_versioningEnabled) return false;
-
-    const std::string objectKey = ToObjectKey(path);
-    std::string keyMarker, versionIdMarker;
-    for (;;) {
-        bool truncated = false;
-        std::string nextKey, nextVer;
-        if (!ListVersionsPage(objectKey, keyMarker, versionIdMarker,
-                              outVersions, truncated, nextKey, nextVer))
-            return false;
-        if (!truncated) break;
-        if (nextKey.empty() && nextVer.empty()) return false;
-        keyMarker = nextKey;
-        versionIdMarker = nextVer;
-    }
-
-    outVersions.erase(std::remove_if(outVersions.begin(), outVersions.end(),
-        [&](const FileInfo& fi) { return fi.path != path; }), outVersions.end());
-    return true;
-}
-
-bool S3Provider::DownloadVersion(const std::string& path, const std::string& versionId,
-                                 std::vector<uint8_t>& outData) {
-    if (versionId.empty()) return Download(path, outData);
-    if (!m_versioningEnabled) return false;
-    std::string query = "versionId=" + HttpUtil::UrlEncode(versionId, false);
-    HttpUtil::HttpResp r = SignedRequest("GET", ToObjectKey(path), query, "");
-    if (r.status != 200) return false;
-    outData.assign(r.body.begin(), r.body.end());
-    return true;
-}
-
-bool S3Provider::RemoveVersion(const std::string& path, const std::string& versionId) {
-    if (versionId.empty() || !m_versioningEnabled) return false;
-    std::string query = "versionId=" + HttpUtil::UrlEncode(versionId, false);
-    HttpUtil::HttpResp r = SignedRequest("DELETE", ToObjectKey(path), query, "");
-    return r.status == 204 || r.status == 200 || r.status == 404;
-}
-
 std::string S3Provider::MultipartCreate(const std::string& objectKey) {
     HttpUtil::HttpResp r = SignedRequest("POST", objectKey, "uploads=", "");
     if (r.status != 200) return {};
     size_t p = 0;
     std::string uploadId;
     if (!ExtractXmlTag(r.body, "UploadId", p, uploadId)) return {};
-    return XmlUnescape(uploadId);
+    return XmlUtil::Unescape(uploadId);
 }
 
 std::string S3Provider::MultipartUploadPart(const std::string& objectKey,
@@ -515,19 +379,14 @@ bool S3Provider::MultipartComplete(const std::string& objectKey, const std::stri
     std::string body = "<CompleteMultipartUpload>";
     for (size_t i = 0; i < etags.size(); ++i) {
         body += "<Part><PartNumber>" + std::to_string((int)i + 1) +
-                "</PartNumber><ETag>" + etags[i] + "</ETag></Part>";
+                "</PartNumber><ETag>" + XmlUtil::Escape(etags[i]) + "</ETag></Part>";
     }
     body += "</CompleteMultipartUpload>";
 
     std::string query = "uploadId=" + HttpUtil::UrlEncode(uploadId, false);
     HttpUtil::HttpResp r = SignedRequest("POST", objectKey, query, body);
-    if (r.status != 200) { m_lastUploadVersionId.clear(); return false; }
-    if (r.body.find("<Error>") != std::string::npos) {
-        m_lastUploadVersionId.clear();
-        return false;
-    }
-    auto it = r.headers.find("x-amz-version-id");
-    m_lastUploadVersionId = (it != r.headers.end()) ? it->second : std::string();
+    if (r.status != 200) return false;
+    if (r.body.find("<Error>") != std::string::npos) return false;
     return true;
 }
 
@@ -539,7 +398,7 @@ void S3Provider::MultipartAbort(const std::string& objectKey, const std::string&
 
 bool S3Provider::UploadMultipart(const std::string& objectKey, const uint8_t* data, size_t len) {
     std::string uploadId = MultipartCreate(objectKey);
-    if (uploadId.empty()) { m_lastUploadVersionId.clear(); return false; }
+    if (uploadId.empty()) return false;
 
     std::vector<std::string> etags;
     etags.reserve(len / m_partSize + 1);
@@ -551,7 +410,6 @@ bool S3Provider::UploadMultipart(const std::string& objectKey, const uint8_t* da
                                                data + off, chunk);
         if (etag.empty()) {
             MultipartAbort(objectKey, uploadId);
-            m_lastUploadVersionId.clear();
             return false;
         }
         etags.push_back(std::move(etag));

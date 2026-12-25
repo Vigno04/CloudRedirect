@@ -2,10 +2,12 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QNetworkAccessManager>
 #include <QSet>
+#include <functional>
 
 class QProcess;
 
@@ -67,13 +69,11 @@ public:
     bool syncPlaytime() const;
     void setSyncPlaytime(bool enabled);
 
-    Q_INVOKABLE QVariantList getManagedApps();
     Q_INVOKABLE QVariantList getAppDetails();
     Q_INVOKABLE void deleteAppData(uint appId);
     Q_INVOKABLE void resolveAppNames();
     Q_INVOKABLE void refreshStatus();
     Q_INVOKABLE void saveConfig();
-    Q_INVOKABLE void startOAuth(const QString &provider);
     Q_INVOKABLE QString defaultTokenPath(const QString &provider) const;
     Q_INVOKABLE void openLogFile();
     Q_INVOKABLE void openConfigFolder();
@@ -108,7 +108,7 @@ public:
                                        bool allowInsecureHttp,
                                        bool allowInsecureTls,
                                        const QString &caCertPath);
-    Q_INVOKABLE bool shouldOfferAutoUpdates() const;
+    Q_INVOKABLE void checkAutoUpdatesPrompt();
     Q_INVOKABLE void enableAutoUpdates();
     Q_INVOKABLE void dismissAutoUpdatePrompt();
     Q_INVOKABLE void checkForFlatpakUpdate();
@@ -132,8 +132,11 @@ public:
     Q_INVOKABLE void startMigration(const QString &src, const QString &dst);
     // Cancels an in-flight scan or migration.
     Q_INVOKABLE void cancelMigration();
-    // Executes a CloudRedirect v4 CLI command (v4-detect-format, v4-list-games, v4-migrate-v3, etc.) and returns JSON.
+    // Executes a CloudRedirect v4 CLI command synchronously (prefer runV4CliAsync from QML).
     Q_INVOKABLE QString runV4Cli(const QString &command, const QStringList &args = QStringList());
+    // Executes a CloudRedirect v4 CLI command asynchronously without blocking the UI thread.
+    Q_INVOKABLE void runV4CliAsync(const QString &requestId, const QString &command,
+                                   const QStringList &args = QStringList());
     Q_INVOKABLE QString loadV4Cache(const QString &provider) const;
     Q_INVOKABLE void saveV4Cache(const QString &provider, const QString &json);
     Q_INVOKABLE void invalidateV4Cache();
@@ -146,10 +149,11 @@ signals:
     void settingsChanged();
     void appNamesResolved();
     void remoteAppsFetched();
-    void packageAppsResolved();
+    void autoUpdatesPromptReady(bool shouldOffer);
     void flatpakUpdateAvailable();
     void flatpakUpdateCompleted(bool success);
     void gdriveOAuthVerified(bool ok, bool changed, bool networkError, const QString &message);
+    void v4CliFinished(const QString &requestId, bool ok, const QString &stdoutJson, const QString &error);
 
     void migrationScanStarted();
     void migrationScanFinished(const QVariantList &apps, const QString &error);
@@ -171,21 +175,26 @@ private:
     bool switchActiveProvider(const QString &provider);
     void handleMigrationLine(const QByteArray &line);
     void loadConfig();
-    void loadSLSsteamApps();
-    void resolvePackageApps();
+    void refreshProviderAuthFlag();
     void detectSteamPath();
     void scanStorageForApps();
     QString getAccountId() const;
     QString readAccessToken() const;
+    void mergeRemoteAppIds(const QSet<uint32_t> &remoteIds);
     void fetchGoogleDriveApps(const QString &token);
+    void fetchGoogleDriveAppsPage(const QString &accountFolderId, const QString &token,
+                                  const QString &pageToken, const QSet<uint32_t> &accum);
     void fetchOneDriveApps(const QString &token);
+    void fetchOneDriveAppsPage(const QUrl &url, const QString &token, const QSet<uint32_t> &accum);
     void fetchCliRemoteApps(const QString &provider);
-    void refreshAndFetch();
     void deleteCloudAppData(uint appId);
     void deleteGoogleDriveAppData(uint appId, const QString &token);
     void deleteOneDriveAppData(uint appId, const QString &token);
     void listAndDeleteOneDriveFiles(const QString &folderId, const QString &token, uint appId);
+    void listAndDeleteOneDrivePage(const QUrl &url, const QString &token, uint appId);
     void deleteOneDriveItem(const QString &itemId, const QString &token, uint appId);
+    void runFlatpakHostAsync(const QStringList &args, int timeoutMs,
+                             std::function<void(int exitCode, const QByteArray &stdoutData, const QByteArray &stderrData)> onDone);
 
     QNetworkAccessManager *m_nam = nullptr;
     QString m_steamPath;
@@ -217,7 +226,6 @@ private:
     };
     QList<AppInfo> m_apps;
     QSet<uint32_t> m_remoteAppIds;  // app IDs found in cloud
-    QList<uint32_t> m_pendingPackages;  // package IDs to resolve
     QMap<uint32_t, QString> m_nameCache;
     QMap<uint32_t, QString> m_headerCache;
     mutable QSet<uint32_t> m_inFlightImages;

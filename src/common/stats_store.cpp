@@ -1,4 +1,5 @@
 #include "stats_store.h"
+#include "stats_merge.h"
 #include "json.h"
 #include "vdf.h"
 #include "log.h"
@@ -26,15 +27,6 @@ static std::string g_storageRoot;
 static std::string g_cloudRoot;   // CR root; legacy Playtime/*.bin live under <root>/storage/<acct>/0/Playtime
 static std::string g_steamPath;   // e.g. "C:\Games\Steam\" (used to locate native blobs)
 static std::mutex g_mutex;
-
-// Caller holds g_mutex.
-uint32_t ComputeCrcLocked(const AppStats& stats);
-// Used above its definition.
-static bool ParseAppStatsJson(const std::string& content, AppStats& out);
-// Used above its definition.
-static size_t CountUnlockedAchievements(const std::vector<AchievementBlock>& a);
-static bool ReconcileAchievementBits(std::vector<StatEntry>& stats,
-                                     std::vector<AchievementBlock>& achievements);
 static std::unordered_map<uint32_t, AppStats> g_cache;
 static std::unordered_map<uint32_t, bool> g_dirty;
 
@@ -96,8 +88,6 @@ static std::condition_variable g_seedCv;
 static void WriteAppStats(uint32_t appId, const AppStats& stats, bool pushCloud,
                           bool bypassDiskMerge = false);
 
-// allowShrink: migration repair can lower double-counted buckets.
-static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink = false);
 static bool EndSessionLocked(uint32_t appId);
 static AppStats& GetOrCreateLocked(uint32_t appId);
 static std::mutex& g_pushInFlightMutex = *new std::mutex();
@@ -405,19 +395,146 @@ static std::string SchemaPath(uint32_t appId) {
     return dir + "/schemas/" + std::to_string(appId) + ".bin";
 }
 
-static uint32_t Crc32(const uint8_t* data, size_t len) {
-    uint32_t crc = 0xFFFFFFFF;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= data[i];
-        for (int j = 0; j < 8; j++) {
-            crc = (crc >> 1) ^ (0xEDB88320 & (-(int32_t)(crc & 1)));
+static uint32_t ComputeCrcLocked(const AppStats& stats) {
+    return ComputeStatsCrc(stats);
+}
+
+// Single-pass linear parser over the `apps` VDF section body [appsStart, appsEnd).
+// Extracts (appId, LastPlayed, Playtime, Playtime2wks) in O(|apps section|) time
+// instead of re-scanning the entire localconfig.vdf per app.
+struct LocalConfigAppEntry {
+    uint32_t appId = 0;
+    uint32_t lastPlayed = 0;
+    uint32_t playtime = 0;
+    uint32_t playtime2wks = 0;
+};
+
+static std::vector<LocalConfigAppEntry> ParseLocalConfigAppsSinglePass(
+    const std::string& vdf, size_t start, size_t end) {
+    std::vector<LocalConfigAppEntry> out;
+    size_t pos = start;
+
+    auto skipWsAndComments = [&]() {
+        while (pos < end) {
+            unsigned char c = static_cast<unsigned char>(vdf[pos]);
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                ++pos;
+            } else if (c == '/' && pos + 1 < end && vdf[pos + 1] == '/') {
+                while (pos < end && vdf[pos] != '\n') ++pos;
+            } else {
+                break;
+            }
+        }
+    };
+
+    auto readQuoted = [&](std::string_view& sv) -> bool {
+        skipWsAndComments();
+        if (pos >= end || vdf[pos] != '"') return false;
+        ++pos;
+        size_t s = pos;
+        while (pos < end && vdf[pos] != '"') {
+            if (vdf[pos] == '\\' && pos + 1 < end) pos += 2;
+            else ++pos;
+        }
+        if (pos >= end) return false;
+        sv = std::string_view(vdf.data() + s, pos - s);
+        ++pos; // consume closing quote
+        return true;
+    };
+
+    auto skipBracedBlock = [&]() {
+        skipWsAndComments();
+        if (pos >= end || vdf[pos] != '{') return;
+        int depth = 0;
+        bool inQuotes = false;
+        while (pos < end) {
+            char c = vdf[pos++];
+            if (inQuotes) {
+                if (c == '\\' && pos < end) { ++pos; }
+                else if (c == '"') inQuotes = false;
+            } else {
+                if (c == '"') inQuotes = true;
+                else if (c == '{') ++depth;
+                else if (c == '}') {
+                    if (--depth <= 0) return;
+                }
+            }
+        }
+    };
+
+    auto parseU32View = [](std::string_view sv, uint32_t& val) -> bool {
+        if (sv.empty()) return false;
+        uint64_t acc = 0;
+        for (char c : sv) {
+            if (c < '0' || c > '9') return false;
+            acc = acc * 10 + static_cast<uint64_t>(c - '0');
+            if (acc > 0xFFFFFFFFull) return false;
+        }
+        val = static_cast<uint32_t>(acc);
+        return true;
+    };
+
+    while (pos < end) {
+        skipWsAndComments();
+        if (pos >= end || vdf[pos] == '}') break;
+
+        std::string_view appKey;
+        if (!readQuoted(appKey)) { ++pos; continue; }
+
+        skipWsAndComments();
+        if (pos >= end) break;
+        if (vdf[pos] == '"') {
+            std::string_view dummy;
+            readQuoted(dummy);
+            continue;
+        }
+        if (vdf[pos] != '{') continue;
+
+        uint32_t appId = 0;
+        bool numeric = parseU32View(appKey, appId) && appId != 0;
+        if (!numeric) {
+            skipBracedBlock();
+            continue;
+        }
+
+        ++pos; // consume '{' of app section
+        LocalConfigAppEntry entry;
+        entry.appId = appId;
+        while (pos < end) {
+            skipWsAndComments();
+            if (pos >= end) break;
+            if (vdf[pos] == '}') { ++pos; break; }
+
+            std::string_view fieldKey;
+            if (!readQuoted(fieldKey)) { ++pos; continue; }
+            skipWsAndComments();
+            if (pos >= end) break;
+            if (vdf[pos] == '{') {
+                skipBracedBlock();
+            } else if (vdf[pos] == '"') {
+                std::string_view fieldVal;
+                if (readQuoted(fieldVal)) {
+                    uint32_t num = 0;
+                    if (fieldKey == "LastPlayed" && parseU32View(fieldVal, num))
+                        entry.lastPlayed = num;
+                    else if (fieldKey == "Playtime" && parseU32View(fieldVal, num))
+                        entry.playtime = num;
+                    else if (fieldKey == "Playtime2wks" && parseU32View(fieldVal, num))
+                        entry.playtime2wks = num;
+                }
+            }
+        }
+
+        if (entry.lastPlayed != 0 || entry.playtime != 0) {
+            out.push_back(entry);
         }
     }
-    return ~crc;
+    return out;
 }
 
 // Seed playtime from localconfig.vdf (catches sessions without CR loaded).
 static void ReconcileLocalConfig(const std::string& cloudRoot, const std::string& steamPath) {
+    (void)cloudRoot;
     std::error_code ec;
     fs::path userdataDir = fs::path(steamPath) / "userdata";
     if (!fs::exists(userdataDir, ec)) return;
@@ -441,8 +558,6 @@ static void ReconcileLocalConfig(const std::string& cloudRoot, const std::string
     f.close();
     if (vdf.empty()) return;
 
-    // Find the apps section: UserLocalConfigStore > Software > Valve > Steam > {Apps|apps}.
-    // Steam has shipped both casings of the leaf key across builds.
     const char* appsKey = "apps";
     const char* basePath[] = {"UserLocalConfigStore", "Software", "Valve", "Steam", appsKey};
     size_t appsStart = 0, appsEnd = 0;
@@ -454,115 +569,78 @@ static void ReconcileLocalConfig(const std::string& cloudRoot, const std::string
             return;
         }
     }
-    // Enumerate child sections (each is an appid)
-    VdfUtil::ForEachChildInSection(vdf, basePath, 5, [&](std::string_view name) -> bool {
-            uint32_t appId = 0;
-            // Parse appid from section name
-            for (char c : name) {
-                if (c < '0' || c > '9') return true; // skip non-numeric
-                appId = appId * 10 + (c - '0');
-            }
-            if (appId == 0) return true;
 
-            // We only manage namespace apps. Real owned games keep their native,
-            // server-tracked playtime and are never reconciled or synced.
-            bool isNs = g_isNamespaceApp && g_isNamespaceApp(appId);
-            if (!isNs) return true;
+    auto entries = ParseLocalConfigAppsSinglePass(vdf, appsStart, appsEnd);
+    for (const auto& entry : entries) {
+        uint32_t appId = entry.appId;
+        bool isNs = g_isNamespaceApp && g_isNamespaceApp(appId);
+        if (!isNs) continue;
 
-            std::string appIdStr = std::to_string(appId);
-            const char* appPath[] = {"UserLocalConfigStore", "Software", "Valve", "Steam", appsKey, appIdStr.c_str()};
-            uint32_t vdfLastPlayed = 0;
-            uint32_t vdfPlaytime = 0;
-            uint32_t vdfPlaytime2wks = 0;
+        uint32_t vdfLastPlayed = entry.lastPlayed;
+        uint32_t vdfPlaytime = entry.playtime;
+        uint32_t vdfPlaytime2wks = entry.playtime2wks;
 
-            VdfUtil::ForEachFieldInSection(vdf, appPath, 6, [&](const VdfUtil::FieldInfo& fi) -> bool {
-                if (fi.key == "LastPlayed")
-                    try { vdfLastPlayed = (uint32_t)std::stoul(std::string(fi.value)); } catch (...) {}
-                else if (fi.key == "Playtime")
-                    try { vdfPlaytime = (uint32_t)std::stoul(std::string(fi.value)); } catch (...) {}
-                else if (fi.key == "Playtime2wks")
-                    try { vdfPlaytime2wks = (uint32_t)std::stoul(std::string(fi.value)); } catch (...) {}
-                return true;
-            });
-            if (vdfLastPlayed == 0 && vdfPlaytime == 0) return true;
+        auto cacheIt = g_cache.find(appId);
+        if (cacheIt == g_cache.end()) {
+            LoadAppStats(appId, g_cache[appId]);
+            cacheIt = g_cache.find(appId);
+        } else if (g_diskLoadPending.count(appId)) {
+            if (LoadAppStats(appId, cacheIt->second))
+                g_diskLoadPending.erase(appId);
+        }
+        AppStats& stats = cacheIt->second;
 
-            auto cacheIt = g_cache.find(appId);
-            if (cacheIt == g_cache.end()) {
-                LoadAppStats(appId, g_cache[appId]);
-                cacheIt = g_cache.find(appId);
-            } else if (g_diskLoadPending.count(appId)) {
-                // A cached-but-hollow entry from a pre-login access (before the
-                // account was resolved) never loaded its on-disk playtime. The
-                // shortfall math below would treat real playtime as zero and
-                // double-count it. Reload from disk now that the account is known.
-                if (LoadAppStats(appId, cacheIt->second))
-                    g_diskLoadPending.erase(appId);
-            }
-            AppStats& stats = cacheIt->second;
+        bool changed = false;
+        if (vdfLastPlayed > stats.playtime.lastPlayedTime) {
+            stats.playtime.lastPlayedTime = vdfLastPlayed;
+            changed = true;
+        }
 
-            bool changed = false;
-            if (vdfLastPlayed > stats.playtime.lastPlayedTime) {
-                stats.playtime.lastPlayedTime = vdfLastPlayed;
-                changed = true;
-            }
-
-            // Recompute migrated bucket shortfall (repairs double-counted totals).
-            static const std::string kMigratedBucket = "__migrated_localconfig";
-            if (vdfPlaytime > 0) {
-                uint64_t otherTotal = 0;
-                for (const auto& [dev, dp] : stats.playtime.perDevice) {
-                    if (dev == kMigratedBucket) {
-                        // Include other platforms' fields from the migrated bucket
-                        // to prevent double-counting across platforms.
+        static const std::string kMigratedBucket = "__migrated_localconfig";
+        if (vdfPlaytime > 0) {
+            uint64_t otherTotal = 0;
+            for (const auto& [dev, dp] : stats.playtime.perDevice) {
+                if (dev == kMigratedBucket) {
 #ifdef _WIN32
-                        otherTotal += (uint64_t)dp.mac + dp.lin + dp.android;
+                    otherTotal += (uint64_t)dp.mac + dp.lin + dp.android;
 #elif defined(__APPLE__)
-                        otherTotal += (uint64_t)dp.windows + dp.lin + dp.android;
+                    otherTotal += (uint64_t)dp.windows + dp.lin + dp.android;
 #else
-                        otherTotal += (uint64_t)dp.windows + dp.mac + dp.android;
-#endif
-                    } else {
-                        otherTotal += (uint64_t)dp.windows + dp.mac + dp.lin + dp.android;
-                    }
-                }
-                uint32_t shortfall = (vdfPlaytime > otherTotal)
-                    ? (uint32_t)(vdfPlaytime - otherTotal) : 0u;
-                LOG("[Stats] Reconcile app=%u: vdfPlaytime=%u otherTotal=%llu shortfall=%u (perDevice=%zu, forever_before=%u)",
-                    appId, vdfPlaytime, (unsigned long long)otherTotal, shortfall,
-                    stats.playtime.perDevice.size(), stats.playtime.minutesForever);
-                if (shortfall > 0) {
-                    DevicePlaytime& mig = stats.playtime.perDevice[kMigratedBucket];
-#ifdef _WIN32
-                    mig.windows = shortfall;
-#elif defined(__APPLE__)
-                    mig.mac = shortfall;
-#else
-                    mig.lin = shortfall;
+                    otherTotal += (uint64_t)dp.windows + dp.mac + dp.android;
 #endif
                 } else {
-                    // No shortfall: real device buckets already cover the vdf
-                    // playtime. Don't leave (or create) an empty synthetic bucket.
-                    stats.playtime.perDevice.erase(kMigratedBucket);
+                    otherTotal += (uint64_t)dp.windows + dp.mac + dp.lin + dp.android;
                 }
-                // Only a floor while we have no day buckets of our own. Steam
-                // leaves Playtime2wks at 0 for namespace apps (its server never
-                // sees them), so this is a no-op there -- and once day tracking
-                // is live the derived value must stay free to shrink.
-                if (!stats.playtime.daysTracked)
-                    stats.playtime.minutesLastTwoWeeks =
-                        (std::max)(stats.playtime.minutesLastTwoWeeks, vdfPlaytime2wks);
-                RecomputePlaytimeTotals(stats.playtime, /*allowShrink=*/true);
-                changed = true;
             }
-
-            if (!changed) return true;
-
+            uint32_t shortfall = (vdfPlaytime > otherTotal)
+                ? (uint32_t)(vdfPlaytime - otherTotal) : 0u;
+            LOG("[Stats] Reconcile app=%u: vdfPlaytime=%u otherTotal=%llu shortfall=%u (perDevice=%zu, forever_before=%u)",
+                appId, vdfPlaytime, (unsigned long long)otherTotal, shortfall,
+                stats.playtime.perDevice.size(), stats.playtime.minutesForever);
+            if (shortfall > 0) {
+                DevicePlaytime& mig = stats.playtime.perDevice[kMigratedBucket];
+#ifdef _WIN32
+                mig.windows = shortfall;
+#elif defined(__APPLE__)
+                mig.mac = shortfall;
+#else
+                mig.lin = shortfall;
+#endif
+            } else {
+                stats.playtime.perDevice.erase(kMigratedBucket);
+            }
+            if (!stats.playtime.daysTracked)
+                stats.playtime.minutesLastTwoWeeks =
+                    (std::max)(stats.playtime.minutesLastTwoWeeks, vdfPlaytime2wks);
             RecomputePlaytimeTotals(stats.playtime, /*allowShrink=*/true);
+            changed = true;
+        }
 
-            WriteAppStats(appId, stats, false, /*bypassDiskMerge=*/true);
-            reconciled++;
-            return true;
-        });
+        if (!changed) continue;
+        RecomputePlaytimeTotals(stats.playtime, /*allowShrink=*/true);
+        WriteAppStats(appId, stats, false, /*bypassDiskMerge=*/true);
+        reconciled++;
+    }
     if (reconciled > 0) {
         LOG("[Stats] Reconciled %d apps from localconfig.vdf", reconciled);
     }
@@ -954,181 +1032,6 @@ static bool ExportNativeStats(uint32_t appId, const AppStats& stats) {
     return true;
 }
 
-// Parse the JSON document (stats/achievements/playtime) into `out`.
-// Does NOT touch the separate on-disk schema blob.
-static bool ParseAppStatsJson(const std::string& content, AppStats& out) {
-    auto root = Json::Parse(content);
-    if (root.isNull()) return false;
-
-    out.crcStats = (uint32_t)root["crc_stats"].integer();
-    out.stats.clear();
-    out.achievements.clear();
-    out.playtime = {};
-
-    const auto& statsArr = root["stats"];
-    if (statsArr.type == Json::Type::Array) {
-        for (size_t i = 0; i < statsArr.size(); i++) {
-            const auto& item = statsArr[i];
-            StatEntry e;
-            e.statId = (uint32_t)item["id"].integer();
-            e.value = (uint32_t)item["value"].integer();
-            const auto& mf = item["merge"];
-            if (mf.type == Json::Type::Number)
-                e.merge = static_cast<StatMerge>((uint8_t)mf.integer());
-            out.stats.push_back(e);
-        }
-    }
-
-    const auto& achArr = root["achievements"];
-    if (achArr.type == Json::Type::Array) {
-        for (size_t i = 0; i < achArr.size(); i++) {
-            const auto& item = achArr[i];
-            AchievementBlock blk = {};
-            blk.statId = (uint32_t)item["stat_id"].integer();
-            blk.bits = (uint32_t)item["bits"].integer();
-            const auto& times = item["unlock_times"];
-            if (times.type == Json::Type::Array) {
-                for (size_t j = 0; j < times.size() && j < 32; j++) {
-                    blk.unlockTimes[j] = (uint32_t)times[j].integer();
-                }
-            }
-            const auto& names = item["names"];
-            if (names.type == Json::Type::Array) {
-                for (size_t j = 0; j < names.size() && j < 32; j++)
-                    blk.names[j] = names[j].str();
-            }
-            out.achievements.push_back(blk);
-        }
-    }
-
-    ReconcileAchievementBits(out.stats, out.achievements);
-
-    const auto& pt = root["playtime"];
-    if (pt.type == Json::Type::Object) {
-        out.playtime.minutesForever = (uint32_t)pt["minutes_forever"].integer();
-        out.playtime.minutesLastTwoWeeks = (uint32_t)pt["minutes_2weeks"].integer();
-        out.playtime.lastPlayedTime = (uint32_t)pt["last_played"].integer();
-        out.playtime.playtimeWindows = (uint32_t)pt["windows"].integer();
-        out.playtime.playtimeMac = (uint32_t)pt["mac"].integer();
-        out.playtime.playtimeLinux = (uint32_t)pt["linux"].integer();
-        out.playtime.playtimeAndroid = (uint32_t)pt["android"].integer();
-
-        // Per-device sub-totals (authoritative). Object: deviceId -> {windows,mac,linux,android}.
-        const auto& pd = pt["per_device"];
-        if (pd.type == Json::Type::Object) {
-            for (const auto& [dev, v] : pd.objVal) {
-                if (v.type != Json::Type::Object) continue;
-                DevicePlaytime dp;
-                dp.windows = (uint32_t)v["windows"].integer();
-                dp.mac     = (uint32_t)v["mac"].integer();
-                dp.lin     = (uint32_t)v["linux"].integer();
-                dp.android = (uint32_t)v["android"].integer();
-                // Day buckets for the rolling two-week window. Absent in blobs
-                // written before day tracking; those keep the legacy merge.
-                const auto& days = v["days"];
-                if (days.type == Json::Type::Object) {
-                    out.playtime.daysTracked = true;
-                    for (const auto& [dayStr, mins] : days.objVal) {
-                        try {
-                            dp.days[(uint32_t)std::stoul(dayStr)] =
-                                (uint32_t)mins.integer();
-                        } catch (...) {}
-                    }
-                }
-                out.playtime.perDevice[dev] = dp;
-            }
-        }
-        // Empty perDevice with real platform totals (legacy blob or off-playtime
-        // push): shim totals into synthetic legacy buckets so they aren't zeroed.
-        if (out.playtime.perDevice.empty()) {
-            if (out.playtime.playtimeWindows)
-                out.playtime.perDevice["__legacy_windows"].windows = out.playtime.playtimeWindows;
-            if (out.playtime.playtimeMac)
-                out.playtime.perDevice["__legacy_mac"].mac = out.playtime.playtimeMac;
-            if (out.playtime.playtimeLinux)
-                out.playtime.perDevice["__legacy_linux"].lin = out.playtime.playtimeLinux;
-            if (out.playtime.playtimeAndroid)
-                out.playtime.perDevice["__legacy_android"].android = out.playtime.playtimeAndroid;
-        }
-        RecomputePlaytimeTotals(out.playtime);
-    }
-
-    return true;
-}
-
-// Serialize the stats document (everything except the raw schema blob) to JSON.
-static std::string BuildAppStatsJson(const AppStats& stats) {
-    Json::Value root = Json::Object();
-    root.objVal["crc_stats"] = Json::Number(stats.crcStats);
-
-    Json::Value statsArr = Json::Array();
-    for (auto& s : stats.stats) {
-        Json::Value item = Json::Object();
-        item.objVal["id"] = Json::Number(s.statId);
-        item.objVal["value"] = Json::Number(s.value);
-        if (s.merge != StatMerge::Overwrite)
-            item.objVal["merge"] = Json::Number((uint32_t)s.merge);
-        statsArr.arrVal.push_back(std::move(item));
-    }
-    root.objVal["stats"] = std::move(statsArr);
-
-    Json::Value achArr = Json::Array();
-    for (auto& a : stats.achievements) {
-        Json::Value item = Json::Object();
-        item.objVal["stat_id"] = Json::Number(a.statId);
-        item.objVal["bits"] = Json::Number(a.bits);
-        Json::Value times = Json::Array();
-        for (int i = 0; i < 32; i++) {
-            times.arrVal.push_back(Json::Number(a.unlockTimes[i]));
-        }
-        item.objVal["unlock_times"] = std::move(times);
-        // Human-readable per-bit names from the schema (may be empty strings).
-        bool anyName = false;
-        for (int i = 0; i < 32; i++) if (!a.names[i].empty()) { anyName = true; break; }
-        if (anyName) {
-            Json::Value namesArr = Json::Array();
-            for (int i = 0; i < 32; i++)
-                namesArr.arrVal.push_back(Json::String(a.names[i]));
-            item.objVal["names"] = std::move(namesArr);
-        }
-        achArr.arrVal.push_back(std::move(item));
-    }
-    root.objVal["achievements"] = std::move(achArr);
-
-    Json::Value pt = Json::Object();
-    pt.objVal["minutes_forever"] = Json::Number(stats.playtime.minutesForever);
-    pt.objVal["minutes_2weeks"] = Json::Number(stats.playtime.minutesLastTwoWeeks);
-    pt.objVal["last_played"] = Json::Number(stats.playtime.lastPlayedTime);
-    pt.objVal["windows"] = Json::Number(stats.playtime.playtimeWindows);
-    pt.objVal["mac"] = Json::Number(stats.playtime.playtimeMac);
-    pt.objVal["linux"] = Json::Number(stats.playtime.playtimeLinux);
-    if (stats.playtime.playtimeAndroid > 0)
-        pt.objVal["android"] = Json::Number(stats.playtime.playtimeAndroid);
-    // Authoritative per-device sub-totals (the merge source of truth).
-    Json::Value perDev = Json::Object();
-    for (const auto& [dev, dp] : stats.playtime.perDevice) {
-        Json::Value d = Json::Object();
-        d.objVal["windows"] = Json::Number(dp.windows);
-        d.objVal["mac"] = Json::Number(dp.mac);
-        d.objVal["linux"] = Json::Number(dp.lin);
-        if (dp.android > 0)
-            d.objVal["android"] = Json::Number(dp.android);
-        // Only when populated: an older build ignores the key, and a device with
-        // nothing in the window writes the same shape it always did.
-        if (!dp.days.empty()) {
-            Json::Value days = Json::Object();
-            for (const auto& [day, mins] : dp.days)
-                days.objVal[std::to_string(day)] = Json::Number(mins);
-            d.objVal["days"] = std::move(days);
-        }
-        perDev.objVal[dev] = std::move(d);
-    }
-    pt.objVal["per_device"] = std::move(perDev);
-    root.objVal["playtime"] = std::move(pt);
-
-    return Json::Stringify(root);
-}
-
 // Hostname matches Steam's machine_names convention; stable across restarts.
 static const std::string& ThisDeviceId() {
     static const std::string id = [] {
@@ -1144,105 +1047,6 @@ static const std::string& ThisDeviceId() {
     return id;
 }
 
-// A single device+platform sub-total can never plausibly exceed continuous
-// wall-clock playtime since Steam launched (Sept 2003, ~22 yrs ≈ 11.6M minutes).
-// Anything above this is corruption (a double-count/feedback loop), not real
-// playtime. Clamping each bucket here is defense-in-depth: it caps pathological
-// values from ANY merge path -- present or future -- before they enter the sum,
-// independent of the specific bug that produced them.
-static constexpr uint32_t kMaxPlausiblePlaytimeMinutes = 13u * 1000u * 1000u; // ~24.7 yrs
-
-static constexpr uint32_t kSecondsPerDay = 24u * 60 * 60;
-static constexpr uint32_t kTwoWeekDays = 14;
-
-// Drop day buckets outside the rolling two-week window and sum what remains. A
-// day survives while any part of it is inside the window, so the total is never
-// short by a partial day. Returns the surviving minutes.
-//
-// Future days are dropped too, not just expired ones: a device with a wrong
-// clock (dead RTC, dual-boot offset) would otherwise write a bucket that never
-// reaches the cutoff, pinning the two-week total forever and growing the map
-// without bound -- the exact failure this derivation exists to avoid. One day of
-// slack absorbs timezone and rounding skew.
-static uint32_t PruneAndSumRecentDays(PlaytimeData& pt) {
-    uint32_t now = NowUnix();
-    uint64_t cutoff = (now > kTwoWeekDays * kSecondsPerDay)
-        ? (uint64_t)now - kTwoWeekDays * kSecondsPerDay : 0;
-    uint32_t maxDay = now / kSecondsPerDay + 1;
-    uint64_t total = 0;
-    for (auto& [dev, dp] : pt.perDevice) {
-        for (auto it = dp.days.begin(); it != dp.days.end(); ) {
-            uint64_t dayEnd = (uint64_t)it->first * kSecondsPerDay + kSecondsPerDay;
-            if (dayEnd <= cutoff || it->first > maxDay) {
-                it = dp.days.erase(it);
-            } else {
-                total += it->second;
-                ++it;
-            }
-        }
-    }
-    return total > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)total;
-}
-
-// Recompute the derived totals from the authoritative per-device sub-totals.
-static void RecomputePlaytimeTotals(PlaytimeData& pt, bool allowShrink) {
-    // Clamp each per-device platform bucket to a physically plausible ceiling so
-    // one corrupt sub-total cannot inflate the aggregate. This mutates perDevice
-    // (the merge source of truth) so the cap also survives the next round-trip.
-    for (auto& [dev, dp] : pt.perDevice) {
-        dp.windows = (std::min)(dp.windows, kMaxPlausiblePlaytimeMinutes);
-        dp.mac     = (std::min)(dp.mac,     kMaxPlausiblePlaytimeMinutes);
-        dp.lin     = (std::min)(dp.lin,     kMaxPlausiblePlaytimeMinutes);
-        dp.android = (std::min)(dp.android, kMaxPlausiblePlaytimeMinutes);
-    }
-    // Prune the rolling window before the totals below, so an expired day cannot
-    // be counted. Applied to minutesLastTwoWeeks at each exit (it must be floored
-    // by minutesForever, which is only final further down).
-    uint32_t recentDays = PruneAndSumRecentDays(pt);
-    uint64_t win = 0, mac = 0, lin = 0, andr = 0;
-    for (const auto& [dev, dp] : pt.perDevice) {
-        win += dp.windows; mac += dp.mac; lin += dp.lin; andr += dp.android;
-    }
-    auto clamp32 = [](uint64_t v) -> uint32_t {
-        return v > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)v;
-    };
-    if (allowShrink) {
-        // Migration repair: the bucket sum is now authoritative and may be lower
-        // than before (a double-count was removed).
-        pt.playtimeWindows = clamp32(win);
-        pt.playtimeMac     = clamp32(mac);
-        pt.playtimeLinux   = clamp32(lin);
-        pt.playtimeAndroid = clamp32(andr);
-        pt.minutesForever  = clamp32(win + mac + lin + andr);
-        if (pt.daysTracked)
-            pt.minutesLastTwoWeeks = (std::min)(recentDays, pt.minutesForever);
-        return;
-    }
-    // Floor at prior value -- playtime only goes up.
-    pt.playtimeWindows = (std::max)(pt.playtimeWindows, clamp32(win));
-    pt.playtimeMac     = (std::max)(pt.playtimeMac,     clamp32(mac));
-    pt.playtimeLinux   = (std::max)(pt.playtimeLinux,   clamp32(lin));
-    pt.playtimeAndroid = (std::max)(pt.playtimeAndroid, clamp32(andr));
-    pt.minutesForever  = (std::max)(pt.minutesForever,  clamp32(win + mac + lin + andr));
-
-    // When we have authoritative per-device buckets (already clamped above), the
-    // derived totals can never exceed their sum. This defeats a corrupt derived
-    // field that was parsed in from a bad blob and would otherwise survive the
-    // monotonic floor forever (the old feedback-loop failure mode).
-    if (!pt.perDevice.empty()) {
-        pt.playtimeWindows = (std::min)(pt.playtimeWindows, clamp32(win));
-        pt.playtimeMac     = (std::min)(pt.playtimeMac,     clamp32(mac));
-        pt.playtimeLinux   = (std::min)(pt.playtimeLinux,   clamp32(lin));
-        pt.playtimeAndroid = (std::min)(pt.playtimeAndroid, clamp32(andr));
-        pt.minutesForever  = (std::min)(pt.minutesForever,  clamp32(win + mac + lin + andr));
-    }
-
-    // Authoritative once day buckets exist: assigned, not max-merged, so the
-    // window can decay back to zero when nothing was played for two weeks.
-    if (pt.daysTracked)
-        pt.minutesLastTwoWeeks = (std::min)(recentDays, pt.minutesForever);
-}
-
 // Accrue minutes onto THIS device's own per-device sub-total for this platform.
 static void AccrueLocalPlaytime(PlaytimeData& pt, uint32_t minutes) {
     DevicePlaytime& mine = pt.perDevice[ThisDeviceId()];
@@ -1255,225 +1059,14 @@ static void AccrueLocalPlaytime(PlaytimeData& pt, uint32_t minutes) {
 #else
     mine.lin += minutes;
 #endif
-    // Same minutes, bucketed by today, so the two-week window can be derived and
-    // aged out later. Attributed to the day the session ended; a session spanning
-    // midnight lands wholly on the later day, which the window tolerates.
     if (minutes > 0) {
         uint32_t today = NowUnix() / kSecondsPerDay;
-        uint64_t sum = (uint64_t)mine.days[today] + minutes;
+        uint64_t sum = static_cast<uint64_t>(mine.days[today]) + minutes;
         mine.days[today] = sum > kMaxPlausiblePlaytimeMinutes
-            ? kMaxPlausiblePlaytimeMinutes : (uint32_t)sum;
+            ? kMaxPlausiblePlaytimeMinutes : static_cast<uint32_t>(sum);
         pt.daysTracked = true;
     }
     RecomputePlaytimeTotals(pt);
-}
-
-static bool IsLegacyDeviceKey(const std::string& key) {
-    return key.rfind("__legacy_", 0) == 0;
-}
-
-// Recomputed each launch from localconfig; never max-merge from external sources.
-static bool IsReconcileOwnedKey(const std::string& key) {
-    return key == "__migrated_localconfig";
-}
-
-static bool IsSyntheticKey(const std::string& key) {
-    return IsLegacyDeviceKey(key) || IsReconcileOwnedKey(key);
-}
-
-// Union-merge playtime (max per device+platform). Legacy-only blobs are discounted
-// by real-device totals; reconcile-owned buckets are never adopted from src.
-static void MergePlaytime(PlaytimeData& dst, const PlaytimeData& src) {
-    bool srcHasRealKeys = false;
-    for (const auto& [dev, sdp] : src.perDevice) {
-        if (!IsSyntheticKey(dev)) { srcHasRealKeys = true; break; }
-    }
-    bool srcLegacyOnly = !src.perDevice.empty() && !srcHasRealKeys;
-
-    // Union real device keys first (so the discount below sees all of them).
-    for (const auto& [dev, sdp] : src.perDevice) {
-        if (IsSyntheticKey(dev)) continue;
-        DevicePlaytime& ddp = dst.perDevice[dev];
-        ddp.windows = (std::max)(ddp.windows, sdp.windows);
-        ddp.mac     = (std::max)(ddp.mac,     sdp.mac);
-        ddp.lin     = (std::max)(ddp.lin,     sdp.lin);
-        ddp.android = (std::max)(ddp.android, sdp.android);
-        // Union the day buckets, max per day. Days are namespaced by device key,
-        // so two devices never contend; max makes a same-device replay idempotent
-        // under the last-writer-wins blob.
-        for (const auto& [day, mins] : sdp.days)
-            ddp.days[day] = (std::max)(ddp.days[day], mins);
-    }
-
-    // Per-platform sums of already-attributed minutes, for the legacy discount.
-    // Includes both real device keys AND the __migrated_localconfig bucket: a
-    // legacy blob's raw platform total is a SUBSET of the localconfig migration
-    // for the same device, so failing to discount against the migrated bucket
-    // double-counts (e.g. 51033 migrated + 17011 legacy = 68044 phantom minutes).
-    uint64_t realWin = 0, realMac = 0, realLin = 0;
-    if (srcLegacyOnly) {
-        for (const auto& [dev, ddp] : dst.perDevice) {
-            if (IsLegacyDeviceKey(dev)) continue;   // don't discount legacy vs legacy
-            realWin += ddp.windows; realMac += ddp.mac; realLin += ddp.lin;
-        }
-    }
-    auto discounted = [](uint32_t legacyVal, uint64_t realSum) -> uint32_t {
-        return legacyVal > realSum ? (uint32_t)(legacyVal - realSum) : 0u;
-    };
-
-    for (const auto& [dev, sdp] : src.perDevice) {
-        if (IsReconcileOwnedKey(dev)) continue;   // never adopt from external source
-        if (!IsLegacyDeviceKey(dev)) continue;
-        DevicePlaytime eff = sdp;
-        if (srcLegacyOnly) {
-            eff.windows = discounted(sdp.windows, realWin);
-            eff.mac     = discounted(sdp.mac,     realMac);
-            eff.lin     = discounted(sdp.lin,     realLin);
-        }
-        DevicePlaytime& ddp = dst.perDevice[dev];
-        ddp.windows = (std::max)(ddp.windows, eff.windows);
-        ddp.mac     = (std::max)(ddp.mac,     eff.mac);
-        ddp.lin     = (std::max)(ddp.lin,     eff.lin);
-    }
-
-    // Legacy floor only while neither side has day buckets; once one does,
-    // RecomputePlaytimeTotals derives the value and a max here would pin it high
-    // forever (the old value could never age out).
-    dst.daysTracked = dst.daysTracked || src.daysTracked;
-    if (!dst.daysTracked)
-        dst.minutesLastTwoWeeks = (std::max)(dst.minutesLastTwoWeeks, src.minutesLastTwoWeeks);
-    dst.lastPlayedTime = (std::max)(dst.lastPlayedTime, src.lastPlayedTime);
-    RecomputePlaytimeTotals(dst);
-}
-
-// Union-merge achievements (monotonic unlocks). Returns true if dst changed.
-static bool MergeAchievements(std::vector<AchievementBlock>& dst,
-                              const std::vector<AchievementBlock>& src) {
-    bool changed = false;
-    for (const auto& s : src) {
-        AchievementBlock* d = nullptr;
-        for (auto& a : dst) { if (a.statId == s.statId) { d = &a; break; } }
-        if (!d) {
-            dst.push_back(s);
-            changed = true;
-            continue;
-        }
-        if ((d->bits | s.bits) != d->bits) { d->bits |= s.bits; changed = true; }
-        for (int bit = 0; bit < 32; ++bit) {
-            if (d->unlockTimes[bit] == 0 && s.unlockTimes[bit] != 0) {
-                d->unlockTimes[bit] = s.unlockTimes[bit];
-                changed = true;
-            }
-            if (d->names[bit].empty() && !s.names[bit].empty())
-                d->names[bit] = s.names[bit];
-        }
-    }
-    return changed;
-}
-
-// Count individual unlocked achievement bits across all blocks. For diagnostics:
-// "9 vs 8" cloud/native mismatches are about unlocked bits, not block count.
-static size_t CountUnlockedAchievements(const std::vector<AchievementBlock>& a) {
-    size_t n = 0;
-    for (const auto& blk : a)
-        for (int bit = 0; bit < 32; ++bit)
-            if (blk.unlockTimes[bit] != 0) ++n;
-    return n;
-}
-
-// OR each achievement block's `bits` into the matching stat value (MergeAchievements
-// updates bits but not stats[].value). Only `a.bits`, so revoked unlocks stay cleared.
-static bool ReconcileAchievementBits(std::vector<StatEntry>& stats,
-                                     std::vector<AchievementBlock>& achievements) {
-    bool changed = false;
-    for (auto& a : achievements) {
-        // Promote unlock times → bits only when the bit is already set (not orphaned).
-        // But DO promote bits → stat_val unconditionally (the actual bug fix).
-        for (auto& s : stats) {
-            if (s.statId == a.statId) {
-                if ((s.value | a.bits) != s.value) { s.value |= a.bits; changed = true; }
-                break;
-            }
-        }
-    }
-    return changed;
-}
-
-// Resolve the effective merge method for two entries (prefer the one that has a
-// non-default method; if both are set they should agree since they come from the
-// same schema -- pick the more protective one).
-static StatMerge EffectiveMerge(StatMerge a, StatMerge b) {
-    if (a != StatMerge::Overwrite) return a;
-    return b;
-}
-
-// Apply schema-aware merge for a single stat value. Returns the merged value.
-static uint32_t MergedValue(uint32_t dst, uint32_t src, StatMerge method) {
-    switch (method) {
-        case StatMerge::BitwiseOr:
-            return dst | src;
-        case StatMerge::MaxInt: {
-            int32_t d, s;
-            std::memcpy(&d, &dst, 4);
-            std::memcpy(&s, &src, 4);
-            return (s > d) ? src : dst;
-        }
-        case StatMerge::MaxFloat: {
-            float df, sf;
-            std::memcpy(&df, &dst, 4);
-            std::memcpy(&sf, &src, 4);
-            return (sf > df) ? src : dst;
-        }
-        default: // Overwrite: source wins
-            return src;
-    }
-}
-
-// Merge src into dst per-stat: Overwrite for authoritative native reimport, OR/MAX
-// for cloud merge (regression-safe). Returns true if dst changed.
-static bool MergeStatValues(std::vector<StatEntry>& dst,
-                            const std::vector<StatEntry>& src) {
-    bool changed = false;
-    for (const auto& s : src) {
-        bool found = false;
-        for (auto& d : dst) {
-            if (d.statId == s.statId) {
-                StatMerge method = EffectiveMerge(d.merge, s.merge);
-                // Adopt the merge method from src if dst didn't have one.
-                if (d.merge == StatMerge::Overwrite && s.merge != StatMerge::Overwrite)
-                    d.merge = s.merge;
-                uint32_t merged = MergedValue(d.value, s.value, method);
-                if (d.value != merged) { d.value = merged; changed = true; }
-                found = true;
-                break;
-            }
-        }
-        if (!found) { dst.push_back(s); changed = true; }
-    }
-    return changed;
-}
-
-// Fold `incoming` onto `base` (same app) with the in-store monotonic rules:
-// union playtime, union achievements, stat-value merge. Pure function.
-std::string MergeAppStatsJson(const std::string& base, const std::string& incoming) {
-    AppStats baseStats, incomingStats;
-    bool haveBase = !base.empty() && ParseAppStatsJson(base, baseStats);
-    bool haveIncoming = !incoming.empty() && ParseAppStatsJson(incoming, incomingStats);
-
-    // Degenerate cases: if only one side parses, it is the answer. If neither
-    // parses, prefer the caller's own outgoing copy.
-    if (!haveBase && !haveIncoming) return incoming;
-    if (!haveBase) return incoming;
-    if (!haveIncoming) return base;
-
-    // Union/max both sides; order-independent for monotonic fields.
-    MergePlaytime(baseStats.playtime, incomingStats.playtime);
-    MergeAchievements(baseStats.achievements, incomingStats.achievements);
-    MergeStatValues(baseStats.stats, incomingStats.stats);
-    ReconcileAchievementBits(baseStats.stats, baseStats.achievements);
-    // Recompute crc over the merged result, not either side's stale token.
-    baseStats.crcStats = ComputeCrcLocked(baseStats);
-    return BuildAppStatsJson(baseStats);
 }
 
 // No network; safe under g_mutex. Returns true if local data existed.
@@ -1676,7 +1269,6 @@ static void EnsureNativeImportLocked(uint32_t appId, AppStats& stats) {
         }
         // Merge (not overwrite) -- cloud may hold more unlocks than native.
         size_t haveBefore = CountUnlockedAchievements(stats.achievements);
-        size_t nativeHas  = CountUnlockedAchievements(native.achievements);
         bool merged = false;
         if (!native.achievements.empty())
             merged |= MergeAchievements(stats.achievements, native.achievements);
@@ -2022,7 +1614,12 @@ static void MigrateLegacyPlaytimeBins(const std::vector<uint32_t>& appIds,
 
 void SeedApps(const std::vector<uint32_t>& appIds) {
     // Wait for g_diskAccountId so disk I/O is account-scoped (bg thread, safe to block).
-    if (g_diskAccountId == 0) {
+    uint32_t diskAcct = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        diskAcct = g_diskAccountId;
+    }
+    if (diskAcct == 0) {
         uint32_t acct = 0;
         for (int i = 0; i < 60; ++i) {
             {
@@ -2034,7 +1631,10 @@ void SeedApps(const std::vector<uint32_t>& appIds) {
         }
         if (acct == 0) {
             LOG("[Stats] SeedApps: no accountId after 30 s, aborting");
-            g_seedDone.store(true, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> slk(g_seedMutex);
+                g_seedDone.store(true, std::memory_order_release);
+            }
             g_seedCv.notify_all();
             return;
         }
@@ -2077,7 +1677,10 @@ void SeedApps(const std::vector<uint32_t>& appIds) {
     PushAccountBlobIfDirty();
 
     // Signal waiters (HandleGetUserStats blocks until seed completes).
-    g_seedDone.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> slk(g_seedMutex);
+        g_seedDone.store(true, std::memory_order_release);
+    }
     g_seedCv.notify_all();
     LOG("[Stats] SeedApps complete (%zu app(s)); waiters released", appIds.size());
 }
@@ -2204,44 +1807,6 @@ std::vector<uint32_t> RefreshFromCloud(const std::vector<uint32_t>& appIds) {
         }
     }
     return changed;
-}
-
-// Deterministic CRC over stats + achievements (opaque sync token; client echoes it verbatim).
-static void AppendU32(std::vector<uint8_t>& buf, uint32_t v) {
-    buf.push_back(v & 0xFF);
-    buf.push_back((v >> 8) & 0xFF);
-    buf.push_back((v >> 16) & 0xFF);
-    buf.push_back((v >> 24) & 0xFF);
-}
-
-uint32_t ComputeCrcLocked(const AppStats& stats) {
-    // Sort stat ids so insertion order can't change the token.
-    std::vector<const StatEntry*> sortedStats;
-    sortedStats.reserve(stats.stats.size());
-    for (auto& s : stats.stats) sortedStats.push_back(&s);
-    std::sort(sortedStats.begin(), sortedStats.end(),
-              [](const StatEntry* a, const StatEntry* b) { return a->statId < b->statId; });
-
-    std::vector<uint8_t> buf;
-    for (auto* s : sortedStats) {
-        AppendU32(buf, s->statId);
-        AppendU32(buf, s->value);
-    }
-
-    // Fold achievement unlock times (sorted by statId, then bit).
-    std::vector<const AchievementBlock*> sortedAch;
-    sortedAch.reserve(stats.achievements.size());
-    for (auto& a : stats.achievements) sortedAch.push_back(&a);
-    std::sort(sortedAch.begin(), sortedAch.end(),
-              [](const AchievementBlock* a, const AchievementBlock* b) { return a->statId < b->statId; });
-    for (auto* a : sortedAch) {
-        AppendU32(buf, a->statId);
-        AppendU32(buf, a->bits);
-        for (int bit = 0; bit < 32; ++bit)
-            if (a->unlockTimes[bit]) { AppendU32(buf, (uint32_t)bit); AppendU32(buf, a->unlockTimes[bit]); }
-    }
-
-    return buf.empty() ? 0 : Crc32(buf.data(), buf.size());
 }
 
 uint32_t SetStat(uint32_t appId, uint32_t statId, uint32_t value) {

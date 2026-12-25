@@ -44,7 +44,7 @@ public partial class AppsPage : Page
         RestorePanel.Visibility = Visibility.Visible;
 
         if (!_backupsLoaded)
-            LoadBackups();
+            _ = LoadDeleteBackupsAsync();
     }
 
     private void BackToApps_Click(object sender, RoutedEventArgs e)
@@ -134,20 +134,16 @@ public partial class AppsPage : Page
             return result;
         });
 
-        if (apps == null || apps.Count == 0)
-        {
-            _allApps = apps ?? new List<AppInfo>();
-            _appsView = null;        // force rebind to the new (empty) source
-            ApplyAppFilter();
-            return;
-        }
-
-        // Show the list immediately with app IDs while we fetch names
-        _allApps = apps;
+        // Always initialize list and trigger v4 multi-system cloud loading even when
+        // no local Steam v3 apps exist yet (e.g. fresh PC or non-Steam v4 systems).
+        _allApps = apps ?? new List<AppInfo>();
         _appsView = null;            // rebind view to the freshly loaded source
         RebuildSystemTabs();
         ApplyAppFilter();
         _ = LoadV4MultiSystemGamesAsync();
+
+        if (_allApps.Count == 0)
+            return;
 
         // Fetch names + header images from Steam store API (batch, cached)
         try
@@ -380,96 +376,133 @@ public partial class AppsPage : Page
     {
         if (sender is not FrameworkElement { DataContext: AppInfo app }) return;
 
-        var steamPath = SteamDetector.FindSteamPath();
-        if (steamPath == null) return;
-
-        // Resolve all deletion targets BEFORE showing the dialog
-        var targets = await Task.Run(() => ResolveDeletionTargets(steamPath, app));
-
-        // Build a rich-text summary of the deletion targets
-        var tb = new TextBlock { TextWrapping = TextWrapping.Wrap };
-
-        tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptHeader", app.DisplayName, app.AppId)));
-
-        tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptWillDelete")));
-        tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptDelete"))));
-        tb.Inlines.Add(new Run(":\n"));
-
-        tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptLocalStorage", app.FileCount, app.TotalSize)));
-
-        var providerName = CloudProviderClient.GetProviderDisplayName();
-        if (providerName != null)
-        {
-            tb.Inlines.Add(new Run("  - "));
-            tb.Inlines.Add(new Bold(new Run(S.Format("Apps_DeletePromptCloudCopies", providerName))));
-            tb.Inlines.Add(new Run("\n"));
-        }
-
-        if (targets.UserdataDir != null)
-            tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptUserdata", targets.UserdataDir)));
-
-        foreach (var sp in targets.GameSavePaths)
-            tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptGameSaves", sp)));
-
-        if (targets.SkippedRoots.Count > 0)
-            tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptSkipped", targets.SkippedRoots.Count, string.Join(", ", targets.SkippedRoots))));
-
-        tb.Inlines.Add(new Run("\n"));
-        tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptWarning"))));
-        tb.Inlines.Add(new Run("\n\n"));
-
-        tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptExplanation") + "\n\n"));
-
-        tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptConsequence") + "\n\n"));
-
-        tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptBeSure"))));
-
-        var confirmed = await Dialog.ConfirmDangerAsync(S.Get("Apps_DeleteAllSavesTitle"), tb);
-        if (!confirmed) return;
-
-        var countdown = _hasDeletedThisSession ? 0 : 3;
-        var reallyConfirmed = await Dialog.ConfirmDangerCountdownAsync(
-            S.Get("Apps_FinalConfirmTitle"),
-            S.Format("Apps_FinalConfirmMessage", app.DisplayName, app.AppId),
-            countdown);
-        if (!reallyConfirmed) return;
-
         try
         {
+            if (!await SteamDetector.EnsureSteamClosedAsync()) return;
+
+            var steamPath = SteamDetector.FindSteamPath();
+            if (steamPath == null) return;
+
+            // Resolve all deletion targets BEFORE showing the dialog
+            var targets = await Task.Run(() => ResolveDeletionTargets(steamPath, app));
+
+            // Build a rich-text summary of the deletion targets
+            var tb = new TextBlock { TextWrapping = TextWrapping.Wrap };
+
+            tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptHeader", app.DisplayName, app.AppId)));
+
+            tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptWillDelete")));
+            tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptDelete"))));
+            tb.Inlines.Add(new Run(":\n"));
+
+            tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptLocalStorage", app.FileCount, app.TotalSize)));
+
+            var providerName = CloudProviderClient.GetProviderDisplayName();
+            if (providerName != null)
+            {
+                tb.Inlines.Add(new Run("  - "));
+                tb.Inlines.Add(new Bold(new Run(S.Format("Apps_DeletePromptCloudCopies", providerName))));
+                tb.Inlines.Add(new Run("\n"));
+            }
+
+            if (targets.UserdataDir != null)
+                tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptUserdata", targets.UserdataDir)));
+
+            foreach (var sp in targets.GameSavePaths)
+                tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptGameSaves", sp)));
+
+            if (targets.GameSaveFiles.Count > 0)
+            {
+                foreach (var sf in targets.GameSaveFiles.Take(10))
+                    tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptGameSaves", sf)));
+                if (targets.GameSaveFiles.Count > 10)
+                    tb.Inlines.Add(new Run($"  - ... and {targets.GameSaveFiles.Count - 10} more save file(s)\n"));
+            }
+
+            if (targets.SkippedRoots.Count > 0)
+                tb.Inlines.Add(new Run(S.Format("Apps_DeletePromptSkipped", targets.SkippedRoots.Count, string.Join(", ", targets.SkippedRoots))));
+
+            tb.Inlines.Add(new Run("\n"));
+            tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptWarning"))));
+            tb.Inlines.Add(new Run("\n\n"));
+
+            tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptExplanation") + "\n\n"));
+
+            tb.Inlines.Add(new Run(S.Get("Apps_DeletePromptConsequence") + "\n\n"));
+
+            tb.Inlines.Add(new Bold(new Run(S.Get("Apps_DeletePromptBeSure"))));
+
+            var confirmed = await Dialog.ConfirmDangerAsync(S.Get("Apps_DeleteAllSavesTitle"), tb);
+            if (!confirmed) return;
+
+            var countdown = _hasDeletedThisSession ? 0 : 3;
+            var reallyConfirmed = await Dialog.ConfirmDangerCountdownAsync(
+                S.Get("Apps_FinalConfirmTitle"),
+                S.Format("Apps_FinalConfirmMessage", app.DisplayName, app.AppId),
+                countdown);
+            if (!reallyConfirmed) return;
+
             var errors = new List<string>();
+            uint.TryParse(app.AppId, out uint numericAppId);
+            var safeAppSeg = SanitizeDirSegment(app.AppId);
+            var safeAcctSeg = SanitizeDirSegment(app.AccountId);
 
             // Back up everything before deleting
             var backupTimestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
             var backupDir = Path.Combine(BackupPaths.GetAppDeleteRoot(steamPath),
-                app.AccountId, $"{app.AppId}_{backupTimestamp}");
+                safeAcctSeg, $"{safeAppSeg}_{backupTimestamp}");
             var undoOps = new List<UndoOperation>();
 
             await Task.Run(() =>
             {
                 Directory.CreateDirectory(backupDir);
 
-                // Back up CloudRedirect local storage
-                var storageDir = Path.Combine(steamPath, "cloud_redirect", "storage", app.AccountId, app.AppId);
-                if (Directory.Exists(storageDir))
-                    BackupDirectory(storageDir, Path.Combine(backupDir, "storage"), undoOps, uint.Parse(app.AppId));
+                if (string.Equals(app.System, "steam", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Back up CloudRedirect local storage
+                    var storageDir = Path.Combine(steamPath, "cloud_redirect", "storage", app.AccountId, app.AppId);
+                    if (Directory.Exists(storageDir))
+                        BackupDirectory(storageDir, Path.Combine(backupDir, "storage"), undoOps, numericAppId);
 
-                var blobsDir = Path.Combine(steamPath, "cloud_redirect", "blobs", app.AccountId, app.AppId);
-                if (Directory.Exists(blobsDir))
-                    BackupDirectory(blobsDir, Path.Combine(backupDir, "blobs"), undoOps, uint.Parse(app.AppId));
+                    var blobsDir = Path.Combine(steamPath, "cloud_redirect", "blobs", app.AccountId, app.AppId);
+                    if (Directory.Exists(blobsDir))
+                        BackupDirectory(blobsDir, Path.Combine(backupDir, "blobs"), undoOps, numericAppId);
 
-                // Back up Steam userdata
-                if (targets.UserdataDir != null && Directory.Exists(targets.UserdataDir))
-                    BackupDirectory(targets.UserdataDir, Path.Combine(backupDir, "userdata"), undoOps, uint.Parse(app.AppId));
+                    // Back up Steam userdata
+                    if (targets.UserdataDir != null && Directory.Exists(targets.UserdataDir))
+                        BackupDirectory(targets.UserdataDir, Path.Combine(backupDir, "userdata"), undoOps, numericAppId);
+                }
 
-                // Back up game local saves
+                // Back up game local save subdirectories (never rootPath itself)
                 for (int i = 0; i < targets.GameSavePaths.Count; i++)
                 {
                     var savePath = targets.GameSavePaths[i];
                     if (Directory.Exists(savePath))
-                        BackupDirectory(savePath, Path.Combine(backupDir, $"game_saves_{i}"), undoOps, uint.Parse(app.AppId));
+                        BackupDirectory(savePath, Path.Combine(backupDir, $"game_saves_{i}"), undoOps, numericAppId);
                 }
 
-                // Write undo log (compatible with existing cleanup restore system)
+                // Back up individual root-level matched save files
+                if (targets.GameSaveFiles.Count > 0)
+                {
+                    var filesBackupDir = Path.Combine(backupDir, "game_save_files");
+                    Directory.CreateDirectory(filesBackupDir);
+                    for (int i = 0; i < targets.GameSaveFiles.Count; i++)
+                    {
+                        var srcFile = targets.GameSaveFiles[i];
+                        if (!File.Exists(srcFile)) continue;
+                        var destFile = Path.Combine(filesBackupDir, $"{i}_{Path.GetFileName(srcFile)}");
+                        File.Copy(srcFile, destFile, overwrite: true);
+                        undoOps.Add(new UndoOperation
+                        {
+                            Type = "file_move",
+                            SourcePath = srcFile,
+                            DestPath = destFile,
+                            AppId = numericAppId
+                        });
+                    }
+                }
+
+                // Write undo log atomically (compatible with existing cleanup restore system)
                 var undoLog = new UndoLog
                 {
                     Timestamp = DateTime.UtcNow.ToString("o"),
@@ -477,24 +510,27 @@ public partial class AppsPage : Page
                     Operations = undoOps
                 };
                 var json = JsonSerializer.Serialize(undoLog, CleanupJsonContext.Default.UndoLog);
-                File.WriteAllText(Path.Combine(backupDir, "undo_log.json"), json);
+                FileUtils.AtomicWriteAllText(Path.Combine(backupDir, "undo_log.json"), json);
             });
 
             // Now delete everything
-            // 1. Delete CloudRedirect local storage (unified + legacy)
-            await Task.Run(() =>
+            // 1. Delete CloudRedirect local storage (unified + legacy, Steam only)
+            if (string.Equals(app.System, "steam", StringComparison.OrdinalIgnoreCase))
             {
-                var storageDir = Path.Combine(steamPath, "cloud_redirect", "storage", app.AccountId, app.AppId);
-                var blobsDir = Path.Combine(steamPath, "cloud_redirect", "blobs", app.AccountId, app.AppId);
+                await Task.Run(() =>
+                {
+                    var storageDir = Path.Combine(steamPath, "cloud_redirect", "storage", app.AccountId, app.AppId);
+                    var blobsDir = Path.Combine(steamPath, "cloud_redirect", "blobs", app.AccountId, app.AppId);
 
-                if (Directory.Exists(storageDir))
-                    Directory.Delete(storageDir, true);
-                if (Directory.Exists(blobsDir))
-                    Directory.Delete(blobsDir, true);
-            });
+                    if (Directory.Exists(storageDir))
+                        Directory.Delete(storageDir, true);
+                    if (Directory.Exists(blobsDir))
+                        Directory.Delete(blobsDir, true);
+                });
+            }
 
             // 2. Delete cloud storage (no local backup possible for this)
-            if (providerName != null)
+            if (providerName != null && string.Equals(app.System, "steam", StringComparison.OrdinalIgnoreCase))
             {
                 var client = new CloudProviderClient();
                 var result = await client.DeleteAppDataAsync(app.AccountId, app.AppId);
@@ -519,7 +555,7 @@ public partial class AppsPage : Page
                 }
             }
 
-            // 4. Delete game local save files
+            // 4. Delete game local save subdirectories (verified non-root)
             foreach (var savePath in targets.GameSavePaths)
             {
                 try
@@ -533,6 +569,23 @@ public partial class AppsPage : Page
                 catch (Exception ex)
                 {
                     errors.Add($"Game saves ({savePath}): {ex.Message}");
+                }
+            }
+
+            // 5. Delete individual matched save files
+            foreach (var saveFile in targets.GameSaveFiles)
+            {
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        if (File.Exists(saveFile))
+                            File.Delete(saveFile);
+                    });
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"Game save ({saveFile}): {ex.Message}");
                 }
             }
 
@@ -578,7 +631,8 @@ public partial class AppsPage : Page
             app.HeaderUrl,
             app.ChangeNumber,
             app.FileCount,
-            app.TotalSize)
+            app.TotalSize,
+            system: string.IsNullOrWhiteSpace(app.System) ? "steam" : app.System)
         {
             Owner = Window.GetWindow(this)
         };
@@ -887,15 +941,14 @@ public partial class AppsPage : Page
         return sb.ToString();
     }
 
-    private async void LoadBackups()
-    {
-        await LoadDeleteBackupsAsync();
-    }
-
     private async void RefreshBackupsButton_Click(object sender, RoutedEventArgs e)
     {
-        _backupsLoaded = false;
-        await LoadDeleteBackupsAsync();
+        try
+        {
+            _backupsLoaded = false;
+            await LoadDeleteBackupsAsync();
+        }
+        catch { }
     }
 
     private async Task LoadDeleteBackupsAsync()
@@ -1130,14 +1183,26 @@ public partial class AppsPage : Page
         }
     }
 
+    private static string SanitizeDirSegment(string seg)
+    {
+        if (string.IsNullOrWhiteSpace(seg)) return "unknown";
+        var sb = new System.Text.StringBuilder(seg.Length);
+        foreach (char c in seg)
+            sb.Append((char.IsLetterOrDigit(c) || c == '-' || c == '_') ? c : '_');
+        var s = sb.ToString().Trim('_');
+        return string.IsNullOrEmpty(s) ? "unknown" : s;
+    }
+
     /// <summary>Resolve all filesystem paths to delete for an app (background, file I/O).</summary>
     private static DeletionTargets ResolveDeletionTargets(string steamPath, AppInfo app)
     {
         var targets = new DeletionTargets();
 
+        // Only Steam games have Steam userdata / AutoCloud rules.
+        if (!string.Equals(app.System, "steam", StringComparison.OrdinalIgnoreCase))
+            return targets;
+
         // Steam userdata/{accountId}/{appId}/remote/
-        // Delete the whole app folder under userdata, not just /remote/,
-        // because remotecache.vdf and other metadata should go too.
         var userdataAppDir = Path.Combine(steamPath, "userdata", app.AccountId, app.AppId);
         if (Directory.Exists(userdataAppDir))
             targets.UserdataDir = userdataAppDir;
@@ -1148,21 +1213,21 @@ public partial class AppsPage : Page
 
         if (!uint.TryParse(app.AppId, out uint appIdNum)) return targets;
 
-        AppCloudConfig config;
+        AppCloudConfig? config;
         try { config = AppInfoParser.ParseSingle(appInfoPath, appIdNum); }
         catch { return targets; }
 
         if (config == null || config.SaveFiles.Count == 0) return targets;
 
         // Resolve game install dir (needed for "gameinstall" root)
-        string gameInstallDir = null;
+        string? gameInstallDir = null;
         if (config.SaveFiles.Any(r => r.Root.Equals("gameinstall", StringComparison.OrdinalIgnoreCase)))
         {
             gameInstallDir = AppCloudConfig.FindGameInstallDir(steamPath, appIdNum);
         }
 
-        // Collect unique save directories
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rule in config.SaveFiles)
         {
@@ -1170,19 +1235,81 @@ public partial class AppsPage : Page
             if (string.IsNullOrEmpty(rule.Root)) continue;
 
             var rootPath = AppCloudConfig.RootToFilesystemPath(rule.Root, gameInstallDir);
-            if (rootPath == null)
+            if (string.IsNullOrEmpty(rootPath))
             {
                 targets.SkippedRoots.Add(rule.Root);
                 continue;
             }
 
-            // The full save directory is rootPath + rule.Path
-            var savePath = string.IsNullOrEmpty(rule.Path)
-                ? rootPath
-                : Path.Combine(rootPath, rule.Path.Replace('/', '\\'));
+            string normRoot;
+            try { normRoot = Path.GetFullPath(rootPath).TrimEnd('\\', '/'); }
+            catch { targets.SkippedRoots.Add(rule.Root); continue; }
 
-            if (Directory.Exists(savePath) && seen.Add(savePath))
-                targets.GameSavePaths.Add(savePath);
+            var trimmedRel = (rule.Path ?? "").Trim().Replace('/', '\\').Trim('\\');
+            var pattern = string.IsNullOrWhiteSpace(rule.Pattern) ? "*" : rule.Pattern.Trim();
+
+            // CRITICAL SAFETY GUARD: Never allow recursive Directory.Delete on rootPath itself
+            // (e.g. MyDocuments, AppData\Local, AppData\Roaming, or gameinstall)!
+            // When rule.Path is empty, or when the rule filters by a specific file pattern
+            // instead of "*", enumerate only matching files inside that directory.
+            if (string.IsNullOrEmpty(trimmedRel) || trimmedRel == "." || trimmedRel.Contains(".."))
+            {
+                // If pattern is wildcard "*" on a shared root with empty path, refuse to wipe the root!
+                if (pattern is "*" or "*.*")
+                {
+                    targets.SkippedRoots.Add($"{rule.Root} (empty path)");
+                    continue;
+                }
+                if (Directory.Exists(normRoot))
+                {
+                    try
+                    {
+                        var opt = rule.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                        foreach (var f in Directory.EnumerateFiles(normRoot, pattern, opt))
+                        {
+                            if (seenFiles.Add(f))
+                                targets.GameSaveFiles.Add(f);
+                        }
+                    }
+                    catch { }
+                }
+                continue;
+            }
+
+            string savePath;
+            try { savePath = Path.GetFullPath(Path.Combine(normRoot, trimmedRel)).TrimEnd('\\', '/'); }
+            catch { targets.SkippedRoots.Add(rule.Root); continue; }
+
+            // Containment & non-root check: savePath MUST be strictly deeper than normRoot.
+            if (string.Equals(savePath, normRoot, StringComparison.OrdinalIgnoreCase) ||
+                !savePath.StartsWith(normRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                targets.SkippedRoots.Add(rule.Root);
+                continue;
+            }
+
+            if (!Directory.Exists(savePath)) continue;
+
+            // Only delete the entire save subdirectory if the pattern covers all files recursively;
+            // otherwise delete only files matching the rule's pattern/recursion.
+            if ((pattern is "*" or "*.*") && rule.Recursive)
+            {
+                if (seenDirs.Add(savePath))
+                    targets.GameSavePaths.Add(savePath);
+            }
+            else
+            {
+                try
+                {
+                    var opt = rule.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                    foreach (var f in Directory.EnumerateFiles(savePath, pattern, opt))
+                    {
+                        if (seenFiles.Add(f))
+                            targets.GameSaveFiles.Add(f);
+                    }
+                }
+                catch { }
+            }
         }
 
         return targets;
@@ -1190,8 +1317,9 @@ public partial class AppsPage : Page
 
     private class DeletionTargets
     {
-        public string UserdataDir { get; set; }
+        public string? UserdataDir { get; set; }
         public List<string> GameSavePaths { get; } = new();
+        public List<string> GameSaveFiles { get; } = new();
         public List<string> SkippedRoots { get; } = new();
     }
 

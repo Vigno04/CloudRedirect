@@ -2,11 +2,13 @@
 #include "cloud_provider.h"
 #include "cloud_provider_base.h"
 
-#include <string>
-#include <vector>
-#include <utility>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
 
 class S3Provider : public ICloudProvider {
 public:
@@ -24,22 +26,11 @@ public:
     bool ListChecked(const std::string& prefix, std::vector<FileInfo>& outFiles,
                      bool* outComplete = nullptr) override;
 
-    bool SupportsVersioning() const override { return m_versioningEnabled; }
-    bool ListVersions(const std::string& path,
-                      std::vector<FileInfo>& outVersions) override;
-    bool DownloadVersion(const std::string& path, const std::string& versionId,
-                         std::vector<uint8_t>& outData) override;
-    bool RemoveVersion(const std::string& path,
-                       const std::string& versionId) override;
-
-    const std::string& LastUploadVersionId() const { return m_lastUploadVersionId; }
-
 protected:
     virtual bool ParseExtraCredentials(const std::string& /*json*/) { return true; }
     virtual std::string DefaultEndpoint() const { return {}; }
     virtual std::string DefaultRegion() const { return "us-east-1"; }
     virtual bool ForceUnsignedPayload() const { return false; }
-    virtual bool ProbeVersioningAtInit() const { return true; }
     virtual const char* LogTag() const { return "[S3]"; }
 
     std::string m_accessKey;
@@ -50,15 +41,14 @@ protected:
     std::string m_scheme;
     std::string m_keyPrefix;
     bool m_signPayload = false;
-    bool m_versioningEnabled = false;
-    bool m_ready = false;
-    std::string m_lastUploadVersionId;
+    std::atomic<bool> m_ready{false};
 
     size_t m_multipartThreshold = 64ull * 1024 * 1024;
     size_t m_partSize          = 16ull * 1024 * 1024;
     bool m_sendChecksum = true;
 
-    std::unique_ptr<IHttpTransport> m_transport;
+    mutable std::mutex m_transportMtx;
+    std::shared_ptr<IHttpTransport> m_transport;
 
 private:
     std::string ToObjectKey(const std::string& relPath) const;
@@ -77,15 +67,6 @@ private:
 
     std::vector<std::pair<std::string, std::string>>
     ChecksumHeader(const uint8_t* data, size_t len) const;
-
-    bool GetBucketVersioning();
-
-    bool ListVersionsPage(const std::string& objectKey,
-                          const std::string& keyMarker,
-                          const std::string& versionIdMarker,
-                          std::vector<FileInfo>& outVersions, bool& outTruncated,
-                          std::string& outNextKeyMarker,
-                          std::string& outNextVersionIdMarker);
 
     bool UploadMultipart(const std::string& objectKey, const uint8_t* data, size_t len);
     std::string MultipartCreate(const std::string& objectKey);

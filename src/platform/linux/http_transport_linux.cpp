@@ -1,7 +1,9 @@
 
 #include "cloud_provider_base.h"
 #include "log.h"
+#include "sha256_hmac.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
@@ -13,7 +15,8 @@
 #include <unistd.h>
 #include <vector>
 
-static constexpr size_t kMaxResponseSize = 64 * 1024 * 1024;
+static constexpr size_t kMaxResponseSize = 1024ULL * 1024ULL * 1024ULL; // 1 GB (matches Windows)
+static constexpr size_t kMaxHeaderSize = 256 * 1024;                    // 256 KB header cap
 
 // libcurl C API typedefs
 typedef void CURL;
@@ -30,6 +33,7 @@ typedef int CURLoption;
 #define CURLOPT_NOBODY         44
 #define CURLOPT_TIMEOUT        13
 #define CURLOPT_CONNECTTIMEOUT 78
+#define CURLOPT_NOSIGNAL       99
 #define CURLOPT_USERAGENT      10018
 #define CURLOPT_FOLLOWLOCATION 52
 #define CURLOPT_MAXREDIRS      68
@@ -84,18 +88,8 @@ static bool InitCurl() {
         "libcurl-gnutls.so", "libcurl-nss.so.4", nullptr
     };
 
-    // Ensure 32-bit lib paths are searchable
-    const char* ldPath = getenv("LD_LIBRARY_PATH");
-    if (ldPath) {
-        std::string path(ldPath);
-        if (path.find("/usr/lib32") == std::string::npos) {
-            path += ":/usr/lib32:/usr/lib/i386-linux-gnu:/usr/lib";
-            setenv("LD_LIBRARY_PATH", path.c_str(), 1);
-        }
-    }
-
     for (int i = 0; names[i]; i++) {
-        g_curl.handle = dlopen(names[i], RTLD_NOW | RTLD_GLOBAL);
+        g_curl.handle = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
         if (g_curl.handle) {
             LOG("[HTTP] Loaded %s", names[i]);
             break;
@@ -145,8 +139,20 @@ static size_t WriteCallback(const char* data, size_t size, size_t nmemb, std::st
 
 static size_t HeaderCallback(const char* data, size_t size, size_t nmemb, std::string* out) {
     size_t total = size * nmemb;
+    if (out->size() + total > kMaxHeaderSize) return 0;
     out->append(data, total);
     return total;
+}
+
+static bool HasAuthHeader(const std::vector<std::string>& hdrs) {
+    for (const auto& h : hdrs) {
+        if (h.size() >= 14) {
+            std::string prefix = h.substr(0, 14);
+            for (char& c : prefix) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (prefix == "authorization:") return true;
+        }
+    }
+    return false;
 }
 
 // Extract Location header from raw header block
@@ -239,15 +245,19 @@ static HttpUtil::HttpResp CurlRequest(const char* logTag, const char* method,
     std::string responseBody;
     std::string responseHeaders;
 
+    long effTimeout = (opts && opts->timeoutSec > 0) ? static_cast<long>(opts->timeoutSec) : timeout;
+
     g_curl.easy_setopt(curl, CURLOPT_URL, safeUrl.c_str());
     g_curl.easy_setopt(curl, CURLOPT_WRITEFUNCTION, (void*)WriteCallback);
     g_curl.easy_setopt(curl, CURLOPT_WRITEDATA, &responseBody);
-    g_curl.easy_setopt(curl, CURLOPT_TIMEOUT, timeout);
+    g_curl.easy_setopt(curl, CURLOPT_TIMEOUT, effTimeout);
     g_curl.easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    g_curl.easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     g_curl.easy_setopt(curl, CURLOPT_USERAGENT, "CloudRedirect/1.0");
     // Follow redirects only on token-stripped requests (mirrors WinHTTP defaults).
-    g_curl.easy_setopt(curl, CURLOPT_FOLLOWLOCATION, followRedirects ? 1L : 0L);
-    if (followRedirects)
+    bool effFollow = followRedirects && (!opts || !opts->disableRedirects);
+    g_curl.easy_setopt(curl, CURLOPT_FOLLOWLOCATION, effFollow ? 1L : 0L);
+    if (effFollow)
         g_curl.easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
 
     if (captureHeaders) {
@@ -277,9 +287,20 @@ static HttpUtil::HttpResp CurlRequest(const char* logTag, const char* method,
         g_curl.easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)body.size());
     }
 
+    std::vector<std::string> effHdrs = hdrs;
+    if (opts && !HasAuthHeader(effHdrs)) {
+        if (opts->authScheme == ServerAuthScheme::Basic && !opts->username.empty()) {
+            std::string creds = opts->username + ":" + opts->password;
+            effHdrs.push_back("Authorization: Basic " +
+                              crypto::Base64Encode(reinterpret_cast<const uint8_t*>(creds.data()), creds.size()));
+        } else if (opts->authScheme == ServerAuthScheme::Bearer && !opts->bearerToken.empty()) {
+            effHdrs.push_back("Authorization: Bearer " + opts->bearerToken);
+        }
+    }
+
     struct curl_slist* slist = nullptr;
     if (g_curl.slist_append) {
-        for (const auto& h : hdrs)
+        for (const auto& h : effHdrs)
             slist = g_curl.slist_append(slist, h.c_str());
         if (slist)
             g_curl.easy_setopt(curl, CURLOPT_HTTPHEADER, slist);
@@ -306,10 +327,11 @@ static HttpUtil::HttpResp CurlRequest(const char* logTag, const char* method,
     resp.body = std::move(responseBody);
 
     if (!responseHeaders.empty()) {
-        std::string loc = ExtractLocation(responseHeaders);
+        ParseHeaders(responseHeaders, resp.headers);
+        auto lit = resp.headers.find("location");
+        std::string loc = (lit != resp.headers.end()) ? lit->second : ExtractLocation(responseHeaders);
         if (outLocation) *outLocation = loc;
         resp.location = std::move(loc);
-        ParseHeaders(responseHeaders, resp.headers);
     }
 
     return resp;
@@ -347,9 +369,16 @@ public:
         std::string location;
         auto resp = CurlRequest(m_logTag, "GET", url, {}, hdrs, 30L, true, &location,
                                 false, &m_opts);
-        if (resp.status >= 300 && resp.status < 400 && !location.empty())
+        if (resp.status >= 300 && resp.status < 400 && !location.empty()) {
+            // Reject HTTPS -> HTTP downgrade redirects unless plaintext HTTP is explicitly enabled.
+            if (location.rfind("https://", 0) != 0 &&
+                !(m_opts.allowInsecureHttp && location.rfind("http://", 0) == 0)) {
+                LOG("%s BLOCKED redirect to non-HTTPS URL: %s", m_logTag, location.c_str());
+                return HttpUtil::HttpResp{};
+            }
             return CurlRequest(m_logTag, "GET", location, {}, {}, 60L, false, nullptr,
-                               /*followRedirects=*/true, &m_opts);
+                               /*followRedirects=*/false, &m_opts);
+        }
         return resp;
     }
 

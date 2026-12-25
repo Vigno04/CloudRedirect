@@ -44,6 +44,7 @@ private:
                                      const std::string& filename);
     static std::string BuildFolderPath(uint32_t accountId, uint32_t appId);
     static std::string BuildAccountFolderPath(uint32_t accountId);
+    static std::string BuildGenericItemPath(const std::string& relPath);
 
     // File operations
     struct RemoteFile {
@@ -57,11 +58,19 @@ private:
 
     bool ListChildrenById(const std::string& itemId, const std::string& prefix,
                            std::vector<RemoteFile>& out,
-                           bool* outComplete = nullptr, int depth = 0);
+                           bool* outComplete = nullptr, int depth = 0,
+                           bool decodeNames = true);
     std::vector<RemoteFile> ListAppFiles(uint32_t accountId, uint32_t appId,
                                          bool* ok = nullptr, bool* outComplete = nullptr);
 
     std::optional<std::vector<uint8_t>> DownloadFileById(const std::string& itemId);
+
+    bool SimpleUploadPath(const std::string& itemPath, const std::string& displayName,
+                          const uint8_t* data, size_t len, int64_t timestamp,
+                          const std::string& legacyParentItemPath = {});
+    bool SessionUploadPath(const std::string& itemPath, const std::string& displayName,
+                           const uint8_t* data, size_t len, int64_t timestamp);
+    bool DoOneDriveDeletePath(const std::string& itemPath, const std::string& displayName);
 
     bool SimpleUpload(uint32_t accountId, uint32_t appId, const std::string& filename,
                       const uint8_t* data, size_t len, int64_t timestamp);

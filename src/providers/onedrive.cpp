@@ -41,11 +41,15 @@ void OneDriveProvider::InvalidateItemId(const std::string& itemPath) {
 }
 
 std::string OneDriveProvider::BuildRefreshBody(const std::string& refreshToken) const {
-    return "client_id=" + UrlEncode(CLIENT_ID) +
-        "&client_secret=" + UrlEncode(CLIENT_SECRET) +
-        "&refresh_token=" + UrlEncode(refreshToken) +
-        "&grant_type=refresh_token" +
-        "&scope=" + UrlEncode("Files.ReadWrite offline_access");
+    const std::string cid = m_tok.clientId.empty() ? std::string(CLIENT_ID) : m_tok.clientId;
+    const std::string csec = m_tok.clientSecret.empty() ? std::string(CLIENT_SECRET) : m_tok.clientSecret;
+    std::string body = "client_id=" + UrlEncode(cid);
+    if (!csec.empty())
+        body += "&client_secret=" + UrlEncode(csec);
+    body += "&refresh_token=" + UrlEncode(refreshToken) +
+            "&grant_type=refresh_token" +
+            "&scope=" + UrlEncode("Files.ReadWrite offline_access");
+    return body;
 }
 
 bool OneDriveProvider::IsRateLimited(int status, const std::string& /*body*/) const {
@@ -94,10 +98,20 @@ std::string OneDriveProvider::BuildAccountFolderPath(uint32_t accountId) {
     return "/v1.0/me/drive/root:/" + EncodePath(raw) + ":";
 }
 
+// /me/drive/root:/CloudRedirect/{relPath}: (or root CloudRedirect folder when relPath is empty)
+std::string OneDriveProvider::BuildGenericItemPath(const std::string& relPath) {
+    std::string clean = relPath;
+    while (!clean.empty() && clean.front() == '/') clean.erase(clean.begin());
+    while (!clean.empty() && clean.back() == '/') clean.pop_back();
+    std::string raw = clean.empty() ? "CloudRedirect" : ("CloudRedirect/" + clean);
+    return "/v1.0/me/drive/root:/" + EncodePath(raw) + ":";
+}
+
 // Recursive children listing by item ID.
 bool OneDriveProvider::ListChildrenById(const std::string& itemId, const std::string& prefix,
                                           std::vector<RemoteFile>& out,
-                                          bool* outComplete, int depth) {
+                                          bool* outComplete, int depth,
+                                          bool decodeNames) {
     if (depth >= MAX_RECURSION_DEPTH) {
         LOG("[OneDrive] ListChildrenById: max depth %d reached at %s, stopping",
             MAX_RECURSION_DEPTH, prefix.c_str());
@@ -119,12 +133,13 @@ bool OneDriveProvider::ListChildrenById(const std::string& itemId, const std::st
         auto& items = j["value"];
         for (size_t i = 0; i < items.size(); ++i) {
             auto& item = items[i];
-            // Existing files may have double-encoded names.
-            std::string name = UrlDecode(item["name"].str());
+            std::string rawName = item["name"].str();
+            // Existing v3 files may have double-encoded names; keep v4 names exact.
+            std::string name = decodeNames ? UrlDecode(rawName) : rawName;
             std::string path = prefix.empty() ? name : prefix + "/" + name;
 
-        if (!item["folder"].isNull()) {
-                if (!ListChildrenById(item["id"].str(), path, out, outComplete, depth + 1)) return false;
+            if (!item["folder"].isNull()) {
+                if (!ListChildrenById(item["id"].str(), path, out, outComplete, depth + 1, decodeNames)) return false;
             } else {
                 RemoteFile rf;
                 rf.id = item["id"].str();
@@ -237,8 +252,14 @@ OneDriveProvider::SearchByName(const std::string& filename, bool* outSupported, 
 
     // Graph search. Each hit's parentReference.path is like
     //   "/drive/root:/CloudRedirect/{accountId}/{appId}"
-    // so account/app come straight from the path -- no extra lookups.
-    std::string url = "/v1.0/me/drive/root/search(q='" + EncodePath(filename) + "')"
+    // Escape single quotes for OData search(q='...') before URL encoding.
+    std::string odataEscaped;
+    odataEscaped.reserve(filename.size());
+    for (char c : filename) {
+        if (c == '\'') odataEscaped += "''";
+        else odataEscaped.push_back(c);
+    }
+    std::string url = "/v1.0/me/drive/root/search(q='" + EncodePath(odataEscaped) + "')"
                       "?$select=id,name,parentReference&$top=200";
 
     while (!url.empty()) {
@@ -300,35 +321,25 @@ OneDriveProvider::SearchByName(const std::string& filename, bool* outSupported, 
 }
 
 // simple upload (<=4MB): PUT content to path-based address
-bool OneDriveProvider::SimpleUpload(uint32_t accountId, uint32_t appId,
-                                     const std::string& filename,
-                                     const uint8_t* data, size_t len, int64_t timestamp) {
-    auto itemPath = BuildItemPath(accountId, appId, filename);
+bool OneDriveProvider::SimpleUploadPath(const std::string& itemPath, const std::string& displayName,
+                                         const uint8_t* data, size_t len, int64_t timestamp,
+                                         const std::string& legacyParentItemPath) {
     auto r = ApiRequest("PUT", itemPath + "/content",
                          std::string((const char*)data, len),
                          "application/octet-stream");
-    if (r.status == 404) {
-        // Legacy flat blob blocking CAS directory creation — remove and retry.
-        auto lastSlash = filename.rfind('/');
-        if (lastSlash != std::string::npos) {
-            std::string parentFile = filename.substr(0, lastSlash);
-            if (parentFile.find("blobs/") == 0) {
-                LOG("[OneDrive] SimpleUpload '%s': 404, removing legacy blob '%s' and retrying",
-                    filename.c_str(), parentFile.c_str());
-                DoOneDriveDelete(accountId, appId, parentFile);
-                InvalidateItemId(BuildItemPath(accountId, appId, parentFile));
-                r = ApiRequest("PUT", itemPath + "/content",
-                               std::string((const char*)data, len),
-                               "application/octet-stream");
-            }
-        }
+    if (r.status == 404 && !legacyParentItemPath.empty()) {
+        LOG("[OneDrive] SimpleUpload '%s': 404, removing legacy blob '%s' and retrying",
+            displayName.c_str(), legacyParentItemPath.c_str());
+        DoOneDriveDeletePath(legacyParentItemPath, legacyParentItemPath);
+        r = ApiRequest("PUT", itemPath + "/content",
+                       std::string((const char*)data, len),
+                       "application/octet-stream");
     }
     if (r.status < 200 || r.status >= 300) {
-        LOG("[OneDrive] SimpleUpload '%s' failed: HTTP %d", filename.c_str(), r.status);
+        LOG("[OneDrive] SimpleUpload '%s' failed: HTTP %d", displayName.c_str(), r.status);
         return false;
     }
 
-    // Upload response contains the item ID -- populate cache and optionally set timestamp.
     auto j = Json::Parse(r.body);
     std::string itemId = j["id"].str();
     if (!itemId.empty()) {
@@ -347,12 +358,23 @@ bool OneDriveProvider::SimpleUpload(uint32_t accountId, uint32_t appId,
     return true;
 }
 
-// Upload session for files >4MB. Abandoned sessions auto-expire server-side.
-bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
-                                      const std::string& filename,
-                                      const uint8_t* data, size_t len, int64_t timestamp) {
+bool OneDriveProvider::SimpleUpload(uint32_t accountId, uint32_t appId,
+                                     const std::string& filename,
+                                     const uint8_t* data, size_t len, int64_t timestamp) {
     auto itemPath = BuildItemPath(accountId, appId, filename);
+    std::string legacyParent;
+    auto lastSlash = filename.rfind('/');
+    if (lastSlash != std::string::npos) {
+        std::string parentFile = filename.substr(0, lastSlash);
+        if (parentFile.find("blobs/") == 0)
+            legacyParent = BuildItemPath(accountId, appId, parentFile);
+    }
+    return SimpleUploadPath(itemPath, filename, data, len, timestamp, legacyParent);
+}
 
+// Upload session for files >4MB. Abandoned sessions auto-expire server-side.
+bool OneDriveProvider::SessionUploadPath(const std::string& itemPath, const std::string& displayName,
+                                          const uint8_t* data, size_t len, int64_t timestamp) {
     // create upload session
     auto sessionBody = Json::Object();
     auto item = Json::Object();
@@ -381,7 +403,7 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
     // upload in chunks (10MB chunks, Graph supports up to 60MB)
     static constexpr size_t CHUNK_SIZE = 10 * 1024 * 1024;
     LOG("[OneDrive] SessionUpload: %s (%zu bytes, %zu chunks)",
-        filename.c_str(), len, (len + CHUNK_SIZE - 1) / CHUNK_SIZE);
+        displayName.c_str(), len, (len + CHUNK_SIZE - 1) / CHUNK_SIZE);
 
     size_t offset = 0;
     std::string lastBody;
@@ -427,13 +449,12 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
                 if (ranges.size() > 0) {
                     size_t next = (size_t)strtoull(ranges[(size_t)0].str().c_str(), nullptr, 10);
                     if (next > offset && next < chunkEnd) {
-                        // Server already has part of this chunk; shrink our window.
                         offset = next;
                         chunkLen = chunkEnd - offset;
                         snprintf(rangeBuf, sizeof(rangeBuf), "bytes %zu-%zu/%zu",
                                  offset, chunkEnd - 1, len);
                     } else if (next >= chunkEnd) {
-                        cr.status = 202;   // whole chunk already committed
+                        cr.status = 202;
                         break;
                     }
                 }
@@ -454,12 +475,19 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
                 if (statusResp.status == 200 || statusResp.status == 201) {
                     lastBody = statusResp.body;
                     break;
-                } else {
-                    LOG("[OneDrive] SessionUpload: final chunk 202, status query failed HTTP %d",
-                        statusResp.status);
-                    RequestUrl("DELETE", uploadUrl);
-                    return false;
+                } else if (statusResp.status == 404) {
+                    // Graph deletes the session URL once finalized; verify the target item exists.
+                    auto lookup = ApiGet(itemPath + "?$select=id,size");
+                    if (lookup.status == 200 &&
+                        static_cast<size_t>(Json::Parse(lookup.body)["size"].integer()) == len) {
+                        lastBody = lookup.body;
+                        break;
+                    }
                 }
+                LOG("[OneDrive] SessionUpload: final chunk 202, status query failed HTTP %d",
+                    statusResp.status);
+                RequestUrl("DELETE", uploadUrl);
+                return false;
             }
             offset = chunkEnd;
         } else {
@@ -469,8 +497,6 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
         }
     }
 
-    // Extract item ID from final response (or fall back to path lookup) for
-    // timestamp PATCH and cache population.
     {
         std::string itemId;
         if (!lastBody.empty())
@@ -497,44 +523,57 @@ bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
     return true;
 }
 
-// wrapper to avoid Windows DeleteFile macro collision
-bool OneDriveProvider::DoOneDriveDelete(uint32_t accountId, uint32_t appId,
-                                         const std::string& filename) {
+bool OneDriveProvider::SessionUpload(uint32_t accountId, uint32_t appId,
+                                      const std::string& filename,
+                                      const uint8_t* data, size_t len, int64_t timestamp) {
+    return SessionUploadPath(BuildItemPath(accountId, appId, filename), filename, data, len, timestamp);
+}
+
+bool OneDriveProvider::DoOneDriveDeletePath(const std::string& itemPath, const std::string& displayName) {
     if (GetAccessToken().empty()) return false;
 
-    auto itemPath = BuildItemPath(accountId, appId, filename);
     auto r = ApiRequest("DELETE", itemPath, "", "");
     if (r.status == 404) {
-        LOG("[OneDrive] %s not on OneDrive, nothing to delete", filename.c_str());
+        LOG("[OneDrive] %s not on OneDrive, nothing to delete", displayName.c_str());
         InvalidateItemId(itemPath);
         return true;
     }
     if (r.status >= 200 && r.status < 300) {
-        LOG("[OneDrive] Deleted %s for acct %u app %u", filename.c_str(), accountId, appId);
+        LOG("[OneDrive] Deleted %s", displayName.c_str());
         InvalidateItemId(itemPath);
         return true;
     }
-    LOG("[OneDrive] Delete '%s' failed: HTTP %d", filename.c_str(), r.status);
+    LOG("[OneDrive] Delete '%s' failed: HTTP %d", displayName.c_str(), r.status);
     return false;
+}
+
+// wrapper to avoid Windows DeleteFile macro collision
+bool OneDriveProvider::DoOneDriveDelete(uint32_t accountId, uint32_t appId,
+                                         const std::string& filename) {
+    return DoOneDriveDeletePath(BuildItemPath(accountId, appId, filename), filename);
 }
 
 bool OneDriveProvider::Upload(const std::string& path,
                                const uint8_t* data, size_t len) {
-    uint32_t accountId, appId;
-    std::string relFilename;
-    if (!ParsePath(path, accountId, appId, relFilename) || relFilename.empty()) {
-        LOG("[OneDriveProvider] Upload: bad path '%s'", path.c_str());
+    if (path.empty()) {
+        LOG("[OneDriveProvider] Upload: empty path");
         return false;
     }
-
     if (GetAccessToken().empty()) return false;
 
     static constexpr size_t SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024; // 4MB
-    bool ok;
-    if (len <= SIMPLE_UPLOAD_LIMIT) {
-        ok = SimpleUpload(accountId, appId, relFilename, data, len, 0);
+    bool ok = false;
+    uint32_t accountId, appId;
+    std::string relFilename;
+    if (ParsePath(path, accountId, appId, relFilename) && !relFilename.empty()) {
+        ok = (len <= SIMPLE_UPLOAD_LIMIT)
+            ? SimpleUpload(accountId, appId, relFilename, data, len, 0)
+            : SessionUpload(accountId, appId, relFilename, data, len, 0);
     } else {
-        ok = SessionUpload(accountId, appId, relFilename, data, len, 0);
+        auto itemPath = BuildGenericItemPath(path);
+        ok = (len <= SIMPLE_UPLOAD_LIMIT)
+            ? SimpleUploadPath(itemPath, path, data, len, 0)
+            : SessionUploadPath(itemPath, path, data, len, 0);
     }
 
     if (ok)
@@ -583,15 +622,18 @@ bool OneDriveProvider::UploadBatch(const std::vector<UploadItem>& items) {
 
 bool OneDriveProvider::Download(const std::string& path,
                                  std::vector<uint8_t>& outData) {
-    uint32_t accountId, appId;
-    std::string relFilename;
-    if (!ParsePath(path, accountId, appId, relFilename) || relFilename.empty()) {
-        LOG("[OneDriveProvider] Download: bad path '%s'", path.c_str());
+    if (path.empty()) {
+        LOG("[OneDriveProvider] Download: empty path");
         return false;
     }
 
+    uint32_t accountId, appId;
+    std::string relFilename;
+    std::string itemPath = (ParsePath(path, accountId, appId, relFilename) && !relFilename.empty())
+        ? BuildItemPath(accountId, appId, relFilename)
+        : BuildGenericItemPath(path);
+
     // Resolve path to item ID (cached after first lookup).
-    auto itemPath = BuildItemPath(accountId, appId, relFilename);
     std::string itemId = GetOrFetchItemId(itemPath);
     if (itemId.empty()) {
         LOG("[OneDriveProvider] Download: lookup failed for %s", path.c_str());
@@ -599,6 +641,14 @@ bool OneDriveProvider::Download(const std::string& path,
     }
 
     auto data = DownloadFileById(itemId);
+    if (!data.has_value()) {
+        // Cached ID may be stale if replaced/deleted externally; invalidate and retry once.
+        InvalidateItemId(itemPath);
+        std::string freshId = GetOrFetchItemId(itemPath);
+        if (!freshId.empty() && freshId != itemId) {
+            data = DownloadFileById(freshId);
+        }
+    }
     if (!data.has_value()) {
         LOG("[OneDriveProvider] Download FAILED %s", path.c_str());
         return false;
@@ -610,26 +660,31 @@ bool OneDriveProvider::Download(const std::string& path,
 }
 
 bool OneDriveProvider::Remove(const std::string& path) {
-    uint32_t accountId, appId;
-    std::string relFilename;
-    if (!ParsePath(path, accountId, appId, relFilename) || relFilename.empty()) {
-        LOG("[OneDriveProvider] Remove: bad path '%s'", path.c_str());
+    if (path.empty()) {
+        LOG("[OneDriveProvider] Remove: empty path");
         return false;
     }
 
-    bool ok = DoOneDriveDelete(accountId, appId, relFilename);
+    uint32_t accountId, appId;
+    std::string relFilename;
+    bool ok = (ParsePath(path, accountId, appId, relFilename) && !relFilename.empty())
+        ? DoOneDriveDelete(accountId, appId, relFilename)
+        : DoOneDriveDeletePath(BuildGenericItemPath(path), path);
     if (ok)
         LOG("[OneDriveProvider] Removed %s", path.c_str());
     return ok;
 }
 
 ICloudProvider::ExistsStatus OneDriveProvider::CheckExists(const std::string& path) {
-    uint32_t accountId, appId;
-    std::string relFilename;
-    if (!ParsePath(path, accountId, appId, relFilename) || relFilename.empty())
+    if (path.empty())
         return ExistsStatus::Error;
 
-    auto itemPath = BuildItemPath(accountId, appId, relFilename);
+    uint32_t accountId, appId;
+    std::string relFilename;
+    std::string itemPath = (ParsePath(path, accountId, appId, relFilename) && !relFilename.empty())
+        ? BuildItemPath(accountId, appId, relFilename)
+        : BuildGenericItemPath(path);
+
     {
         std::lock_guard<std::mutex> lock(m_itemIdCacheMtx);
         if (m_itemIdCache.count(itemPath)) return ExistsStatus::Exists;
@@ -658,17 +713,16 @@ std::vector<std::string>
 OneDriveProvider::ListSubfolders(const std::string& prefix) {
     uint32_t accountId, appId;
     std::string relPrefix;
-    if (!ParsePath(prefix, accountId, appId, relPrefix)) {
-        return {};
+    std::string folderPath;
+    if (ParsePath(prefix, accountId, appId, relPrefix)) {
+        if (appId != kNoAppId) {
+            return ICloudProvider::ListSubfolders(prefix);
+        }
+        folderPath = BuildAccountFolderPath(accountId);
+    } else {
+        folderPath = BuildGenericItemPath(prefix);
     }
 
-    // Only account-wide listing makes sense for subfolder enumeration
-    if (appId != kNoAppId) {
-        return ICloudProvider::ListSubfolders(prefix);
-    }
-
-    // GET /v1.0/me/drive/root:/CloudRedirect/{accountId}:/children?$select=name,folder
-    std::string folderPath = BuildAccountFolderPath(accountId);
     std::string url = folderPath + "/children?$select=name,folder&$top=1000";
 
     std::string paginatedUrl = url;
@@ -707,7 +761,48 @@ bool OneDriveProvider::ListChecked(const std::string& prefix, std::vector<FileIn
     uint32_t accountId, appId;
     std::string relPrefix;
     if (!ParsePath(prefix, accountId, appId, relPrefix)) {
-        return false;
+        std::string dirPrefix = prefix;
+        while (!dirPrefix.empty() && dirPrefix.front() == '/') dirPrefix.erase(dirPrefix.begin());
+        while (!dirPrefix.empty() && dirPrefix.back() == '/') dirPrefix.pop_back();
+        auto folderPath = BuildGenericItemPath(dirPrefix);
+
+        std::string folderId;
+        {
+            std::lock_guard<std::mutex> lock(m_itemIdCacheMtx);
+            auto it = m_itemIdCache.find(folderPath);
+            if (it != m_itemIdCache.end()) folderId = it->second;
+        }
+        if (folderId.empty()) {
+            auto r = ApiGet(folderPath + "?$select=id");
+            if (r.status == 404) {
+                if (outComplete) *outComplete = true;
+                return true;
+            }
+            if (r.status != 200) {
+                LOG("[OneDrive] ListChecked generic '%s': HTTP %d", prefix.c_str(), r.status);
+                return false;
+            }
+            folderId = Json::Parse(r.body)["id"].str();
+            if (folderId.empty()) return false;
+            std::lock_guard<std::mutex> lock(m_itemIdCacheMtx);
+            m_itemIdCache[folderPath] = folderId;
+        }
+
+        std::vector<RemoteFile> remoteFiles;
+        bool childrenComplete = true;
+        if (!ListChildrenById(folderId, dirPrefix, remoteFiles, &childrenComplete, 0, /*decodeNames=*/false)) {
+            return false;
+        }
+        result.reserve(remoteFiles.size());
+        for (auto& rf : remoteFiles) {
+            FileInfo fi;
+            fi.path = std::move(rf.relativePath);
+            fi.size = (uint64_t)rf.size;
+            fi.modifiedTime = (uint64_t)rf.modifiedTime;
+            result.push_back(std::move(fi));
+        }
+        if (outComplete) *outComplete = childrenComplete;
+        return true;
     }
 
     // Account-wide enumeration: walk the account folder so callers can

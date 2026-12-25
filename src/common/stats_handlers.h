@@ -42,9 +42,6 @@ PB::Writer BuildLastPlayedNotificationBody(const std::vector<uint32_t>& appIds);
 std::optional<std::vector<uint8_t>> HandleLegacyGetUserStats(
     const uint8_t* body, size_t bodyLen, uint64_t steamId);
 
-std::optional<std::vector<uint8_t>> HandleLegacyStoreUserStats2(
-    const uint8_t* body, size_t bodyLen, uint64_t steamId);
-
 // Observe CMsgClientGamesPlayed (EMsg 5410) for playtime tracking. Returns the
 // apps whose session just ended, so a platform with a live writer can push their
 // fresh minutes into the running client -- the cloud poller only ever queues apps

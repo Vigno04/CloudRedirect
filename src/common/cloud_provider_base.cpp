@@ -185,6 +185,7 @@ bool CloudProviderBase::RefreshAccessToken() {
         return false;
     }
     int64_t expiresIn = j["expires_in"].integer();
+    if (expiresIn <= 0) expiresIn = 3600;
     auto newRefresh = j["refresh_token"].str();
 
     std::lock_guard<std::mutex> lock(m_mtx);
@@ -204,8 +205,10 @@ std::string CloudProviderBase::GetAccessToken() {
 
     if (TokenValid()) return m_tok.access;
     if (m_tok.refresh.empty()) {
+        auto cb = m_authFailureCb;
+        lock.unlock();
         LOG("%s GetAccessToken: no refresh token", LogTag());
-        if (m_authFailureCb) m_authFailureCb(AuthFailureName());
+        if (cb) cb(AuthFailureName());
         return {};
     }
 
@@ -227,14 +230,21 @@ std::string CloudProviderBase::GetAccessToken() {
     }
 
     m_refreshing = true;
+    struct RefreshGuard {
+        std::unique_lock<std::mutex>& lk;
+        bool& flag;
+        std::condition_variable& cv;
+        ~RefreshGuard() {
+            if (!lk.owns_lock()) lk.lock();
+            flag = false;
+            cv.notify_all();
+        }
+    } guard{lock, m_refreshing, m_refreshCv};
     lock.unlock();
 
     bool ok = RefreshAccessToken();
 
     lock.lock();
-    m_refreshing = false;
-    m_refreshCv.notify_all();
-
     if (!ok) return {};
     return m_tok.access;
 }
@@ -366,7 +376,16 @@ bool CloudProviderBase::Init(const std::string& configPath) {
 }
 
 void CloudProviderBase::Shutdown() {
-    m_initialized = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_initialized = false;
+        std::fill(m_tok.access.begin(), m_tok.access.end(), '\0');
+        std::fill(m_tok.refresh.begin(), m_tok.refresh.end(), '\0');
+        std::fill(m_tok.clientSecret.begin(), m_tok.clientSecret.end(), '\0');
+        m_tok.access.clear();
+        m_tok.refresh.clear();
+        m_tok.clientSecret.clear();
+    }
     // Transport stays alive until unique_ptr destructor (after inflight drain).
     LOG("%s Shutdown", ProviderTag());
 }

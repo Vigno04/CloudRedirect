@@ -8,6 +8,7 @@
 #include "http_util.h"
 #include "json.h"
 #include "log.h"
+#include "xml_util.h"
 
 #include <algorithm>
 #include <cctype>
@@ -115,19 +116,7 @@ std::string ResolveUrl(const std::string& baseUrl, const std::string& location) 
 }
 
 std::string XmlUnescape(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '&') {
-            if (s.compare(i, 5, "&amp;") == 0)  { out.push_back('&');  i += 4; continue; }
-            if (s.compare(i, 4, "&lt;") == 0)   { out.push_back('<');  i += 3; continue; }
-            if (s.compare(i, 4, "&gt;") == 0)   { out.push_back('>');  i += 3; continue; }
-            if (s.compare(i, 6, "&quot;") == 0) { out.push_back('"');  i += 5; continue; }
-            if (s.compare(i, 6, "&apos;") == 0) { out.push_back('\''); i += 5; continue; }
-        }
-        out.push_back(s[i]);
-    }
-    return out;
+    return XmlUtil::Unescape(s);
 }
 
 // 民用日期转 1970 起的整数天数，避开 timegm/mktime 的时区与平台差异。
@@ -404,8 +393,8 @@ bool WebDavProvider::Init(const std::string& configPath) {
         timeout = atoll(root["timeout_sec"].str().c_str());
     timeout = (std::max)((int64_t)0, (std::min)((int64_t)300, timeout));
 
-    m_transport = CreateHttpTransport("[WebDAV]");
-    if (!m_transport || !m_transport->Init()) {
+    std::shared_ptr<IHttpTransport> transport(CreateHttpTransport("[WebDAV]").release());
+    if (!transport || !transport->Init()) {
         LOG("[WebDAV] transport init failed");
         return false;
     }
@@ -413,6 +402,7 @@ bool WebDavProvider::Init(const std::string& configPath) {
     opts.allowInsecureHttp = (urlScheme == "http") ||
                              root["allow_insecure_http"].boolean();
     opts.allowInsecureTls = root["allow_insecure_tls"].boolean();
+    opts.caCertPath = root["ca_cert_path"].str();
     // 重定向必须由我控制：跟随 3xx 时要保证不把凭据带到别的源。
     opts.disableRedirects = true;
     opts.timeoutSec = (int)timeout;
@@ -420,7 +410,11 @@ bool WebDavProvider::Init(const std::string& configPath) {
     opts.username = username;
     opts.password = password;
     opts.bearerToken = bearer;
-    m_transport->SetOptions(opts);
+    transport->SetOptions(opts);
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        m_transport = std::move(transport);
+    }
 
     m_ready.store(true);
     if (urlScheme == "http")
@@ -434,8 +428,12 @@ bool WebDavProvider::Init(const std::string& configPath) {
 
 void WebDavProvider::Shutdown() {
     m_ready.store(false);
-    if (m_transport) m_transport->Shutdown();
-    m_transport.reset();
+    std::shared_ptr<IHttpTransport> transport;
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        transport = std::move(m_transport);
+    }
+    if (transport) transport->Shutdown();
 }
 
 bool WebDavProvider::IsAuthenticated() const {
@@ -465,9 +463,11 @@ std::string WebDavProvider::RelativeFromHref(const std::string& hrefIn) const {
     std::string baseNoSlash = TrimTrailingSlashes(m_basePathDecoded);
     if (!baseNoSlash.empty() && decoded == baseNoSlash) return {};
 
-    size_t bpos = decoded.find(m_basePathDecoded);
-    if (bpos != std::string::npos)
-        decoded = decoded.substr(bpos + m_basePathDecoded.size());
+    if (!m_basePathDecoded.empty()) {
+        if (decoded.compare(0, m_basePathDecoded.size(), m_basePathDecoded) != 0)
+            return {};
+        decoded = decoded.substr(m_basePathDecoded.size());
+    }
 
     decoded = TrimLeadingSlashes(decoded);
     // 有些服务端返回集合自身的 href 时省略末尾斜杠；key_prefix 非空时先按
@@ -491,7 +491,12 @@ HttpUtil::HttpResp WebDavProvider::RequestUrlInternal(const char* method, const 
                                                       const std::string& body,
                                                       const std::vector<std::string>& extraHeaders) {
     HttpUtil::HttpResp fail;
-    if (!m_ready.load() || !m_transport) return fail;
+    std::shared_ptr<IHttpTransport> transport;
+    {
+        std::lock_guard<std::mutex> lk(m_transportMtx);
+        transport = m_transport;
+    }
+    if (!m_ready.load() || !transport) return fail;
 
     std::string url = urlIn;
     std::vector<std::string> hdrs = m_extraHeaders;
@@ -503,7 +508,7 @@ HttpUtil::HttpResp WebDavProvider::RequestUrlInternal(const char* method, const 
     // 传输层已关闭自动重定向，这里只跟随同源跳转（最多 3 次），
     // 跨源一律拒绝，避免 Authorization 头泄露到第三方主机。
     for (int hop = 0; hop <= 3; ++hop) {
-        HttpUtil::HttpResp r = m_transport->RequestUrl(curMethod.c_str(), url, curBody, hdrs);
+        HttpUtil::HttpResp r = transport->RequestUrl(curMethod.c_str(), url, curBody, hdrs);
         if (r.status < 300 || r.status >= 400 || r.location.empty()) return r;
 
         std::string next = ResolveUrl(url, r.location);
@@ -539,7 +544,7 @@ HttpUtil::HttpResp WebDavProvider::SendWithRetryUrl(const char* method, const st
     HttpUtil::HttpResp r;
     for (int attempt = 0; attempt < 3; ++attempt) {
         r = RequestUrlInternal(method, url, body, extraHeaders);
-        if (!RetryableStatus(r.status) || attempt == 2) return r;
+        if (r.tlsFailure || !RetryableStatus(r.status) || attempt == 2) return r;
 
         int delayMs = 250 * (1 << attempt);
         auto it = r.headers.find("retry-after");

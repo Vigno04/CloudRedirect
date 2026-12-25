@@ -120,10 +120,6 @@
             </ui:NavigationView.PaneHeader>
 
             <ui:NavigationView.MenuItems>
-                <!-- <ui:NavigationViewItem x:Name="NavNews"
-                                        Content="{res:Loc Nav_News}"
-                                        Icon="{ui:SymbolIcon News24}"
-                                        TargetPageType="{x:Type pages:NewsPage}" /> -->
                 <ui:NavigationViewItem Content="{res:Loc Nav_Dashboard}"
                                         Icon="{ui:SymbolIcon Home24}"
                                         TargetPageType="{x:Type pages:DashboardPage}" />
@@ -156,10 +152,6 @@
                                          Content="{res:Loc Nav_Migration}"
                                          Icon="{ui:SymbolIcon ArrowSync24}"
                                          TargetPageType="{x:Type pages:MigrationPage}" />
-                <ui:NavigationViewItem x:Name="NavManifestPinning"
-                                         Content="{res:Loc Nav_ManifestPinning}"
-                                         Icon="{ui:SymbolIcon Pin24}"
-                                         TargetPageType="{x:Type pages:ManifestPinningPage}" />
             </ui:NavigationView.MenuItems>
 
             <ui:NavigationView.FooterMenuItems>

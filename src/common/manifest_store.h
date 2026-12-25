@@ -20,12 +20,6 @@ struct ManifestEntry {
 // Full manifest: filename -> metadata
 using Manifest = std::unordered_map<std::string, ManifestEntry>;
 
-enum class ManifestRepairStatus {
-    Complete,
-    Repaired,
-    Incomplete,
-};
-
 // manifest.cloudredirect is a blob, not a typed RPC; must distinguish success/not-found/fetch-error/parse-error.
 enum class ManifestFetchStatus {
     Ok,            // Downloaded and parsed successfully (manifest may still be empty if cloud genuinely has 0 files)
@@ -46,20 +40,8 @@ void ManifestStore_Init(const std::string& localRoot,
 // Fetch manifest from cloud. Returns status + manifest; Ok with empty manifest means cloud has 0 files.
 ManifestFetchResult FetchCloudManifest(uint32_t accountId, uint32_t appId);
 
-// Save manifest to local cache and upload to cloud (async).
-bool SaveManifest(uint32_t accountId, uint32_t appId, const Manifest& manifest);
-
 // Save manifest to local cache only; do not upload to cloud.
 bool SaveManifestLocal(uint32_t accountId, uint32_t appId, const Manifest& manifest);
-
-// Commit barrier: drain work, rebuild manifest, publish before CN advance.
-bool PublishFullManifestForCommit(uint32_t accountId, uint32_t appId);
-
-// Commit barrier fast-path: applies the tracked batch delta onto the current
-// manifest and publishes the result before CN advances.
-bool PublishManifestDeltaForCommit(uint32_t accountId, uint32_t appId,
-                                   const std::vector<std::string>& uploads,
-                                   const std::vector<std::string>& deletes);
 
 // Load manifest from local cache (no cloud fetch).
 Manifest LoadLocalManifest(uint32_t accountId, uint32_t appId);
@@ -67,12 +49,6 @@ bool TryLoadLocalManifest(uint32_t accountId, uint32_t appId, Manifest& outManif
 
 // Build manifest from current local blob cache.
 Manifest BuildManifestFromLocalBlobs(uint32_t accountId, uint32_t appId);
-
-// Repair a cloud manifest against a complete provider blob listing.
-ManifestRepairStatus RepairCloudManifest(uint32_t accountId, uint32_t appId,
-                                          Manifest& manifest,
-                                          bool pruneAbsentRemote = false,
-                                          bool persistRepair = true);
 
 // Update a single entry in the manifest (after blob upload).
 bool UpdateManifestEntry(uint32_t accountId, uint32_t appId,

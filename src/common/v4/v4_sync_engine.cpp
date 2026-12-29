@@ -30,6 +30,18 @@ namespace fs = std::filesystem;
 
 namespace CloudRedirectV4 {
 
+static std::string Sha1HexBytes(const std::vector<uint8_t>& data) {
+    auto digest = FileUtil::SHA1(data.data(), data.size());
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(digest.size() * 2);
+    for (uint8_t b : digest) {
+        out.push_back(kHex[(b >> 4) & 0xF]);
+        out.push_back(kHex[b & 0xF]);
+    }
+    return out;
+}
+
 static uint64_t NowUnix() {
     return static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::seconds>(
@@ -1008,6 +1020,7 @@ PushResult SyncEngine::PushGame(ICloudProvider* prov,
 
         LocalFileData lf;
         lf.entry.sha256 = Format::Sha256Bytes(raw);
+        lf.entry.sha1 = Sha1HexBytes(raw);
         lf.entry.size = raw.size();
         lf.entry.storedSize = raw.size();
         lf.entry.compressed = false;
@@ -1691,6 +1704,7 @@ bool SyncEngine::MigrateV3ToV4(ICloudProvider* prov,
 
                     BlobFileEntry be;
                     be.sha256 = Format::Sha256Bytes(raw);
+                    be.sha1 = Sha1HexBytes(raw);
                     be.size = raw.size();
                     be.timestamp = task.ts;
 

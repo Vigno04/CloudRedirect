@@ -46,6 +46,11 @@
   </categories>
   
   <releases>
+    <release version="4.2.2" date="2026-12-29">
+      <description>
+        <p>Fix false Steam Cloud conflict errors on v4 games by persisting optional SHA-1 hashes in v4 state metadata and resolving exact SHA-1s for empty files and matching local manifests.</p>
+      </description>
+    </release>
     <release version="4.2.1" date="2026-12-25">
       <description>
         <p>Android sync reliability hotfix: instant cached startup, durable on-device pending-upload outbox with automatic retry, high-priority auth-expiry and offline notifications, and interactive cloud-vs-local save conflict resolution.</p>

@@ -98,6 +98,7 @@ static Json::Value MakeBool(bool b) {
 static Json::Value BlobEntryToJson(const BlobFileEntry& f) {
     Json::Value o = Json::Object();
     o.objVal["sha256"] = Json::String(f.sha256);
+    if (!f.sha1.empty()) o.objVal["sha1"] = Json::String(f.sha1);
     o.objVal["size"] = Json::Number(static_cast<double>(f.size));
     o.objVal["stored_size"] = Json::Number(static_cast<double>(f.storedSize));
     o.objVal["compressed"] = MakeBool(f.compressed);
@@ -109,6 +110,7 @@ static bool BlobEntryFromJson(const Json::Value& o, BlobFileEntry& out) {
     if (o.type != Json::Type::Object) return false;
     out.sha256 = o["sha256"].str();
     if (out.sha256.empty()) return false;
+    out.sha1 = o.has("sha1") ? o["sha1"].str() : "";
     out.size = static_cast<uint64_t>(o["size"].integer());
     out.storedSize = static_cast<uint64_t>(o["stored_size"].integer());
     out.compressed = o["compressed"].boolean();

@@ -38,6 +38,7 @@ struct GameKey {
 
 struct BlobFileEntry {
     std::string sha256;          // 64-char lowercase hex of uncompressed bytes
+    std::string sha1;            // optional 40-char lowercase hex SHA-1 (for Steam changelist matching)
     uint64_t size = 0;           // uncompressed size in bytes
     uint64_t storedSize = 0;     // size on cloud (compressed or raw)
     bool compressed = false;     // true if stored as blobs/<sha256>.z

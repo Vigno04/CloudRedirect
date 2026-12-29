@@ -355,6 +355,14 @@ static StateFetchResult FetchCloudStateLive(uint32_t accountId, uint32_t appId,
         }
         CloudAppState state;
         state.cn = v4State.cn;
+        // Lazy-loaded local manifest fallback when v4Entry has no sha1 and the
+        // local cache blob is missing/stale (only trusted when local CN matches
+        // v4State.cn and file sizes match).
+        bool triedLocalManifest = false;
+        bool hasMatchingLocalManifest = false;
+        Manifest localManifest;
+        static const std::string kEmptySha1Hex = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+
         for (const auto& [relPath, v4Entry] : v4State.files) {
             if (relPath.size() >= 14 &&
                 relPath.compare(relPath.size() - 14, 14, ".cloudredirect") == 0) {
@@ -363,18 +371,46 @@ static StateFetchResult FetchCloudStateLive(uint32_t accountId, uint32_t appId,
             FileEntry fe;
             fe.size = v4Entry.size;
             fe.timestamp = v4Entry.timestamp;
+            bool resolvedSha1 = false;
+            if (v4Entry.sha1.size() == 40) {
+                fe.sha = HexToSha(v4Entry.sha1);
+                resolvedSha1 = (fe.sha.size() == 20);
+            }
+            if (!resolvedSha1 && v4Entry.size == 0) {
+                fe.sha = HexToSha(kEmptySha1Hex);
+                resolvedSha1 = (fe.sha.size() == 20);
+            }
             // If the local cached file already matches the v4 SHA-256, compute its
             // real SHA-1 so Steam sees an exact match and skips re-downloading it.
-            bool matchedLocal = false;
-            if (!v4Entry.sha256.empty()) {
+            if (!resolvedSha1 && !v4Entry.sha256.empty()) {
                 auto localData = LocalStorage::ReadFile(accountId, appId, relPath);
                 if (!localData.empty() &&
                     CloudRedirectV4::Format::Sha256Bytes(localData) == v4Entry.sha256) {
                     fe.sha = FileUtil::SHA1(localData.data(), localData.size());
-                    matchedLocal = true;
+                    resolvedSha1 = (fe.sha.size() == 20);
                 }
             }
-            if (!matchedLocal && v4Entry.sha256.size() >= 40) {
+            // If this PC already published this exact CN, manifest.{cn} holds the
+            // real Steam SHA-1 even when the local cache blob was evicted/deleted.
+            if (!resolvedSha1) {
+                if (!triedLocalManifest) {
+                    triedLocalManifest = true;
+                    if (LocalStorage::GetChangeNumber(accountId, appId) == v4State.cn) {
+                        localManifest = LoadLocalManifest(accountId, appId);
+                        hasMatchingLocalManifest = !localManifest.empty();
+                    }
+                }
+                if (hasMatchingLocalManifest) {
+                    auto mit = localManifest.find(relPath);
+                    if (mit != localManifest.end() &&
+                        mit->second.size == v4Entry.size &&
+                        mit->second.sha.size() == 20) {
+                        fe.sha = mit->second.sha;
+                        resolvedSha1 = true;
+                    }
+                }
+            }
+            if (!resolvedSha1 && v4Entry.sha256.size() >= 40) {
                 fe.sha = HexToSha(v4Entry.sha256.substr(0, 40));
             }
             state.files[relPath] = std::move(fe);

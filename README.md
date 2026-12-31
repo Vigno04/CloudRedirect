@@ -112,6 +112,13 @@ cp build-android-arm64/libcloud_redirect_android.so android/app/src/main/jniLibs
 cd android && ./gradlew assembleDebug --no-daemon
 ```
 
+## Support
+
+If you'd like to help cover dev tools, testing hardware, and electricity bills :(, voluntary one-time tips are always appreciated *(no perks attached)*:
+
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-0f172a?style=flat-square&logo=githubsponsors&logoColor=ea4aaa&labelColor=1e293b)](https://github.com/sponsors/Vigno04)
+[![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-0f172a?style=flat-square&logo=ko-fi&logoColor=ffffff&labelColor=1e293b)](https://ko-fi.com/vigno04)
+
 ## Credits & License
 
 - Original project by [Selectively11](https://github.com/Selectively11).
